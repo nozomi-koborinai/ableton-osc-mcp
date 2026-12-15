@@ -1,0 +1,3594 @@
+{
+  "id": 2,
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Reference-analyze audio at an http(s) URL (e.g. YouTube) for tempo (+ half/double alternatives), key/scale (+ alternative), chords, section map, rhythm_density, rms_per_beat, band_balance, match_axes, texture, and mix_profile (integrated LUFS, true peak, crest, 9-band spectrum in dB, per-band stereo width). Key and chords are corrected for the track's tuning (`tuning`: cents away from A=440), which pitched-down references need. `deep` adds what one takes from a reference: a beat and bar `grid`, `harmony` (extended chords with bass, degree against the key, and the loop they make) and a `drum_grid` (kick/808, snare/clap, hats on sixteenths over two bars) — statistics folded over the track, from the full mix without stem separation, each with a confidence or a note on what blurs it; not a transcription. Streams via yt-dlp+ffmpeg in memory and never saves audio or extracts melodies/notes. `save_reference_as` writes the numbers to the reference profile file on disk — set it only when the person asked to keep this track as a reference. Requires yt-dlp and ffmpeg on PATH; you are responsible for your right to access the URL.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "deep": {
+              "description": "Also work out a beat and bar grid, the chords on it (extended chords, bass, degree against the key, the loop they make) and the drum pattern of three bands on sixteenths. For studying a reference track; takes seconds longer and reads up to two minutes (choose them with start_sec/end_sec)",
+              "type": "boolean"
+            },
+            "downbeat_sec": {
+              "description": "With deep: time of a bar line in seconds from the start of the window, when it is known (0 for a bounce that starts on its bar line). Otherwise the downbeat is estimated, with a confidence",
+              "minimum": 0,
+              "type": "number"
+            },
+            "end_sec": {
+              "description": "Optional window end in seconds, at least 1 s after start_sec",
+              "minimum": 0,
+              "type": "number"
+            },
+            "project_tempo": {
+              "description": "Optional project BPM to estimate length in bars",
+              "maximum": 400,
+              "minimum": 20,
+              "type": "number"
+            },
+            "save_reference_as": {
+              "description": "Keep this track's numbers (never audio) as a reference profile under this name; 1-40 characters from a-z, 0-9, '-' and '_'. Writes to disk",
+              "type": "string"
+            },
+            "start_sec": {
+              "description": "Optional window start in seconds (e.g. to skip a long intro); everything reported then describes the window",
+              "minimum": 0,
+              "type": "number"
+            },
+            "url": {
+              "description": "http(s) URL to reference (e.g. YouTube). Streamed briefly for analysis and never saved.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_analyze_audio_url"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Analyze a local .wav/.aif for sampling placement and mix comparison: duration/levels, BPM (+ half/double alternatives), key/scale (+ alternative), chords, section map, onset grid {beat,sec,strength}, rhythm_density, rms_per_beat, band_balance, match_axes, texture, and mix_profile (integrated LUFS, true peak, crest, 9-band spectrum in dB, per-band stereo width). `references` compares mix_profile with saved reference profiles and returns per-band deltas. `save_reference_as` writes the numbers (never audio) to the reference profile file on disk — set it only when the person asked to keep this track as a reference. Key and chords are corrected for the track's tuning (`tuning`: cents away from A=440), which pitched-down references need. `deep` adds what one takes from a reference: a beat and bar `grid`, `harmony` (extended chords with bass, degree against the key, and the loop they make) and a `drum_grid` (kick/808, snare/clap, hats on sixteenths over two bars) — statistics folded over the track, from the full mix without stem separation, each with a confidence or a note on what blurs it; not a transcription. No URLs, no melody/note extraction.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "deep": {
+              "description": "Also work out a beat and bar grid, the chords on it (extended chords, bass, degree against the key, the loop they make) and the drum pattern of three bands on sixteenths. For studying a reference track; takes seconds longer and reads up to two minutes (choose them with start_sec/end_sec)",
+              "type": "boolean"
+            },
+            "downbeat_sec": {
+              "description": "With deep: time of a bar line in seconds from the start of the window, when it is known (0 for a bounce that starts on its bar line). Otherwise the downbeat is estimated, with a confidence",
+              "minimum": 0,
+              "type": "number"
+            },
+            "end_sec": {
+              "description": "Optional window end in seconds, at least 1 s after start_sec",
+              "minimum": 0,
+              "type": "number"
+            },
+            "path": {
+              "description": "Absolute local path to a .wav, .aif or .aiff file you already have (no URLs)",
+              "type": "string"
+            },
+            "project_tempo": {
+              "description": "Optional project BPM to estimate length in bars",
+              "maximum": 400,
+              "minimum": 20,
+              "type": "number"
+            },
+            "references": {
+              "description": "Saved reference profiles to compare mix_profile against, blended by weight",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Saved reference profile name",
+                    "type": "string"
+                  },
+                  "weight": {
+                    "description": "Relative weight; omitted or 0 means 1. Weights are normalized to sum to 1",
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "save_reference_as": {
+              "description": "Keep this file's numbers (never audio) as a reference profile under this name; 1-40 characters from a-z, 0-9, '-' and '_'. Writes to disk",
+              "type": "string"
+            },
+            "start_sec": {
+              "description": "Optional window start in seconds; everything reported then describes the window",
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_analyze_local_audio"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: apply a set of human-readable parameter settings (an intent, e.g. HP 180 Hz, or Beat Repeat Insert / 1/16 / Chance 60%) to a device in one call, resolving parameters by name. Provide inline settings and/or a name to save (with settings) or load+apply (without settings). Requires the browser patch",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "Intent name. With settings: also save under this name. Without settings: load and apply this saved intent",
+              "type": "string"
+            },
+            "settings": {
+              "description": "Inline parameter settings to apply (and save when name is given)",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "param": {
+                    "description": "Parameter name (e.g. Frequency) or numeric index",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "Human-readable value (e.g. 180 Hz, HP, 60 %)",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "param",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_apply_device_intent"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: arm or disarm a track for recording",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "armed": {
+              "description": "true to arm; false to disarm",
+              "type": "boolean"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "armed"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_arm_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: play 2-8 labelled variants back to back, switching on bar lines, so the listener can answer with one letter. Each variant is the current state plus its own changes — clips to play instead, track volume changes in dB, devices switched on or off — and a variant with no changes (X) keeps the current state in the line-up. Runs in real time and blocks until the end: one pass is plays × bars_per_variant bars, after up to a bar of waiting. It starts playback if it is stopped, sets clip launch quantization to 1 bar for the duration, and adds one audio track named 'Audition' at the end of the set whose name shows which variant is sounding. Faders, devices, playing clips and quantization are put back when it ends, when it fails, and when the listener stops playback. It plays what exists: write variant clips first (e.g. ableton_clip_write). Use when the listener is to choose between alternatives by ear; change one thing per variant. Pass commit only after the listener has named their choice: it plays nothing, writes that variant into the set and puts nothing back.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "bars_per_variant": {
+              "description": "Bars each variant plays (default 8). The call lasts plays x bars in real time: five variants of 8 bars at 140 BPM take about 70 seconds",
+              "maximum": 32,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "commit": {
+              "description": "Label to write into the set instead of playing anything. Only after the listener has chosen it",
+              "type": "string"
+            },
+            "play": {
+              "description": "Labels to play, in order (up to 16). Omit to play every variant once in the order given. Repeat labels to alternate, e.g. J K J K",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "stop_after": {
+              "description": "Stop playback when done",
+              "type": "boolean"
+            },
+            "variants": {
+              "description": "2 to 8 variants. Make one of them X: a label and a description with no clips, mix or devices, so the current state is always heard next to the changes",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "clips": {
+                    "description": "Clips that play during this variant instead of what the track plays now",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "clip_index": {
+                          "description": "Clip slot on this track. The clip must exist already",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "track_index": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "track_index",
+                        "clip_index"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "description": {
+                    "description": "The one thing this variant changes, in the listener's language (1-60 characters). Shown in Live while it plays",
+                    "type": "string"
+                  },
+                  "devices": {
+                    "description": "Devices switched on or off during this variant. Switching an instrument off silences its track",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "active": {
+                          "description": "true switches the device on, false bypasses it",
+                          "type": "boolean"
+                        },
+                        "device_index": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "track_index": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "track_index",
+                        "device_index",
+                        "active"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "label": {
+                    "description": "Short name the listener answers with, e.g. X or A or B (1-8 characters)",
+                    "type": "string"
+                  },
+                  "mix": {
+                    "description": "Track volume changes, relative to the current level",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "delta_db": {
+                          "description": "Change in dB from the current level",
+                          "maximum": 24,
+                          "minimum": -24,
+                          "type": "number"
+                        },
+                        "track_index": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "track_index",
+                        "delta_db"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "label",
+                  "description"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "variants"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_audition"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: iteratively adjust track volumes toward a target meter level while audio is playing",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "max_iterations": {
+              "description": "Max adjust loops per track (default 6)",
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "settle_ms": {
+              "description": "Wait after each volume change in ms (default 150)",
+              "maximum": 2000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_level": {
+              "description": "Target output meter level 0-1 (default 0.45)",
+              "maximum": 0.95,
+              "minimum": 0.05,
+              "type": "number"
+            },
+            "tolerance": {
+              "description": "Acceptable meter error (default 0.05)",
+              "maximum": 0.3,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "track_indices": {
+              "description": "Tracks to adjust; omit to include all regular tracks",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_autogain_tracks"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: record a pass of scenes onto a Bounce audio track via Resampling and return the audio file Live wrote (leaves a Session clip; not a rendered export). `sections` records a whole song — each section a scene for so many bars — and then keeps recording tail_bars with every clip stopped, so that reverb and delay ring out instead of being cut on the bar line. Runs in real time and blocks for the length of the song (54 bars at 143 BPM: a minute and a half), after up to a bar of waiting. Starts from a clean slate (Back to Arrangement, all clips stopped), and for the length of the pass disarms any other armed track, which it re-arms afterwards. The file is a raw 48 kHz recording: ableton_finalize_audio turns it into a delivery, when the person wants one.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "bars_per_scene": {
+              "description": "With scene_indices: bars to wait after each scene fire (default 4)",
+              "maximum": 64,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "scene_indices": {
+              "description": "Older form: scene indices to fire in order, all for bars_per_scene (default Intro/Verse/Hook/Bridge/Hook = 2,1,0,3,0)",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "sections": {
+              "description": "The song as a list of sections, each a scene for so many bars, recorded in this order (1-64 sections, 400 bars in all). Use this or scene_indices, not both",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "bars": {
+                    "description": "Length of the section in bars",
+                    "maximum": 64,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "description": "Section name, e.g. Intro or Hook 1 (default: the scene's name)",
+                    "type": "string"
+                  },
+                  "scene_index": {
+                    "description": "Scene that plays during this section",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "scene_index",
+                  "bars"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "tail_bars": {
+              "description": "Bars recorded after the last section, with every clip stopped, so reverb and delay can ring out (default 2 with sections, 0 with scene_indices)",
+              "maximum": 8,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_name": {
+              "description": "Bounce destination track name (default Bounce)",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_bounce_session_pass"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: capture current track volumes (raw, and in dB as Live displays them) as a snapshot to come back to with ableton_restore_mix_snapshot. Not needed around ableton_audition, which puts faders back by itself",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_indices": {
+              "description": "Tracks to capture; omit to include all regular tracks",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_capture_mix_snapshot"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Generate a MIDI draft that arranges chop slices into a rhythmic pattern WITHOUT reproducing the source's original order (avoid_copy). This is a placement suggestion for slices/pads (e.g. a Simpler in Slice mode or a Drum Rack), not a transcription of any melody. Returns the draft as clip notation to review\\, then apply with ableton_clip_write.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "avoid_copy": {
+              "description": "Avoid reproducing the source's original slice order (default true)",
+              "type": "boolean"
+            },
+            "bars": {
+              "description": "Pattern length in bars (default 1)",
+              "maximum": 16,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "base_note": {
+              "description": "MIDI note for slice 0 (default 36 = C1)",
+              "maximum": 127,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "density": {
+              "description": "Fraction of steps that get a hit, 0..1 (default 0.5)",
+              "type": "number"
+            },
+            "grid": {
+              "description": "Step grid: 1/4, 1/8, 1/16 (default), or 1/32",
+              "type": "string"
+            },
+            "num_slices": {
+              "description": "Number of available slices/pads to arrange",
+              "maximum": 128,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "seed": {
+              "description": "Random seed for a reproducible draft",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "num_slices"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_chop_draft"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: clear one Session clip envelope (or all with all=true). Requires confirm=true. Requires the browser patch.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "description": "If true, clear every envelope on the clip (ignores device/parameter)",
+              "type": "boolean"
+            },
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "confirm": {
+              "description": "Must be true to execute",
+              "type": "boolean"
+            },
+            "device_index": {
+              "description": "Device index, or -1 for mixer (volume/panning/sends)",
+              "type": "integer"
+            },
+            "parameter_index": {
+              "description": "For mixer (-1): 0=volume, 1=panning, 2+N=send N. For devices: parameter index from get_device_parameters",
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index",
+            "device_index",
+            "parameter_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_clear_clip_envelope"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: read a MIDI clip as clip notation text plus a rev fingerprint. The notation carries every note in the clip (position, pitch, length, velocity, mute) and is the only way to inspect or change note content. What it returns is exactly the format ableton_clip_write accepts, so edit the text and send it back with the same rev. See ableton_clip_write for the format itself.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_clip_read"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: replace every note in a MIDI clip from clip notation text.\n\nRead the clip first with ableton_clip_read and pass its rev back; the write is refused if the clip changed in the meantime. Afterwards it reads the clip again and reports whether it came back identical. Leave rev empty only to create a clip in an empty slot, where bars sets the new clip's length.\n\nThe notation is a header line, a blank line, then one line per note:\n\n  clip \"Hook\" bars=2 sig=4/4\n\n    1:1 C3 1/8 v100\n    1:3.5 D#3 1/8. v88 -\n    2:1 G3 0.333333 v104\n\nThe header names the clip, and that name is written to the clip on every successful write — so when editing an existing clip, carry its name back unchanged or you will rename it.\nA beat is always a quarter note. That is how Live counts clip time whatever the signature says, so a bar of 4/4 is four beats and a bar of 6/8 is three.\nPosition is BAR:BEAT with both counting from 1, and the beat may be fractional: 2:1.5 is bar 2, beat 1.5.\nPitch is a note name in Live's own octave numbering, where MIDI 60 is C3 (not C4). Sharps only: write D#3, never Eb3.\nLength is a note value — 1/1 1/2 1/4 1/8 1/16 1/32, with a trailing dot for dotted, so 1/8. is a dotted eighth. Anything those cannot express exactly, triplets included, is written as a decimal count of beats. So 1/1 is four beats and 1/8 is half a beat, in every signature; a full bar of 3/4 is three beats, written 1/2. as a dotted half.\nVelocity is v1 to v127. A trailing - marks a muted note. Fields are separated by spaces and extra spacing is ignored, so columns may be aligned.\nA line whose first non-space character is # is a comment.\nsig must match the song's time signature and bars must match the clip's real length, or the write is refused. Two notes of the same pitch may not overlap; the earlier one is shortened to end where the next begins, and every such change is reported back. Ending exactly where the next one begins is not an overlap and is left alone, so a run of repeated notes needs no gap.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "notation": {
+              "description": "Full clip notation text, whose format is described in this tool's description. It replaces every note in the clip, so send the whole clip, not just the part you changed.",
+              "type": "string"
+            },
+            "rev": {
+              "description": "The rev returned by ableton_clip_read for this clip. Send an empty string only to create a clip in an empty slot; send the field either way.",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index",
+            "notation",
+            "rev"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_clip_write"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: preferred entry for drum/bass/scene A/B — create one variation into an empty target, play A then B on bar lines, and return a preference prompt. Blocks in real time (cycles × 2 × bars_per_version bars), shows A or B in the name of an 'Audition' track it adds at the end of the set, and afterwards every track plays what it played before. Stop here and wait: the choice is the listener's to make, and nothing is recorded until they state one.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "bars_per_version": {
+              "description": "Bars to hear each version (default 2)",
+              "maximum": 8,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "cycles": {
+              "description": "How many A→B cycles to play (default 1)",
+              "maximum": 4,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "kind": {
+              "description": "What to compare: drum, bass, or scene",
+              "type": "string"
+            },
+            "seed": {
+              "description": "Optional RNG seed for drum/bass groove or density",
+              "type": "integer"
+            },
+            "source_clip_index": {
+              "description": "Required for drum/bass A clip",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source_scene_index": {
+              "description": "Required for scene A",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stop_after": {
+              "description": "Stop playback after the last B",
+              "type": "boolean"
+            },
+            "strength": {
+              "description": "Drum/bass variation intensity 0-1",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "target_clip_index": {
+              "description": "Required for drum/bass empty B slot",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Required for drum/bass; omit for scene",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_indices": {
+              "description": "Required for scene: MIDI tracks to vary",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "variation": {
+              "description": "One-axis variation for the chosen kind",
+              "type": "string"
+            },
+            "velocity_delta": {
+              "description": "Scene velocity change (default 12)",
+              "maximum": 30,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "variation"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_compare_ab_variation"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: create audio track",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "description": "Track index (-1 to append)",
+              "minimum": -1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_create_audio_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: create MIDI track",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "description": "Track index (-1 to append)",
+              "minimum": -1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_create_midi_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: append empty named scenes (e.g. Intro, Verse, Hook) for section structure. Fill clips afterward, or use ableton_set_scene_clip_presence for subtractive arrangement from a full source scene.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "names": {
+              "description": "Scene names to create at the end of the session (e.g. Intro, Verse, Hook, Outro)",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "names"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_create_named_scenes"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: create a new return track at the end of the return rack. Prefer ableton_get_return_tracks afterward for the name (A/B/…). Requires AbletonOSC.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_create_return_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: create only a scene energy A/B variation (lift or pullback) — prefer ableton_compare_ab_variation when you also want to audition",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "fire": {
+              "description": "Fire the duplicated B scene after creating it",
+              "type": "boolean"
+            },
+            "source_scene_index": {
+              "description": "Scene to copy the clips from (0-based)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_indices": {
+              "description": "MIDI tracks whose clips in the source scene will change",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "variation": {
+              "description": "One change only: lift or pullback",
+              "type": "string"
+            },
+            "velocity_delta": {
+              "description": "Velocity change in MIDI units (default 12)",
+              "maximum": 30,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "source_scene_index",
+            "track_indices",
+            "variation"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_create_scene_energy_variation"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: delete the clip in a clip slot (leaves the slot empty). Requires confirm=true when a clip is present. Confirms via has_clip before/after. Idempotent when the slot is already empty.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Scene/clip-slot index to clear",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "confirm": {
+              "description": "Must be true to execute; omit/false returns a preview error without deleting",
+              "type": "boolean"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_delete_clip"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: delete a device from a track by index. Requires confirm=true. Returns device_name and devices_before/after so success is confirmed instead of fire-and-forget; requires the browser patch. To replace a device, delete then load the new one",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "confirm": {
+              "description": "Must be true to execute; omit/false returns a preview error without deleting. Prefer ableton_preview_destructive first.",
+              "type": "boolean"
+            },
+            "device_index": {
+              "description": "Device index on the track (from get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_delete_device"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: delete a track by index (destructive). Requires confirm=true. Without confirm, returns a preview. Confirms success via track count before/after. Prefer mute or dry/wet duplicate when you only need to park material.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "confirm": {
+              "description": "Must be true to execute; omit/false returns a preview error without deleting. Prefer ableton_preview_destructive first.",
+              "type": "boolean"
+            },
+            "track_index": {
+              "description": "Track to delete (destructive)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_delete_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: diagnose AbletonOSC connection, browser/master patches, Live version, and feature capabilities (e.g. create_audio_clip needs Live 12.0.5+)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_diagnose"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: duplicate a clip to another slot (same track by default, or cross-track when target_track_index is set)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_clip_index": {
+              "description": "Target clip slot (scene) index to duplicate to",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_track_index": {
+              "description": "Target track index; omit to duplicate within the same track",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index",
+            "target_clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_duplicate_clip_to"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: duplicate a track (clips + devices). The copy is inserted right after the source; confirms success via track count before/after.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "Optional name for the duplicated track",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track to duplicate; the copy is inserted immediately after",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_duplicate_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: duplicate a track into a dry/wet pair. The original stays as the dry track (optionally suffixed) and the copy right after it becomes the processed 'wet' track. Both start identical (same clips and devices) so you can process one; returns both indices and names.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "dry_suffix": {
+              "description": "If set, rename the original (dry) track by appending this, e.g. ' dry'",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Source track to duplicate",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "wet_name": {
+              "description": "Name for the duplicated (processed/wet) track; default '<name> wet'",
+              "type": "string"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_duplicate_track_for_processing"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: copy a region [start_beats, end_beats] of an existing audio clip into an empty slot as a new clip (non-destructive chop). Duplicates the source, then focuses markers/loop to the region. Turns one long sample into per-hit clips. Uses stock AbletonOSC",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "end_beats": {
+              "description": "Region end within the source clip (beats)",
+              "type": "number"
+            },
+            "loop": {
+              "description": "Loop the extracted region (default true)",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "Optional name for the new clip",
+              "type": "string"
+            },
+            "source_clip_index": {
+              "description": "Slot holding the source audio clip",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start_beats": {
+              "description": "Region start within the source clip (beats)",
+              "type": "number"
+            },
+            "target_clip_index": {
+              "description": "Empty slot to place the extracted region",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "source_clip_index",
+            "target_clip_index",
+            "start_beats",
+            "end_beats"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_extract_clip_region"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Turn a recorded .wav/.aif (such as a bounce) into a delivery file: cuts the silence after the last sound, takes out DC, fades out, converts to 44.1 kHz (or 48), sets the level against a true-peak ceiling (default -1 dBTP) with gain alone — no limiting, and a quiet recording is lifted by max_gain_db at most — and writes a 24-bit (or dithered 16-bit) WAV next to the source. It writes one new file on disk, never changes the source, and refuses to replace an existing delivery unless overwrite is set. Reports what the written file measures (true peak, LUFS, duration) and `issues`; a clipped source, an ending that is cut off or a true peak over the ceiling give ok=false, and such a file is not ready to hand in. Works without Live. Not for analysis (ableton_analyze_local_audio), and not a way to make a mix louder.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "bit_depth": {
+              "description": "24 (default) or 16 (dithered)",
+              "type": "integer"
+            },
+            "ceiling_dbtp": {
+              "description": "True-peak ceiling in dBTP (default -1.0)",
+              "maximum": 0,
+              "minimum": -6,
+              "type": "number"
+            },
+            "fade_out_sec": {
+              "description": "Length of the fade-out at the end (default 1.5 s, 0 for none)",
+              "maximum": 10,
+              "minimum": 0,
+              "type": "number"
+            },
+            "max_gain_db": {
+              "description": "How far a quiet recording may be lifted towards the ceiling (default 6 dB). Gain only, never limiting",
+              "maximum": 12,
+              "minimum": 0,
+              "type": "number"
+            },
+            "output_path": {
+              "description": "Absolute .wav path to write. Default: next to the source, <name>_44k1_24b.wav",
+              "type": "string"
+            },
+            "overwrite": {
+              "description": "Replace the output file if it exists. The source file is never replaced",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "Absolute path of the recording to finalize (.wav, .aif or .aiff), e.g. a file_paths entry of ableton_bounce_session_pass",
+              "type": "string"
+            },
+            "sample_rate": {
+              "description": "44100 (default) or 48000",
+              "type": "integer"
+            },
+            "trim_tail": {
+              "description": "Cut the silence after the last sound, keeping 0.2 s (default true)",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_finalize_audio"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: search Browser for loadable items (requires browser patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "description": "Search string for Live Browser items (e.g. drum kit name)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_find_browser_item"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: fire clip slot",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_fire_clip_slot"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: fire (launch) a scene",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "scene_index": {
+              "description": "Scene index (0-based)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "scene_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_fire_scene"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: read the Arrangement in bars — the sections shown on the 'Sections' track, locators, and for each track its clips, with copies that follow one another folded into one line. Use when the person asks what is on the timeline, or to pick up a song's structure again in a later session; not needed right after ableton_write_arrangement, which reports what it wrote.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "from_bar": {
+              "description": "First bar to read (default 1)",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "to_bar": {
+              "description": "Last bar to read (default: to the end)",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "track_indices": {
+              "description": "Tracks to read (default all)",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_get_arrangement"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: sample a Session clip automation envelope (volume/panning/send or device param). Live 11 cannot list breakpoints — returns a time/value grid via value_at_time. device_index=-1 selects mixer (0=volume, 1=panning, 2+N=send N). Requires the browser patch.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "device_index": {
+              "description": "Device index, or -1 for mixer (volume/panning/sends)",
+              "type": "integer"
+            },
+            "end_beats": {
+              "description": "Sample window end (default clip length)",
+              "type": "number"
+            },
+            "parameter_index": {
+              "description": "For mixer (-1): 0=volume, 1=panning, 2+N=send N. For devices: parameter index from get_device_parameters",
+              "type": "integer"
+            },
+            "start_beats": {
+              "description": "Sample window start (default 0)",
+              "type": "number"
+            },
+            "step_beats": {
+              "description": "Sample step (default 0.25 beats)",
+              "type": "number"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index",
+            "device_index",
+            "parameter_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_clip_envelope"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get a clip's edit state. Audio clips: pitch_coarse (transpose semitones), pitch_fine (detune cents), warp_mode/warping, gain, file_path. Both: length, start/end markers, loop. Uses stock AbletonOSC",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_clip_properties"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get all parameters of a device on a track, including human-readable display values (units/enum names) when the browser patch is installed",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_device_parameters"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get a device's sidechain input routing (Compressor on Live 11+) — current type/channel and available options. Requires the browser patch.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Usually a Compressor (or other device with Sidechain input routing)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_device_sidechain"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get master device parameters (requires master patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the master track (0-based; from ableton_get_master_devices)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_master_device_parameters"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list devices on master track (requires master patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_master_devices"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get master output meter levels (requires master patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_master_meter"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get master volume, raw and as Live displays it in dB (requires master patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_master_volume"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list return tracks (A/B/C…) with indices used as send_index. Requires the browser patch.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_return_tracks"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list scene names with indices (Intro/Verse/Hook anchors)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_scene_names"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get Session Record enabled state",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_session_record"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get tempo, playback state, scenes, and indexed track names. Use when you need track or scene indices you do not already have; a request that names its own target does not need this first.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_session_snapshot"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get Simpler state (playback mode, slicing mode/style/beat division, slice count) with human-readable names; requires the browser patch",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_simpler"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get the Simpler slice map (start position in samples and seconds per slice, plus default C1-based MIDI note); requires a sliced sample and the browser patch",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_simpler_slices"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: full picture of what is currently set up to sound — tempo, playback, scene names, and per-track mute/solo/volume in dB/playing slot, device chain, and which scenes currently have clips. Use when resuming a session or when the request depends on the current arrangement; skip it for a single targeted change. Covers more than ableton_get_session_snapshot.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_sounding_snapshot"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Locate the local Splice content folder (synced downloads only; does not call the Splice cloud API)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_splice_library"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: summarize saved A/B preferences, list the last audition choices, and suggest the next comparison. Use when the listener asks what to try next; not needed when they have already said what to compare.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_taste_profile"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get tempo",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_get_tempo"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list devices on a track",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_track_devices"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get track input routing type and available types",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_track_input_routing"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get track output meter levels",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_track_meter"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list track names",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "index_max": {
+              "description": "Optional end index (exclusive)",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "index_min": {
+              "description": "Optional start index",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_get_track_names"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: get all send amounts on a track, raw (~0..1) and as Live displays them in dB. send_index matches return track order (0=A, 1=B, …).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_get_track_sends"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list Browser roots or folder children (requires browser patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "path_parts": {
+              "description": "Optional folder path under root",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "root_name": {
+              "description": "Browser root name; omit to list roots",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_list_browser_folder"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list saved device intents (names) available for ableton_apply_device_intent.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_list_intents"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Saved reference mix profiles: name, source, LUFS, crest, and 9-band spectrum, as kept by save_reference_as. Read-only. Not needed when the person has already named the references to compare against.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_list_reference_profiles"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: list saved slice presets (names) available for ableton_load_slice_preset.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_list_slice_presets"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: load a Browser item (e.g. Drum Rack kit) onto a track",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "item_name": {
+              "description": "Browser item name to load (e.g. Street Kit)",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "item_name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_load_browser_item"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: load a Browser item onto a track by exact path (requires browser patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "item_name": {
+              "description": "Loadable item name under the folder",
+              "type": "string"
+            },
+            "path_parts": {
+              "description": "Optional folder path under root",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "root_name": {
+              "description": "Browser root (e.g. Drums)",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "root_name",
+            "item_name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_load_browser_path"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: hotswap a preset onto an existing device",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "preset_name": {
+              "description": "Preset name to hotswap onto the device",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index",
+            "preset_name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_load_device_preset"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: load a Browser item onto the master track (requires browser+master patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "item_name": {
+              "description": "Preset/device filename (e.g. Limiter.adv)",
+              "type": "string"
+            },
+            "path_parts": {
+              "description": "Optional folder path under root",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "root_name": {
+              "description": "Browser root (e.g. Audio Effects)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "root_name",
+            "item_name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_load_on_master"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: restore a saved slice preset onto a Simpler (switches to Manual slicing and re-inserts the saved slice points). Guards against a mismatched sample by length unless force=true. Requires the browser patch. Returns the resulting Simpler state",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "force": {
+              "description": "Apply even if the loaded sample length differs from the preset (default false)",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "Preset name to restore",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index",
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_load_slice_preset"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Load a local Splice audio file into an empty session clip slot on an audio track (requires Live 12.0.5+ and the AbletonOSC browser patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "absolute_path": {
+              "description": "Absolute path from ableton_search_splice_samples",
+              "type": "string"
+            },
+            "clip_index": {
+              "description": "Session clip slot index",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fire": {
+              "description": "Fire the clip after loading",
+              "type": "boolean"
+            },
+            "relative_path": {
+              "description": "Path relative to the resolved Splice library root",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Destination audio track index",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_load_splice_sample"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: enable Warp on an audio clip so it follows the project tempo (useful after loading a Splice sample)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fire": {
+              "description": "Fire the clip after enabling warp",
+              "type": "boolean"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "warp_mode": {
+              "description": "Warp algorithm: beats (default, good for drums/loops) or complex (longer tonal samples)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_match_clip_tempo"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: record what Live is putting out (Resampling onto a muted 'Measure' audio track) and measure it — integrated LUFS, true peak, crest, 9-band spectrum, per-band stereo width — optionally against saved reference profiles and per track group. Runs in real time: `bars` bars (bar to bar, so up to one bar of waiting first), plus one more pass per group. It creates the Measure track if missing, leaves the audio files in the Live project's recordings folder, and deletes its own clips unless keep_recording is set. For the length of a pass it disarms any other armed track, selects an unused scene row (adding an empty scene at the end if there is none) and removes the stop buttons on its own track's other rows (Session Record would otherwise record on those tracks too, and a launched scene would stop the take); arming, selection and stop buttons are put back afterwards. Use when the listener asks to measure the mix, or to check a mix change against the references; not for a level check of one track (ableton_get_track_meter). It reports differences and never moves a fader or an EQ.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "bars": {
+              "description": "Bars to record (default 8). The call takes this long in real time",
+              "maximum": 64,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "groups": {
+              "description": "Optional track groups (e.g. drums, 808, tops). Each adds one more real-time pass with those tracks soloed",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Label for the group, e.g. drums",
+                    "type": "string"
+                  },
+                  "track_indices": {
+                    "description": "Tracks soloed together for this group's pass",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name",
+                  "track_indices"
+                ],
+                "type": "object"
+              },
+              "maxItems": 6,
+              "type": "array"
+            },
+            "keep_recording": {
+              "description": "Leave the recorded clip on the Measure track instead of deleting it",
+              "type": "boolean"
+            },
+            "references": {
+              "description": "Saved reference profiles to compare against, blended by weight",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Saved reference profile name",
+                    "type": "string"
+                  },
+                  "weight": {
+                    "description": "Relative weight; omitted or 0 means 1. Weights are normalized to sum to 1",
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "scene_index": {
+              "description": "Scene to fire for the pass. Omit to measure whatever is playing",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_measure_mix"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: mute or unmute a track",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "true to enable; false to disable",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "track_index",
+            "value"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_mute_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "AbletonOSC: send raw OSC message",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "description": "OSC address to send (e.g. /live/song/get/tempo)",
+              "type": "string"
+            },
+            "args": {
+              "description": "Args as strings; auto-parsed to int/float/bool/string",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "args_json": {
+              "description": "Args as JSON string array (alternative to args). Format: [\"arg1\"",
+              "type": "string"
+            },
+            "await_reply": {
+              "description": "Wait for a reply; use this for /get/ style addresses",
+              "type": "boolean"
+            },
+            "timeout_ms": {
+              "description": "How long to wait for a reply in milliseconds",
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "address"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_osc_send"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: start playback",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_play"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Ableton Live: preview a destructive action (delete track/clip/device, clear notes, clear scene clips) as a diff summary without executing. Review the summary, then call the matching tool with confirm=true.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "description": "One of: delete_track, delete_clip, delete_device, clear_clip_notes, clear_scene_clips",
+              "type": "string"
+            },
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "scene_index": {
+              "description": "Scene index (0-based)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_indices": {
+              "description": "For clear_scene_clips: tracks to affect; omit = all",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_preview_destructive"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: keep what the listener picked in an ableton_audition — the topic, every variant they heard, the label they chose and their own words. Never call this on your own: it writes to the taste profile on disk, and there is nothing to record until the listener has named a choice. Not for ableton_compare_ab_variation (ableton_record_variation_preference keeps those).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "chosen": {
+              "description": "Label of the variant the listener picked. X when they kept the current state",
+              "type": "string"
+            },
+            "note": {
+              "description": "The listener's own words about the choice (max 500 characters)",
+              "type": "string"
+            },
+            "options": {
+              "description": "Every variant the listener heard (2-8), not only the winner: a choice means something next to what it was chosen over",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "description": "What that variant changed (1-60 characters)",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "The label the listener heard, e.g. X or P",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "description"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "topic": {
+              "description": "What the audition was about, in the listener's language, e.g. how the 808 plays (1-80 characters)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "topic",
+            "options",
+            "chosen"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_record_audition_choice"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: record which side won (drum, bass, scene, mix, or fx), after the listener has actually heard an A/B comparison and said which they prefer. Never call this on your own — it writes to the taste profile on disk. Nothing to record until a preference has been stated.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "instrument": {
+              "description": "Comparison family: drum, bass, scene, mix, or fx",
+              "type": "string"
+            },
+            "note": {
+              "description": "Optional short reason for the choice (max 500 characters)",
+              "type": "string"
+            },
+            "preferred": {
+              "description": "Which version you preferred: source or variation",
+              "type": "string"
+            },
+            "variation": {
+              "description": "Variation that was compared (e.g. groove, lift, volume, bypass)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instrument",
+            "variation",
+            "preferred"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_record_variation_preference"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: restore track volumes from a snapshot taken with ableton_capture_mix_snapshot",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "tracks": {
+              "description": "Snapshot tracks returned by ableton_capture_mix_snapshot",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "track_index": {
+                    "type": "integer"
+                  },
+                  "volume": {
+                    "description": "Track volume, raw 0.0-1.0. Restoring a snapshot uses this value",
+                    "type": "number"
+                  },
+                  "volume_db": {
+                    "description": "The level as Live shows it, e.g. -6.0 dB (needs the dB mixer patch). Informational; ignored when restoring",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "track_index",
+                  "volume"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "tracks"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_restore_mix_snapshot"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: save a Simpler's slice map (slice points in sample frames + slicing/playback modes) to a reusable JSON preset under the app config dir. Reproduce later on the same sample with ableton_load_slice_preset. Requires the browser patch",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "Preset name (stored as JSON under the app config dir)",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index",
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_save_slice_preset"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "Search audio files under the local Splice library folder (already downloaded/synced samples only)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "max_results": {
+              "description": "Max matches to return (default 20, max 50)",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "query": {
+              "description": "Substring match against sample name or relative path",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_search_splice_samples"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: write Session clip automation steps (volume, panning, send, or device param). Creates the envelope if needed. Optional clear=true replaces existing points. device_index=-1 is mixer (0=volume, 1=panning, 2+N=send N). Requires the browser patch. Arrangement clips are not supported.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clear": {
+              "description": "If true, clear the existing envelope before inserting",
+              "type": "boolean"
+            },
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "device_index": {
+              "description": "Device index, or -1 for mixer (volume/panning/sends)",
+              "type": "integer"
+            },
+            "parameter_index": {
+              "description": "For mixer (-1): 0=volume, 1=panning, 2+N=send N. For devices: parameter index from get_device_parameters",
+              "type": "integer"
+            },
+            "steps": {
+              "description": "Automation steps to insert (time/duration/value)",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "duration": {
+                    "description": "Step length in beats (use a small value e.g. 0.01 for a point)",
+                    "type": "number"
+                  },
+                  "time": {
+                    "description": "Start time in beats",
+                    "type": "number"
+                  },
+                  "value": {
+                    "description": "Normalized parameter value (same scale as device/mixer params)",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "time",
+                  "duration",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index",
+            "device_index",
+            "parameter_index",
+            "steps"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_clip_envelope_steps"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: transpose (coarse semitones) and/or detune (fine cents) an audio clip. Key-matching by sample edit, not project tempo. Uses stock AbletonOSC",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "coarse": {
+              "description": "Transpose in semitones (-48..48)",
+              "type": "integer"
+            },
+            "fine": {
+              "description": "Detune in cents (-50..50)",
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_clip_pitch"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a clip's start/end markers and loop points (in beats). Non-destructive way to focus a region before cropping. Uses stock AbletonOSC",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "end_marker": {
+              "description": "End marker in beats",
+              "type": "number"
+            },
+            "loop_end": {
+              "description": "Loop end in beats",
+              "type": "number"
+            },
+            "loop_start": {
+              "description": "Loop start in beats",
+              "type": "number"
+            },
+            "start_marker": {
+              "description": "Start marker in beats",
+              "type": "number"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_clip_region"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set an audio clip's warping on/off and/or warp mode (Beats/Tones/Texture/Re-Pitch/Complex/REX/Complex Pro). Uses stock AbletonOSC",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "warp_mode": {
+              "description": "Beats, Tones, Texture, Re-Pitch, Complex, REX, or Complex Pro",
+              "type": "string"
+            },
+            "warping": {
+              "description": "Enable/disable warping",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_clip_warp"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a device parameter value",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "parameter_index": {
+              "description": "Parameter index (from get_device_parameters)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "Parameter value to set",
+              "type": "number"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index",
+            "parameter_index",
+            "value"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_device_parameter"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a device parameter from a human-readable string such as an enum name (Ins) or a numeric value with unit (180 Hz, -3.5 dB, 50 %); requires the browser patch",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "parameter_index": {
+              "description": "Parameter index (from get_device_parameters)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "Human-readable value: enum name (e.g. Ins) or numeric with unit (e.g. 180 Hz, -3.5 dB, 50 %)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index",
+            "parameter_index",
+            "value"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_device_parameter_string"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a device's sidechain input routing (Compressor). Pass routing_type (source track display name) and optionally routing_channel. Then enable Sidechain on the device via ableton_set_device_parameter_string if needed. Requires the browser patch.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "routing_channel": {
+              "description": "Optional channel within the source (from available_channels)",
+              "type": "string"
+            },
+            "routing_type": {
+              "description": "Sidechain source track name (from available_types), e.g. the kick track",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_device_sidechain"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a master device parameter (requires master patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the master track (0-based; from ableton_get_master_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "parameter_index": {
+              "description": "Parameter index (from get_master_device_parameters)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "Parameter value to set",
+              "type": "number"
+            }
+          },
+          "required": [
+            "device_index",
+            "parameter_index",
+            "value"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_master_device_parameter"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set master volume as dB (`db`), as a change in dB (`delta_db`), or as a raw position (`volume`). Returns the level Live now displays (requires master patch).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "db": {
+              "description": "Absolute level in dB as Live displays it (e.g. -3)",
+              "type": "number"
+            },
+            "delta_db": {
+              "description": "Change from the current level in dB",
+              "type": "number"
+            },
+            "volume": {
+              "description": "Raw master volume 0.0-1.0 (~0.85 = 0 dB). Give exactly one of volume, db, delta_db",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_set_master_volume"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: enable or disable metronome",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "true to enable metronome; false to disable",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_metronome"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set track monitoring state (0=In 1=Auto 2=Off)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "description": "0=In 1=Auto 2=Off",
+              "maximum": 2,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "state"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_monitoring"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: subtractive arrangement helper — hide (delete) or restore clips on a scene row. present=false clears the scene; present=true copies from source_scene_index into empty slots. Use track_indices to affect a subset of tracks.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "confirm": {
+              "description": "Required when present=false (destructive delete). Omit/false returns a preview error.",
+              "type": "boolean"
+            },
+            "present": {
+              "description": "false deletes clips in the scene (subtractive); true copies from source_scene_index",
+              "type": "boolean"
+            },
+            "scene_index": {
+              "description": "Target scene (clip-slot row) to show/hide clips on",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source_scene_index": {
+              "description": "Required when present=true: scene to copy clips from",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_indices": {
+              "description": "Tracks to affect; omit or empty = all tracks",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "scene_index",
+            "present"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_scene_clip_presence"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: rename a scene (e.g. Intro, Verse, Hook)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "New scene name (e.g. Intro, Verse, Hook)",
+              "type": "string"
+            },
+            "scene_index": {
+              "description": "Scene index (0-based)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "scene_index",
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_scene_name"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: enable or disable Session Record",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "true to enable Session Record",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_session_record"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set Simpler playback mode (classic / one_shot / slicing); requires the browser patch. Returns the resulting Simpler state",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mode": {
+              "description": "Playback mode: classic, one_shot, or slicing",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_simpler_playback_mode"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set Simpler slicing style and/or beat division (requires a loaded sample). Does not switch playback mode; call ableton_set_simpler_playback_mode with slicing to hear slices. Returns the resulting Simpler state",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "beat_division": {
+              "description": "Beat division when style=beat: 1/16, 1/16T, 1/8, 1/8T, 1/4, 1/4T, 1/2, 1/2T, 1 Bar, 2 Bars, 4 Bars",
+              "type": "string"
+            },
+            "device_index": {
+              "description": "Device index on the track (0-based; from ableton_get_track_devices)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "style": {
+              "description": "Slicing style: transient, beat, region, or manual",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "device_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_simpler_slicing"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set song root note and scale (0=C 1=C# 2=D ... 11=B)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "root_note": {
+              "description": "Root note (0=C 1=C# 2=D ... 11=B)",
+              "maximum": 11,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "scale_name": {
+              "description": "Scale name (e.g. Major Minor Dorian Mixolydian Pentatonic)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "root_note",
+            "scale_name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_song_key"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set tempo",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "tempo_bpm": {
+              "description": "Tempo in BPM",
+              "maximum": 400,
+              "minimum": 10,
+              "type": "number"
+            }
+          },
+          "required": [
+            "tempo_bpm"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_tempo"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set track input routing type (e.g. Resampling)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "routing_type": {
+              "description": "Input routing type display name (e.g. Resampling)",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "routing_type"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_track_input_routing"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set track name",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "New track name",
+              "type": "string"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_track_name"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a track's send to a return (send_index 0=A, 1=B, …) as dB (`db`), as a change in dB (`delta_db`), or as a raw amount (`value`, 0.0-1.0). Returns the level Live now displays.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "db": {
+              "description": "Absolute send level in dB as Live displays it (e.g. -12). -70 or lower means off",
+              "type": "number"
+            },
+            "delta_db": {
+              "description": "Change from the current send level in dB",
+              "type": "number"
+            },
+            "send_index": {
+              "description": "Return index (0=A, 1=B, …)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "Raw send amount 0.0-1.0. Give exactly one of value, db, delta_db",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "track_index",
+            "send_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_track_send"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: set a track's volume as dB (`db`), as a change in dB (`delta_db`), or as a raw fader position (`volume`, 0.85 = 0 dB). Returns the level Live now displays.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "db": {
+              "description": "Absolute level in dB as Live displays it (e.g. -6). -70 or lower means silence",
+              "type": "number"
+            },
+            "delta_db": {
+              "description": "Change from the current level in dB (e.g. -2 turns it down 2 dB)",
+              "type": "number"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "volume": {
+              "description": "Raw fader position 0.0-1.0 (0.85 = 0 dB). Give exactly one of volume, db, delta_db",
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "track_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_set_track_volume"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: create a MIDI drum track, load a kit, and fill a clip with a preset pattern (requires browser patch)",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (default 0)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fire": {
+              "description": "Fire the clip after setup",
+              "type": "boolean"
+            },
+            "item_name": {
+              "description": "Loadable item name for path load",
+              "type": "string"
+            },
+            "kit_name": {
+              "description": "Browser kit name to load by search (e.g. Street Kit). Use this or root_name+item_name",
+              "type": "string"
+            },
+            "length_beats": {
+              "description": "Clip length in beats (default 16 = 4 bars)",
+              "maximum": 128,
+              "minimum": 1,
+              "type": "number"
+            },
+            "path_parts": {
+              "description": "Optional folder path under root for path load",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pattern": {
+              "description": "Preset pattern: basic_backbeat, four_on_floor, or kick_only (default basic_backbeat)",
+              "type": "string"
+            },
+            "root_name": {
+              "description": "Browser root for path load (e.g. Drums)",
+              "type": "string"
+            },
+            "track_name": {
+              "description": "Optional track name (defaults to loaded kit name)",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "ableton_setup_drum_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: solo or unsolo a track",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "true to enable; false to disable",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "track_index",
+            "value"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_solo_track"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: stop playback",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_stop"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: stop all playing clips",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_stop_all_clips"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: stop a clip",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "clip_index": {
+              "description": "Clip slot index (0-based; same row as the scene)",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "track_index": {
+              "description": "Track index (0-based regular tracks)",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "track_index",
+            "clip_index"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_stop_clip"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "description": "AbletonOSC: test connection",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "ableton_test"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Ableton Live: lay a song out in the Arrangement from `sections` (each a scene for so many bars): every clip of a section's scene is copied end to end until the section is full, and a MIDI track named 'Sections', added at the end of the set if missing, gets one empty clip per section with the section's name, so the shape of the song shows on the timeline. Playback is not stopped and the playhead is not moved. Refuses when Arrangement clips are in the way, on any track that holds Session clips or on the Sections track (an earlier version of the song may have used other tracks than this one); overwrite=true deletes those first, for good, so pass it only after the person has agreed. It deletes whole clips only: a clip that lies across the first or the last bar line of the song is refused either way, because Live 11 cannot cut one. A track without Session clips (a recorded vocal) is never touched. Reads the Arrangement back and reports whether it holds what was planned. A track that is playing a Session clip keeps playing that until Back to Arrangement is pressed in Live. The bounce (ableton_bounce_session_pass) records from the scenes, not from this: edits made on the timeline by hand are not in it.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "overwrite": {
+              "description": "Delete the Arrangement clips that are in the way, on the tracks that hold Session clips and on the Sections track. Only after the person has agreed: what is deleted does not come back",
+              "type": "boolean"
+            },
+            "sections": {
+              "description": "The song as a list of sections, each a scene for so many bars (1-64 sections, 400 bars in all). A section has to be a whole number of times as long as every clip in its scene",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "bars": {
+                    "description": "Length of the section in bars",
+                    "maximum": 64,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "description": "Section name, e.g. Intro or Hook 1 (default: the scene's name)",
+                    "type": "string"
+                  },
+                  "scene_index": {
+                    "description": "Scene that plays during this section",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "scene_index",
+                  "bars"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "start_bar": {
+              "description": "Bar of the Arrangement where the song starts (default 1)",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sections"
+          ],
+          "type": "object"
+        },
+        "name": "ableton_write_arrangement"
+      }
+    ]
+  }
+}
