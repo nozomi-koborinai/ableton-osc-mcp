@@ -16,58 +16,20 @@ An MCP (Model Context Protocol) server for controlling **Ableton Live** via [Abl
 
 > **Requirements:** macOS or Windows with **Ableton Live 11+** (primary development target: **Live 11.0.12** — see [Supported Ableton Live versions](docs/configuration.md#supported-ableton-live-versions)).
 
-### 1. Install AbletonOSC
-
-```bash
-# macOS
-git clone https://github.com/ideoforms/AbletonOSC.git /tmp/AbletonOSC
-mkdir -p ~/Music/Ableton/User\ Library/Remote\ Scripts
-cp -r /tmp/AbletonOSC ~/Music/Ableton/User\ Library/Remote\ Scripts/AbletonOSC
-```
-
-<details>
-<summary>Windows installation commands (PowerShell / Command Prompt)</summary>
-
-**PowerShell:**
-```powershell
-git clone https://github.com/ideoforms/AbletonOSC.git $env:TEMP\AbletonOSC
-Copy-Item -Recurse $env:TEMP\AbletonOSC "$env:USERPROFILE\Documents\Ableton\User Library\Remote Scripts\AbletonOSC"
-```
-
-**Command Prompt:**
-```cmd
-git clone https://github.com/ideoforms/AbletonOSC.git %TEMP%\AbletonOSC
-xcopy /E /I %TEMP%\AbletonOSC "%USERPROFILE%\Documents\Ableton\User Library\Remote Scripts\AbletonOSC"
-```
-
-</details>
-
-### 2. Enable AbletonOSC in Ableton Live
-
-1. Open Ableton Live → **Preferences** → **Link / Tempo / MIDI**
-2. Under **Control Surface**, select **AbletonOSC**
-3. Restart Ableton Live
-
-<img src="assets/preferences.png" alt="AbletonOSC Control Surface settings" width="480">
-
-### 3. Install `ableton-osc-mcp` & the Remote Script patch
+### 1. Install `ableton-osc-mcp`
 
 **Homebrew (macOS/Linux — recommended):**
 
 ```bash
 brew tap nozomi-koborinai/tap
 brew install ableton-osc-mcp
-# To upgrade later: brew upgrade ableton-osc-mcp
 ```
 
-Verify the binary and apply the embedded AbletonOSC patch (adds Browser loading, dB mixer, Simpler, envelopes, Arrangement, and Master handlers — no `git clone` required):
+Verify the install (and upgrade future releases with `brew upgrade ableton-osc-mcp`):
 
 ```bash
 ableton-osc-mcp --version
-ableton-osc-mcp install-patch
 ```
-
-**Fully restart Ableton Live** after running `install-patch` (`/live/api/reload` alone is not enough on first install). See [`remote-script/README.md`](remote-script/README.md) for `--dry-run`, `--target`, manual installation, and the full OSC endpoint list.
 
 <details>
 <summary>Alternative installs: Pre-built binaries &amp; building from source (Go 1.27+)</summary>
@@ -89,9 +51,52 @@ go build -o ableton-osc-mcp .
 
 </details>
 
-### 4. Configure your MCP client
+### 2. Set up AbletonOSC & apply the patch
 
-Check your binary path with `which ableton-osc-mcp` (`/opt/homebrew/bin/ableton-osc-mcp` on Apple Silicon, `/usr/local/bin/ableton-osc-mcp` on Intel/Linux) and add it to your client config. Running `ableton-osc-mcp` with no arguments starts the stdio MCP server.
+Install [AbletonOSC](https://github.com/ideoforms/AbletonOSC) into Live's Remote Scripts folder, then run `install-patch` to apply the embedded handlers (Browser loading, dB mixer, Simpler, envelopes, Arrangement, and Master — no `git clone` of this repo required):
+
+```bash
+# macOS
+git clone https://github.com/ideoforms/AbletonOSC.git /tmp/AbletonOSC
+mkdir -p ~/Music/Ableton/User\ Library/Remote\ Scripts
+cp -r /tmp/AbletonOSC ~/Music/Ableton/User\ Library/Remote\ Scripts/AbletonOSC
+
+# Apply the embedded patch
+ableton-osc-mcp install-patch
+```
+
+<details>
+<summary>Windows installation commands (PowerShell / Command Prompt)</summary>
+
+**PowerShell:**
+```powershell
+git clone https://github.com/ideoforms/AbletonOSC.git $env:TEMP\AbletonOSC
+Copy-Item -Recurse $env:TEMP\AbletonOSC "$env:USERPROFILE\Documents\Ableton\User Library\Remote Scripts\AbletonOSC"
+ableton-osc-mcp install-patch
+```
+
+**Command Prompt:**
+```cmd
+git clone https://github.com/ideoforms/AbletonOSC.git %TEMP%\AbletonOSC
+xcopy /E /I %TEMP%\AbletonOSC "%USERPROFILE%\Documents\Ableton\User Library\Remote Scripts\AbletonOSC"
+ableton-osc-mcp install-patch
+```
+
+</details>
+
+Then enable it in Ableton Live:
+
+1. Open (or **fully restart**) Ableton Live → **Preferences** → **Link / Tempo / MIDI**
+2. Under **Control Surface**, select **AbletonOSC**
+3. If Live was already open, restart it once so the patched `manager.py` loads (`/live/api/reload` alone is not enough on first install)
+
+See [`remote-script/README.md`](remote-script/README.md) for `--dry-run`, `--target`, manual installation, and the full OSC endpoint list.
+
+<img src="assets/preferences.png" alt="AbletonOSC Control Surface settings" width="480">
+
+### 3. Connect your MCP client
+
+Check your binary path with `which ableton-osc-mcp` (`/opt/homebrew/bin/ableton-osc-mcp` on Apple Silicon, `/usr/local/bin/ableton-osc-mcp` on Intel/Linux). Running `ableton-osc-mcp` with no arguments starts the stdio MCP server.
 
 - **Cursor** (`.cursor/mcp.json`) or **Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json`):
 
@@ -104,6 +109,10 @@ Check your binary path with `which ableton-osc-mcp` (`/opt/homebrew/bin/ableton-
   }
 }
 ```
+
+- **Claude Code:** `claude mcp add ableton-osc-mcp -- /opt/homebrew/bin/ableton-osc-mcp`
+
+Ask your assistant *"Diagnose the AbletonOSC connection and patches"* (`ableton_diagnose`) to verify everything is connected.
 
 ## Features
 
