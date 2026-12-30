@@ -25,7 +25,7 @@ func (c *Client) ArrangementClips(ctx context.Context, trackIndex int, from, to 
 	res, err := c.transport.Query(ctx, "/live/track/get/arrangement_clips",
 		int32(trackIndex), float32(from), float32(to))
 	if err != nil {
-		if errors.Is(err, osc.ErrQueryTimeout) {
+		if errors.Is(err, osc.ErrQueryTimeout) && !errors.Is(err, context.DeadlineExceeded) {
 			return nil, ErrArrangementPatchMissing
 		}
 		return nil, err
@@ -56,9 +56,6 @@ func (c *Client) DeleteArrangementClips(ctx context.Context, trackIndex int, fro
 	res, err := c.transport.Query(ctx, "/live/track/delete_arrangement_clips",
 		int32(trackIndex), float32(from), float32(to))
 	if err != nil {
-		if errors.Is(err, osc.ErrQueryTimeout) {
-			return 0, ErrArrangementPatchMissing
-		}
 		return 0, err
 	}
 	if len(res) >= 1 && fmt.Sprint(res[0]) == "error" {

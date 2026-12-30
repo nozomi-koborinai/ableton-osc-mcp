@@ -857,17 +857,22 @@ func TestRemainingClientMethodsAndErrorPaths(t *testing.T) {
 
 func TestDeleteArrangementClipsErrorReplies(t *testing.T) {
 	ctx := context.Background()
+	timeoutErr := fmt.Errorf("%w: /live/track/delete_arrangement_clips", osc.ErrQueryTimeout)
+	deadlineErr := fmt.Errorf("%w: /live/track/delete_arrangement_clips: %w", osc.ErrQueryTimeout, context.DeadlineExceeded)
 	cases := []struct {
-		name  string
-		reply []any
-		err   error
+		name      string
+		reply     []any
+		err       error
+		wantIs    error
+		wantNotIs error
 	}{
-		{"timeout", nil, fmt.Errorf("%w: /live/track/delete_arrangement_clips", osc.ErrQueryTimeout)},
-		{"missing_args", []any{"error", "missing_args"}, nil},
-		{"invalid_track", []any{int32(9), "invalid_track_index"}, nil},
-		{"exception", []any{int32(0), "error", "boom"}, nil},
-		{"non_int_count", []any{int32(0), "ok", "nope"}, nil},
-		{"short_reply", []any{int32(0)}, nil},
+		{"timeout", nil, timeoutErr, osc.ErrQueryTimeout, ErrArrangementPatchMissing},
+		{"deadline", nil, deadlineErr, context.DeadlineExceeded, ErrArrangementPatchMissing},
+		{"missing_args", []any{"error", "missing_args"}, nil, nil, nil},
+		{"invalid_track", []any{int32(9), "invalid_track_index"}, nil, nil, nil},
+		{"exception", []any{int32(0), "error", "boom"}, nil, nil, nil},
+		{"non_int_count", []any{int32(0), "ok", "nope"}, nil, nil, nil},
+		{"short_reply", []any{int32(0)}, nil, nil, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -876,8 +881,15 @@ func TestDeleteArrangementClipsErrorReplies(t *testing.T) {
 					return tc.reply, tc.err
 				},
 			})
-			if _, err := c.DeleteArrangementClips(ctx, 0, 0, 16); err == nil {
+			_, err := c.DeleteArrangementClips(ctx, 0, 0, 16)
+			if err == nil {
 				t.Fatalf("DeleteArrangementClips(%s) = nil error, want error", tc.name)
+			}
+			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
+				t.Fatalf("DeleteArrangementClips(%s) err = %v, want errors.Is(_, %v)", tc.name, err, tc.wantIs)
+			}
+			if tc.wantNotIs != nil && errors.Is(err, tc.wantNotIs) {
+				t.Fatalf("DeleteArrangementClips(%s) err = %v, did not want %v", tc.name, err, tc.wantNotIs)
 			}
 		})
 	}
