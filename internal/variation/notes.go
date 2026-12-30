@@ -174,9 +174,9 @@ func ReplaceClipNotes(ctx context.Context, client *live.Client, trackIndex, clip
 	}
 	if err := client.AddClipNotes(ctx, trackIndex, clipIndex, replacement); err != nil {
 		if restoreErr := client.AddClipNotes(context.WithoutCancel(ctx), trackIndex, clipIndex, original); restoreErr != nil {
-			return fmt.Errorf("add groove variation: %w; restore duplicate also failed: %v", err, restoreErr)
+			return fmt.Errorf("add variation notes: %w; restore duplicate also failed: %v", err, restoreErr)
 		}
-		return fmt.Errorf("add groove variation: %w (duplicate restored)", err)
+		return fmt.Errorf("add variation notes: %w (duplicate restored)", err)
 	}
 	return nil
 }
