@@ -109,14 +109,13 @@ func (c *Client) LiveVersion(ctx context.Context) (*VersionInfo, ProbeResult) {
 	return ver, ProbeResult{OK: true, Detail: ver.Label}
 }
 
-// HandlerPresent treats any quick reply (including argument/status errors) as
-// proof that address is registered; a query timeout means the handler is missing.
+// HandlerPresent reports whether address replied to a probe query. Any reply
+// (including an argument/status error payload) produces err == nil and confirms
+// the handler is registered; timeouts, cancellations, and other transport
+// errors return false.
 func (c *Client) HandlerPresent(ctx context.Context, address string) bool {
 	_, err := c.transport.Query(ctx, address)
-	if err == nil {
-		return true
-	}
-	return !errors.Is(err, osc.ErrQueryTimeout)
+	return err == nil
 }
 
 // HasCreateAudioClipHandler reports whether /live/clip_slot/create_audio_clip is registered.

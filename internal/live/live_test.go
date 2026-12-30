@@ -854,3 +854,58 @@ func TestRemainingClientMethodsAndErrorPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteArrangementClipsErrorReplies(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		reply []any
+		err   error
+	}{
+		{"timeout", nil, fmt.Errorf("%w: /live/track/delete_arrangement_clips", osc.ErrQueryTimeout)},
+		{"missing_args", []any{"error", "missing_args"}, nil},
+		{"invalid_track", []any{int32(9), "invalid_track_index"}, nil},
+		{"exception", []any{int32(0), "error", "boom"}, nil},
+		{"non_int_count", []any{int32(0), "ok", "nope"}, nil},
+		{"short_reply", []any{int32(0)}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(&mockTransport{
+				onQuery: func(context.Context, string, ...any) ([]any, error) {
+					return tc.reply, tc.err
+				},
+			})
+			if _, err := c.DeleteArrangementClips(ctx, 0, 0, 16); err == nil {
+				t.Fatalf("DeleteArrangementClips(%s) = nil error, want error", tc.name)
+			}
+		})
+	}
+}
+
+func TestHandlerPresentRejectsTransportErrors(t *testing.T) {
+	ctx := context.Background()
+	for _, err := range []error{
+		fmt.Errorf("%w: /live/x", osc.ErrQueryTimeout),
+		context.Canceled,
+		osc.ErrReplyPortInUse,
+		errors.New("udp write failed"),
+	} {
+		c := New(&mockTransport{
+			onQuery: func(context.Context, string, ...any) ([]any, error) {
+				return nil, err
+			},
+		})
+		if c.HandlerPresent(ctx, "/live/x") {
+			t.Errorf("HandlerPresent with err=%v returned true, want false", err)
+		}
+	}
+	c := New(&mockTransport{
+		onQuery: func(context.Context, string, ...any) ([]any, error) {
+			return []any{"error", "missing_args"}, nil
+		},
+	})
+	if !c.HandlerPresent(ctx, "/live/x") {
+		t.Error("HandlerPresent with reply returned false, want true")
+	}
+}

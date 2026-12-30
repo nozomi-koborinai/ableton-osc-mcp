@@ -56,12 +56,24 @@ func (c *Client) DeleteArrangementClips(ctx context.Context, trackIndex int, fro
 	res, err := c.transport.Query(ctx, "/live/track/delete_arrangement_clips",
 		int32(trackIndex), float32(from), float32(to))
 	if err != nil {
+		if errors.Is(err, osc.ErrQueryTimeout) {
+			return 0, ErrArrangementPatchMissing
+		}
 		return 0, err
 	}
-	if len(res) >= 3 {
-		if deleted, err := osc.AsInt(res[2]); err == nil {
-			return deleted, nil
-		}
+	if len(res) >= 1 && fmt.Sprint(res[0]) == "error" {
+		return 0, fmt.Errorf("delete arrangement clips failed: %v", res)
 	}
-	return 0, nil
+	if len(res) < 3 {
+		return 0, fmt.Errorf("unexpected delete arrangement clips reply: %v", res)
+	}
+	status := fmt.Sprint(res[1])
+	if status != "ok" {
+		return 0, fmt.Errorf("delete arrangement clips failed (%s): %v", status, res)
+	}
+	deleted, err := osc.AsInt(res[2])
+	if err != nil {
+		return 0, fmt.Errorf("unexpected delete arrangement clips count in %v: %w", res, err)
+	}
+	return deleted, nil
 }
