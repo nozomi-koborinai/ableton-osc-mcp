@@ -1,15 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 // --- Return tracks ---
@@ -47,10 +46,12 @@ func parseReturnTracks(res []interface{}) (GetReturnTracksOutput, error) {
 	return out, nil
 }
 
-func NewAbletonGetReturnTracks(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_return_tracks",
-		"Ableton Live: list return tracks (A/B/C…) with indices used as send_index. Requires the browser patch.",
-		func(_ *ai.ToolContext, _ struct{}) (GetReturnTracksOutput, error) {
+func NewAbletonGetReturnTracks(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[struct{}, GetReturnTracksOutput]{
+		Name:        "ableton_get_return_tracks",
+		Description: "Ableton Live: list return tracks (A/B/C…) with indices used as send_index. Requires the browser patch.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ struct{}) (GetReturnTracksOutput, error) {
 			res, err := client.Query("/live/song/get/return_tracks")
 			if err != nil {
 				return GetReturnTracksOutput{}, wrapActionable(err, "return_tracks_unavailable",
@@ -58,7 +59,7 @@ func NewAbletonGetReturnTracks(g *genkit.Genkit, client *abletonosc.Client) ai.T
 			}
 			return parseReturnTracks(res)
 		},
-	)
+	})
 }
 
 type CreateReturnTrackOutput struct {
@@ -67,10 +68,12 @@ type CreateReturnTrackOutput struct {
 	ReturnsAfter int    `json:"returns_after"`
 }
 
-func NewAbletonCreateReturnTrack(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_create_return_track",
-		"Ableton Live: create a new return track at the end of the return rack. Prefer ableton_get_return_tracks afterward for the name (A/B/…). Requires AbletonOSC.",
-		func(_ *ai.ToolContext, _ struct{}) (CreateReturnTrackOutput, error) {
+func NewAbletonCreateReturnTrack(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[struct{}, CreateReturnTrackOutput]{
+		Name:        "ableton_create_return_track",
+		Description: "Ableton Live: create a new return track at the end of the return rack. Prefer ableton_get_return_tracks afterward for the name (A/B/…). Requires AbletonOSC.",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, _ struct{}) (CreateReturnTrackOutput, error) {
 			before := 0
 			if res, err := client.Query("/live/song/get/return_tracks"); err == nil {
 				if parsed, perr := parseReturnTracks(res); perr == nil {
@@ -103,7 +106,7 @@ func NewAbletonCreateReturnTrack(g *genkit.Genkit, client *abletonosc.Client) ai
 				ReturnsAfter: after,
 			}, nil
 		},
-	)
+	})
 }
 
 // --- Sends ---
@@ -111,12 +114,12 @@ func NewAbletonCreateReturnTrack(g *genkit.Genkit, client *abletonosc.Client) ai
 type TrackSend struct {
 	SendIndex  int     `json:"send_index"`
 	ReturnName string  `json:"return_name,omitempty"`
-	Value      float64 `json:"value" jsonschema:"description=Normalized send amount (~0..1; ~0.85 ≈ 0 dB)"`
-	Display    string  `json:"display,omitempty" jsonschema:"description=The send level as Live shows it\\, e.g. -12.0 dB (needs the dB mixer patch)"`
+	Value      float64 `json:"value" jsonschema:"Normalized send amount (~0..1; ~0.85 ≈ 0 dB)"`
+	Display    string  `json:"display,omitempty" jsonschema:"The send level as Live shows it, e.g. -12.0 dB (needs the dB mixer patch)"`
 }
 
 type GetTrackSendsInput struct {
-	TrackIndex int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
+	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
 }
 
 type GetTrackSendsOutput struct {
@@ -124,13 +127,15 @@ type GetTrackSendsOutput struct {
 	Sends      []TrackSend `json:"sends"`
 }
 
-func NewAbletonGetTrackSends(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_track_sends",
-		"Ableton Live: get all send amounts on a track, raw (~0..1) and as Live displays them in dB. send_index matches return track order (0=A, 1=B, …).",
-		func(_ *ai.ToolContext, input GetTrackSendsInput) (GetTrackSendsOutput, error) {
+func NewAbletonGetTrackSends(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[GetTrackSendsInput, GetTrackSendsOutput]{
+		Name:        "ableton_get_track_sends",
+		Description: "Ableton Live: get all send amounts on a track, raw (~0..1) and as Live displays them in dB. send_index matches return track order (0=A, 1=B, …).",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input GetTrackSendsInput) (GetTrackSendsOutput, error) {
 			return getTrackSends(client, input)
 		},
-	)
+	})
 }
 
 func getTrackSends(client mixerDBClient, input GetTrackSendsInput) (GetTrackSendsOutput, error) {
@@ -178,20 +183,22 @@ func getTrackSends(client mixerDBClient, input GetTrackSendsInput) (GetTrackSend
 }
 
 type SetTrackSendInput struct {
-	TrackIndex int      `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	SendIndex  int      `json:"send_index" jsonschema:"description=Return index (0=A\\, 1=B\\, …),minimum=0"`
-	Value      *float64 `json:"value,omitempty" jsonschema:"description=Raw send amount 0.0-1.0. Give exactly one of value\\, db\\, delta_db,minimum=0,maximum=1"`
-	DB         *float64 `json:"db,omitempty" jsonschema:"description=Absolute send level in dB as Live displays it (e.g. -12). -70 or lower means off"`
-	DeltaDB    *float64 `json:"delta_db,omitempty" jsonschema:"description=Change from the current send level in dB"`
+	TrackIndex int      `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	SendIndex  int      `json:"send_index" jsonschema:"Return index (0=A, 1=B, …)" schema:"minimum=0"`
+	Value      *float64 `json:"value,omitempty" jsonschema:"Raw send amount 0.0-1.0. Give exactly one of value, db, delta_db" schema:"minimum=0,maximum=1"`
+	DB         *float64 `json:"db,omitempty" jsonschema:"Absolute send level in dB as Live displays it (e.g. -12). -70 or lower means off"`
+	DeltaDB    *float64 `json:"delta_db,omitempty" jsonschema:"Change from the current send level in dB"`
 }
 
-func NewAbletonSetTrackSend(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_track_send",
-		"Ableton Live: set a track's send to a return (send_index 0=A, 1=B, …) as dB (`db`), as a change in dB (`delta_db`), or as a raw amount (`value`, 0.0-1.0). Returns the level Live now displays.",
-		func(_ *ai.ToolContext, input SetTrackSendInput) (MixerLevelOutput, error) {
+func NewAbletonSetTrackSend(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetTrackSendInput, MixerLevelOutput]{
+		Name:        "ableton_set_track_send",
+		Description: "Ableton Live: set a track's send to a return (send_index 0=A, 1=B, …) as dB (`db`), as a change in dB (`delta_db`), or as a raw amount (`value`, 0.0-1.0). Returns the level Live now displays.",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetTrackSendInput) (MixerLevelOutput, error) {
 			return setTrackSend(client, input)
 		},
-	)
+	})
 }
 
 func setTrackSend(c mixerDBClient, input SetTrackSendInput) (MixerLevelOutput, error) {
@@ -210,8 +217,8 @@ func setTrackSend(c mixerDBClient, input SetTrackSendInput) (MixerLevelOutput, e
 // --- Device sidechain (Compressor input routing) ---
 
 type DeviceSidechainInput struct {
-	TrackIndex  int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int `json:"device_index" jsonschema:"description=Usually a Compressor (or other device with Sidechain input routing),minimum=0"`
+	TrackIndex  int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int `json:"device_index" jsonschema:"Usually a Compressor (or other device with Sidechain input routing)" schema:"minimum=0"`
 }
 
 type DeviceSidechainOutput struct {
@@ -316,10 +323,12 @@ func parseDeviceRoutingSet(res []interface{}) (string, error) {
 	}
 }
 
-func NewAbletonGetDeviceSidechain(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_device_sidechain",
-		"Ableton Live: get a device's sidechain input routing (Compressor on Live 11+) — current type/channel and available options. Requires the browser patch.",
-		func(_ *ai.ToolContext, input DeviceSidechainInput) (DeviceSidechainOutput, error) {
+func NewAbletonGetDeviceSidechain(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DeviceSidechainInput, DeviceSidechainOutput]{
+		Name:        "ableton_get_device_sidechain",
+		Description: "Ableton Live: get a device's sidechain input routing (Compressor on Live 11+) — current type/channel and available options. Requires the browser patch.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input DeviceSidechainInput) (DeviceSidechainOutput, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return DeviceSidechainOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -359,14 +368,14 @@ func NewAbletonGetDeviceSidechain(g *genkit.Genkit, client *abletonosc.Client) a
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type SetDeviceSidechainInput struct {
-	TrackIndex     int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex    int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	RoutingType    string `json:"routing_type,omitempty" jsonschema:"description=Sidechain source track name (from available_types)\\, e.g. the kick track"`
-	RoutingChannel string `json:"routing_channel,omitempty" jsonschema:"description=Optional channel within the source (from available_channels)"`
+	TrackIndex     int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex    int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	RoutingType    string `json:"routing_type,omitempty" jsonschema:"Sidechain source track name (from available_types), e.g. the kick track"`
+	RoutingChannel string `json:"routing_channel,omitempty" jsonschema:"Optional channel within the source (from available_channels)"`
 }
 
 type SetDeviceSidechainOutput struct {
@@ -376,10 +385,12 @@ type SetDeviceSidechainOutput struct {
 	RoutingChannel string `json:"routing_channel,omitempty"`
 }
 
-func NewAbletonSetDeviceSidechain(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_device_sidechain",
-		"Ableton Live: set a device's sidechain input routing (Compressor). Pass routing_type (source track display name) and optionally routing_channel. Then enable Sidechain on the device via ableton_set_device_parameter_string if needed. Requires the browser patch.",
-		func(_ *ai.ToolContext, input SetDeviceSidechainInput) (SetDeviceSidechainOutput, error) {
+func NewAbletonSetDeviceSidechain(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetDeviceSidechainInput, SetDeviceSidechainOutput]{
+		Name:        "ableton_set_device_sidechain",
+		Description: "Ableton Live: set a device's sidechain input routing (Compressor). Pass routing_type (source track display name) and optionally routing_channel. Then enable Sidechain on the device via ableton_set_device_parameter_string if needed. Requires the browser patch.",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetDeviceSidechainInput) (SetDeviceSidechainOutput, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SetDeviceSidechainOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -417,5 +428,5 @@ func NewAbletonSetDeviceSidechain(g *genkit.Genkit, client *abletonosc.Client) a
 			}
 			return out, nil
 		},
-	)
+	})
 }

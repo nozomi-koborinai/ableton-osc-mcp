@@ -1,13 +1,12 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 // clipWarpModes indexes the Live Object Model Clip.warp_mode enum.
@@ -48,8 +47,8 @@ func slotHasClip(client *abletonosc.Client, track, clip int) (bool, error) {
 }
 
 type ClipPropertiesInput struct {
-	TrackIndex int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
+	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
 }
 
 type ClipProperties struct {
@@ -60,8 +59,8 @@ type ClipProperties struct {
 	FilePath     string   `json:"file_path,omitempty"`
 	Gain         *float64 `json:"gain,omitempty"`
 	GainDisplay  string   `json:"gain_display,omitempty"`
-	PitchCoarse  *int     `json:"pitch_coarse,omitempty" jsonschema:"description=Transpose in semitones (audio clips)"`
-	PitchFine    *int     `json:"pitch_fine,omitempty" jsonschema:"description=Detune in cents (audio clips)"`
+	PitchCoarse  *int     `json:"pitch_coarse,omitempty" jsonschema:"Transpose in semitones (audio clips)"`
+	PitchFine    *int     `json:"pitch_fine,omitempty" jsonschema:"Detune in cents (audio clips)"`
 	WarpMode     *int     `json:"warp_mode,omitempty"`
 	WarpModeName string   `json:"warp_mode_name,omitempty"`
 	Warping      *bool    `json:"warping,omitempty"`
@@ -71,10 +70,12 @@ type ClipProperties struct {
 	LoopEnd      *float64 `json:"loop_end,omitempty"`
 }
 
-func NewAbletonGetClipProperties(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_clip_properties",
-		"Ableton Live: get a clip's edit state. Audio clips: pitch_coarse (transpose semitones), pitch_fine (detune cents), warp_mode/warping, gain, file_path. Both: length, start/end markers, loop. Uses stock AbletonOSC",
-		func(_ *ai.ToolContext, input ClipPropertiesInput) (ClipProperties, error) {
+func NewAbletonGetClipProperties(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[ClipPropertiesInput, ClipProperties]{
+		Name:        "ableton_get_clip_properties",
+		Description: "Ableton Live: get a clip's edit state. Audio clips: pitch_coarse (transpose semitones), pitch_fine (detune cents), warp_mode/warping, gain, file_path. Both: length, start/end markers, loop. Uses stock AbletonOSC",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input ClipPropertiesInput) (ClipProperties, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipProperties{}, err
 			}
@@ -148,14 +149,14 @@ func NewAbletonGetClipProperties(g *genkit.Genkit, client *abletonosc.Client) ai
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type SetClipPitchInput struct {
-	TrackIndex int  `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int  `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
-	Coarse     *int `json:"coarse,omitempty" jsonschema:"description=Transpose in semitones (-48..48)"`
-	Fine       *int `json:"fine,omitempty" jsonschema:"description=Detune in cents (-50..50)"`
+	TrackIndex int  `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int  `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	Coarse     *int `json:"coarse,omitempty" jsonschema:"Transpose in semitones (-48..48)"`
+	Fine       *int `json:"fine,omitempty" jsonschema:"Detune in cents (-50..50)"`
 }
 
 type ClipPitchOutput struct {
@@ -165,10 +166,12 @@ type ClipPitchOutput struct {
 	PitchFine   int `json:"pitch_fine"`
 }
 
-func NewAbletonSetClipPitch(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_clip_pitch",
-		"Ableton Live: transpose (coarse semitones) and/or detune (fine cents) an audio clip. Key-matching by sample edit, not project tempo. Uses stock AbletonOSC",
-		func(_ *ai.ToolContext, input SetClipPitchInput) (ClipPitchOutput, error) {
+func NewAbletonSetClipPitch(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetClipPitchInput, ClipPitchOutput]{
+		Name:        "ableton_set_clip_pitch",
+		Description: "Ableton Live: transpose (coarse semitones) and/or detune (fine cents) an audio clip. Key-matching by sample edit, not project tempo. Uses stock AbletonOSC",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetClipPitchInput) (ClipPitchOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipPitchOutput{}, err
 			}
@@ -203,14 +206,14 @@ func NewAbletonSetClipPitch(g *genkit.Genkit, client *abletonosc.Client) ai.Tool
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type SetClipWarpInput struct {
-	TrackIndex int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int    `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
-	Warping    *bool  `json:"warping,omitempty" jsonschema:"description=Enable/disable warping"`
-	WarpMode   string `json:"warp_mode,omitempty" jsonschema:"description=Beats\\, Tones\\, Texture\\, Re-Pitch\\, Complex\\, REX\\, or Complex Pro"`
+	TrackIndex int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int    `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	Warping    *bool  `json:"warping,omitempty" jsonschema:"Enable/disable warping"`
+	WarpMode   string `json:"warp_mode,omitempty" jsonschema:"Beats, Tones, Texture, Re-Pitch, Complex, REX, or Complex Pro"`
 }
 
 type ClipWarpOutput struct {
@@ -221,10 +224,12 @@ type ClipWarpOutput struct {
 	WarpModeName string `json:"warp_mode_name"`
 }
 
-func NewAbletonSetClipWarp(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_clip_warp",
-		"Ableton Live: set an audio clip's warping on/off and/or warp mode (Beats/Tones/Texture/Re-Pitch/Complex/REX/Complex Pro). Uses stock AbletonOSC",
-		func(_ *ai.ToolContext, input SetClipWarpInput) (ClipWarpOutput, error) {
+func NewAbletonSetClipWarp(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetClipWarpInput, ClipWarpOutput]{
+		Name:        "ableton_set_clip_warp",
+		Description: "Ableton Live: set an audio clip's warping on/off and/or warp mode (Beats/Tones/Texture/Re-Pitch/Complex/REX/Complex Pro). Uses stock AbletonOSC",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetClipWarpInput) (ClipWarpOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipWarpOutput{}, err
 			}
@@ -262,16 +267,16 @@ func NewAbletonSetClipWarp(g *genkit.Genkit, client *abletonosc.Client) ai.Tool 
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type SetClipRegionInput struct {
-	TrackIndex  int      `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex   int      `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
-	StartMarker *float64 `json:"start_marker,omitempty" jsonschema:"description=Start marker in beats"`
-	EndMarker   *float64 `json:"end_marker,omitempty" jsonschema:"description=End marker in beats"`
-	LoopStart   *float64 `json:"loop_start,omitempty" jsonschema:"description=Loop start in beats"`
-	LoopEnd     *float64 `json:"loop_end,omitempty" jsonschema:"description=Loop end in beats"`
+	TrackIndex  int      `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex   int      `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	StartMarker *float64 `json:"start_marker,omitempty" jsonschema:"Start marker in beats"`
+	EndMarker   *float64 `json:"end_marker,omitempty" jsonschema:"End marker in beats"`
+	LoopStart   *float64 `json:"loop_start,omitempty" jsonschema:"Loop start in beats"`
+	LoopEnd     *float64 `json:"loop_end,omitempty" jsonschema:"Loop end in beats"`
 }
 
 type ClipRegionOutput struct {
@@ -283,10 +288,12 @@ type ClipRegionOutput struct {
 	LoopEnd     float64 `json:"loop_end"`
 }
 
-func NewAbletonSetClipRegion(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_clip_region",
-		"Ableton Live: set a clip's start/end markers and loop points (in beats). Non-destructive way to focus a region before cropping. Uses stock AbletonOSC",
-		func(_ *ai.ToolContext, input SetClipRegionInput) (ClipRegionOutput, error) {
+func NewAbletonSetClipRegion(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetClipRegionInput, ClipRegionOutput]{
+		Name:        "ableton_set_clip_region",
+		Description: "Ableton Live: set a clip's start/end markers and loop points (in beats). Non-destructive way to focus a region before cropping. Uses stock AbletonOSC",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetClipRegionInput) (ClipRegionOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipRegionOutput{}, err
 			}
@@ -327,17 +334,17 @@ func NewAbletonSetClipRegion(g *genkit.Genkit, client *abletonosc.Client) ai.Too
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type ExtractClipRegionInput struct {
-	TrackIndex      int     `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	SourceClipIndex int     `json:"source_clip_index" jsonschema:"description=Slot holding the source audio clip,minimum=0"`
-	TargetClipIndex int     `json:"target_clip_index" jsonschema:"description=Empty slot to place the extracted region,minimum=0"`
-	StartBeats      float64 `json:"start_beats" jsonschema:"description=Region start within the source clip (beats)"`
-	EndBeats        float64 `json:"end_beats" jsonschema:"description=Region end within the source clip (beats)"`
-	Name            string  `json:"name,omitempty" jsonschema:"description=Optional name for the new clip"`
-	Loop            *bool   `json:"loop,omitempty" jsonschema:"description=Loop the extracted region (default true)"`
+	TrackIndex      int     `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	SourceClipIndex int     `json:"source_clip_index" jsonschema:"Slot holding the source audio clip" schema:"minimum=0"`
+	TargetClipIndex int     `json:"target_clip_index" jsonschema:"Empty slot to place the extracted region" schema:"minimum=0"`
+	StartBeats      float64 `json:"start_beats" jsonschema:"Region start within the source clip (beats)"`
+	EndBeats        float64 `json:"end_beats" jsonschema:"Region end within the source clip (beats)"`
+	Name            string  `json:"name,omitempty" jsonschema:"Optional name for the new clip"`
+	Loop            *bool   `json:"loop,omitempty" jsonschema:"Loop the extracted region (default true)"`
 }
 
 type ExtractClipRegionOutput struct {
@@ -351,10 +358,12 @@ type ExtractClipRegionOutput struct {
 	Name        string  `json:"name,omitempty"`
 }
 
-func NewAbletonExtractClipRegion(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_extract_clip_region",
-		"Ableton Live: copy a region [start_beats, end_beats] of an existing audio clip into an empty slot as a new clip (non-destructive chop). Duplicates the source, then focuses markers/loop to the region. Turns one long sample into per-hit clips. Uses stock AbletonOSC",
-		func(_ *ai.ToolContext, input ExtractClipRegionInput) (ExtractClipRegionOutput, error) {
+func NewAbletonExtractClipRegion(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[ExtractClipRegionInput, ExtractClipRegionOutput]{
+		Name:        "ableton_extract_clip_region",
+		Description: "Ableton Live: copy a region [start_beats, end_beats] of an existing audio clip into an empty slot as a new clip (non-destructive chop). Duplicates the source, then focuses markers/loop to the region. Turns one long sample into per-hit clips. Uses stock AbletonOSC",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input ExtractClipRegionInput) (ExtractClipRegionOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.SourceClipIndex); err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
@@ -452,5 +461,5 @@ func NewAbletonExtractClipRegion(g *genkit.Genkit, client *abletonosc.Client) ai
 			}
 			return out, nil
 		},
-	)
+	})
 }

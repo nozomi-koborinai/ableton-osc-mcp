@@ -1,14 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type sceneOpsClient interface {
@@ -33,10 +32,12 @@ type SceneNameEntry struct {
 	Name  string `json:"name"`
 }
 
-func NewAbletonGetSceneNames(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_scene_names",
-		"Ableton Live: list scene names with indices (Intro/Verse/Hook anchors)",
-		func(_ *ai.ToolContext, _ struct{}) (GetSceneNamesOutput, error) {
+func NewAbletonGetSceneNames(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[struct{}, GetSceneNamesOutput]{
+		Name:        "ableton_get_scene_names",
+		Description: "Ableton Live: list scene names with indices (Intro/Verse/Hook anchors)",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ struct{}) (GetSceneNamesOutput, error) {
 			names, err := querySceneNames(client)
 			if err != nil {
 				return GetSceneNamesOutput{}, fmt.Errorf("get scene names: %w", err)
@@ -47,18 +48,20 @@ func NewAbletonGetSceneNames(g *genkit.Genkit, client *abletonosc.Client) ai.Too
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type SetSceneNameInput struct {
-	SceneIndex int    `json:"scene_index" jsonschema:"description=Scene index (0-based),minimum=0"`
-	Name       string `json:"name" jsonschema:"description=New scene name (e.g. Intro\\, Verse\\, Hook)"`
+	SceneIndex int    `json:"scene_index" jsonschema:"Scene index (0-based)" schema:"minimum=0"`
+	Name       string `json:"name" jsonschema:"New scene name (e.g. Intro, Verse, Hook)"`
 }
 
-func NewAbletonSetSceneName(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_scene_name",
-		"Ableton Live: rename a scene (e.g. Intro, Verse, Hook)",
-		func(_ *ai.ToolContext, input SetSceneNameInput) (SentOutput, error) {
+func NewAbletonSetSceneName(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetSceneNameInput, SentOutput]{
+		Name:        "ableton_set_scene_name",
+		Description: "Ableton Live: rename a scene (e.g. Intro, Verse, Hook)",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetSceneNameInput) (SentOutput, error) {
 			if input.SceneIndex < 0 {
 				return SentOutput{}, errors.New("scene_index must be >= 0")
 			}
@@ -71,11 +74,11 @@ func NewAbletonSetSceneName(g *genkit.Genkit, client *abletonosc.Client) ai.Tool
 			}
 			return SentOutput{Sent: true}, nil
 		},
-	)
+	})
 }
 
 type CreateNamedScenesInput struct {
-	Names []string `json:"names" jsonschema:"description=Scene names to create at the end of the session (e.g. Intro\\, Verse\\, Hook\\, Outro)"`
+	Names []string `json:"names" jsonschema:"Scene names to create at the end of the session (e.g. Intro, Verse, Hook, Outro)"`
 }
 
 type CreateNamedScenesOutput struct {
@@ -123,26 +126,28 @@ func createNamedScenes(client sceneOpsClient, names []string) (CreateNamedScenes
 	return CreateNamedScenesOutput{Created: created, ScenesAfter: after}, nil
 }
 
-func NewAbletonCreateNamedScenes(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_create_named_scenes",
-		"Ableton Live: append empty named scenes (e.g. Intro, Verse, Hook) for section structure. Fill clips afterward, or use ableton_set_scene_clip_presence for subtractive arrangement from a full source scene.",
-		func(_ *ai.ToolContext, input CreateNamedScenesInput) (CreateNamedScenesOutput, error) {
+func NewAbletonCreateNamedScenes(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[CreateNamedScenesInput, CreateNamedScenesOutput]{
+		Name:        "ableton_create_named_scenes",
+		Description: "Ableton Live: append empty named scenes (e.g. Intro, Verse, Hook) for section structure. Fill clips afterward, or use ableton_set_scene_clip_presence for subtractive arrangement from a full source scene.",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input CreateNamedScenesInput) (CreateNamedScenesOutput, error) {
 			return createNamedScenes(client, input.Names)
 		},
-	)
+	})
 }
 
 type SetSceneClipPresenceInput struct {
-	SceneIndex       int   `json:"scene_index" jsonschema:"description=Target scene (clip-slot row) to show/hide clips on,minimum=0"`
-	TrackIndices     []int `json:"track_indices,omitempty" jsonschema:"description=Tracks to affect; omit or empty = all tracks"`
-	Present          bool  `json:"present" jsonschema:"description=false deletes clips in the scene (subtractive); true copies from source_scene_index"`
-	SourceSceneIndex *int  `json:"source_scene_index,omitempty" jsonschema:"description=Required when present=true: scene to copy clips from,minimum=0"`
-	Confirm          bool  `json:"confirm,omitempty" jsonschema:"description=Required when present=false (destructive delete). Omit/false returns a preview error."`
+	SceneIndex       int   `json:"scene_index" jsonschema:"Target scene (clip-slot row) to show/hide clips on" schema:"minimum=0"`
+	TrackIndices     []int `json:"track_indices,omitempty" jsonschema:"Tracks to affect; omit or empty = all tracks"`
+	Present          bool  `json:"present" jsonschema:"false deletes clips in the scene (subtractive); true copies from source_scene_index"`
+	SourceSceneIndex *int  `json:"source_scene_index,omitempty" jsonschema:"Required when present=true: scene to copy clips from" schema:"minimum=0"`
+	Confirm          bool  `json:"confirm,omitempty" jsonschema:"Required when present=false (destructive delete). Omit/false returns a preview error."`
 }
 
 type SceneClipPresenceChange struct {
 	TrackIndex int    `json:"track_index"`
-	Action     string `json:"action" jsonschema:"description=deleted\\, restored\\, skipped_empty\\, skipped_already_present\\, skipped_no_source"`
+	Action     string `json:"action" jsonschema:"deleted, restored, skipped_empty, skipped_already_present, skipped_no_source"`
 }
 
 type SetSceneClipPresenceOutput struct {
@@ -248,11 +253,13 @@ func queryHasClip(client oscQuerier, track, clip int) (bool, error) {
 	return abletonosc.AsBool(res[2])
 }
 
-func NewAbletonSetSceneClipPresence(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_scene_clip_presence",
-		"Ableton Live: subtractive arrangement helper — hide (delete) or restore clips on a scene row. present=false clears the scene; present=true copies from source_scene_index into empty slots. Use track_indices to affect a subset of tracks.",
-		func(_ *ai.ToolContext, input SetSceneClipPresenceInput) (SetSceneClipPresenceOutput, error) {
+func NewAbletonSetSceneClipPresence(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetSceneClipPresenceInput, SetSceneClipPresenceOutput]{
+		Name:        "ableton_set_scene_clip_presence",
+		Description: "Ableton Live: subtractive arrangement helper — hide (delete) or restore clips on a scene row. present=false clears the scene; present=true copies from source_scene_index into empty slots. Use track_indices to affect a subset of tracks.",
+		Annotations: mcpserver.DestructiveIdempotent(),
+		Handler: func(ctx context.Context, input SetSceneClipPresenceInput) (SetSceneClipPresenceOutput, error) {
 			return setSceneClipPresence(client, input)
 		},
-	)
+	})
 }

@@ -1,14 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const (
@@ -17,10 +16,10 @@ const (
 )
 
 type MatchClipTempoInput struct {
-	TrackIndex int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int    `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
-	WarpMode   string `json:"warp_mode,omitempty" jsonschema:"description=Warp algorithm: beats (default\\, good for drums/loops) or complex (longer tonal samples)"`
-	Fire       bool   `json:"fire,omitempty" jsonschema:"description=Fire the clip after enabling warp"`
+	TrackIndex int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int    `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	WarpMode   string `json:"warp_mode,omitempty" jsonschema:"Warp algorithm: beats (default, good for drums/loops) or complex (longer tonal samples)"`
+	Fire       bool   `json:"fire,omitempty" jsonschema:"Fire the clip after enabling warp"`
 }
 
 type MatchClipTempoOutput struct {
@@ -40,13 +39,15 @@ type matchTempoClient interface {
 	Query(address string, args ...interface{}) ([]interface{}, error)
 }
 
-func NewAbletonMatchClipTempo(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_match_clip_tempo",
-		"Ableton Live: enable Warp on an audio clip so it follows the project tempo (useful after loading a Splice sample)",
-		func(_ *ai.ToolContext, input MatchClipTempoInput) (MatchClipTempoOutput, error) {
+func NewAbletonMatchClipTempo(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[MatchClipTempoInput, MatchClipTempoOutput]{
+		Name:        "ableton_match_clip_tempo",
+		Description: "Ableton Live: enable Warp on an audio clip so it follows the project tempo (useful after loading a Splice sample)",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input MatchClipTempoInput) (MatchClipTempoOutput, error) {
 			return matchClipTempo(client, input)
 		},
-	)
+	})
 }
 
 func matchClipTempo(client matchTempoClient, input MatchClipTempoInput) (MatchClipTempoOutput, error) {

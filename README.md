@@ -70,7 +70,7 @@ flowchart LR
     end
 
     subgraph MCP["MCP Server"]
-        Server["ableton-osc-mcp<br/>(Go + Genkit)"]
+        Server["ableton-osc-mcp<br/>(Go + mcp-go)"]
     end
 
     subgraph Ableton["Ableton Live"]
@@ -619,7 +619,7 @@ Once configured, you can ask your AI assistant:
 ## Built With
 
 - [Go](https://go.dev/) - Programming language
-- [Genkit for Go](https://genkit.dev/docs/model-context-protocol/?lang=go) - AI framework with MCP support
+- [mcp-go](https://github.com/mark3labs/mcp-go) - Native Go Model Context Protocol SDK
 - [AbletonOSC](https://github.com/ideoforms/AbletonOSC) - OSC interface for Ableton Live
 
 ## License

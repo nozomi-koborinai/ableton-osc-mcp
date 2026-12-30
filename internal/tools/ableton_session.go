@@ -1,12 +1,11 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type SessionTrack struct {
@@ -25,13 +24,15 @@ type sessionQuerier interface {
 	Query(address string, args ...interface{}) ([]interface{}, error)
 }
 
-func NewAbletonGetSessionSnapshot(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_session_snapshot",
-		"Ableton Live: get tempo, playback state, scenes, and indexed track names. Use when you need track or scene indices you do not already have; a request that names its own target does not need this first.",
-		func(_ *ai.ToolContext, _ EmptyInput) (SessionSnapshotOutput, error) {
+func NewAbletonGetSessionSnapshot(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, SessionSnapshotOutput]{
+		Name:        "ableton_get_session_snapshot",
+		Description: "Ableton Live: get tempo, playback state, scenes, and indexed track names. Use when you need track or scene indices you do not already have; a request that names its own target does not need this first.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ EmptyInput) (SessionSnapshotOutput, error) {
 			return getSessionSnapshot(client)
 		},
-	)
+	})
 }
 
 func getSessionSnapshot(client sessionQuerier) (SessionSnapshotOutput, error) {

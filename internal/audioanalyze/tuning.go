@@ -17,9 +17,9 @@ const (
 // often pitched up or down as a whole; 45 cents flat is half way to the next
 // key as far as a semitone grid is concerned, and splits every note in two.
 type Tuning struct {
-	Cents      float64 `json:"cents" jsonschema:"description=Offset from A=440 equal temperament\\, -50 to +50. Already applied to key and chords"`
-	Confidence float64 `json:"confidence" jsonschema:"description=0-1. Low for drums and noise\\, where there is no pitch to be in or out of tune; below 0.2 no correction is applied"`
-	A4Hz       float64 `json:"a4_hz" jsonschema:"description=What A4 is in this track"`
+	Cents      float64 `json:"cents" jsonschema:"Offset from A=440 equal temperament, -50 to +50. Already applied to key and chords"`
+	Confidence float64 `json:"confidence" jsonschema:"0-1. Low for drums and noise, where there is no pitch to be in or out of tune; below 0.2 no correction is applied"`
+	A4Hz       float64 `json:"a4_hz" jsonschema:"What A4 is in this track"`
 }
 
 // estimateTuning reads the spectral peaks of every frame to a fraction of a bin

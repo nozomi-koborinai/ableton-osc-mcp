@@ -18,16 +18,16 @@ const (
 
 // DrumStep is one step of the two-bar cycle that sounds often enough to count.
 type DrumStep struct {
-	Step     int     `json:"step" jsonschema:"description=0-31: sixteenths over two bars"`
-	Share    float64 `json:"share" jsonschema:"description=Share of the rounds in which the step sounds"`
-	Strength float64 `json:"strength" jsonschema:"description=How hard it hits when it does\\, 0-1 within its lane"`
+	Step     int     `json:"step" jsonschema:"0-31: sixteenths over two bars"`
+	Share    float64 `json:"share" jsonschema:"Share of the rounds in which the step sounds"`
+	Strength float64 `json:"strength" jsonschema:"How hard it hits when it does, 0-1 within its lane"`
 }
 
 // DrumLane is the pattern of one frequency band.
 type DrumLane struct {
 	Name    string     `json:"name"`
 	Hears   string     `json:"hears"`
-	Pattern string     `json:"pattern" jsonschema:"description=Two bars of sixteenths: x sounds in most rounds\\, o in some\\, . hardly ever"`
+	Pattern string     `json:"pattern" jsonschema:"Two bars of sixteenths: x sounds in most rounds, o in some, . hardly ever"`
 	Steps   []DrumStep `json:"steps"`
 }
 

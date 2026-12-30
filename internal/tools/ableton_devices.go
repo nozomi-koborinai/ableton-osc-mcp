@@ -1,30 +1,29 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type GetDeviceParametersInput struct {
-	TrackIndex  int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
+	TrackIndex  int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
 }
 
 type DeviceParameter struct {
 	Index        int     `json:"index"`
 	Name         string  `json:"name"`
 	Value        float64 `json:"value"`
-	DisplayValue string  `json:"display_value,omitempty" jsonschema:"description=Human-readable value with units or enum name (e.g. 37.0 Hz\\, 1/2\\, Ins); requires the browser patch"`
+	DisplayValue string  `json:"display_value,omitempty" jsonschema:"Human-readable value with units or enum name (e.g. 37.0 Hz, 1/2, Ins); requires the browser patch"`
 	Min          float64 `json:"min"`
 	Max          float64 `json:"max"`
-	IsQuantized  *bool   `json:"is_quantized,omitempty" jsonschema:"description=true for stepped/enum parameters such as filter type or mix mode"`
+	IsQuantized  *bool   `json:"is_quantized,omitempty" jsonschema:"true for stepped/enum parameters such as filter type or mix mode"`
 }
 
 type DeviceParametersOutput struct {
@@ -34,10 +33,10 @@ type DeviceParametersOutput struct {
 }
 
 type SetDeviceParameterInput struct {
-	TrackIndex     int     `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex    int     `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	ParameterIndex int     `json:"parameter_index" jsonschema:"description=Parameter index (from get_device_parameters),minimum=0"`
-	Value          float64 `json:"value" jsonschema:"description=Parameter value to set"`
+	TrackIndex     int     `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex    int     `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	ParameterIndex int     `json:"parameter_index" jsonschema:"Parameter index (from get_device_parameters)" schema:"minimum=0"`
+	Value          float64 `json:"value" jsonschema:"Parameter value to set"`
 }
 
 // buildDeviceParameters merges the parallel parameter lists returned by AbletonOSC
@@ -77,9 +76,12 @@ func buildDeviceParameters(names []string, values, mins, maxs, displays, quantiz
 	return params, nil
 }
 
-func NewAbletonGetDeviceParameters(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_device_parameters", "Ableton Live: get all parameters of a device on a track, including human-readable display values (units/enum names) when the browser patch is installed",
-		func(_ *ai.ToolContext, input GetDeviceParametersInput) (DeviceParametersOutput, error) {
+func NewAbletonGetDeviceParameters(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[GetDeviceParametersInput, DeviceParametersOutput]{
+		Name:        "ableton_get_device_parameters",
+		Description: "Ableton Live: get all parameters of a device on a track, including human-readable display values (units/enum names) when the browser patch is installed",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input GetDeviceParametersInput) (DeviceParametersOutput, error) {
 			if input.TrackIndex < 0 {
 				return DeviceParametersOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -148,12 +150,15 @@ func NewAbletonGetDeviceParameters(g *genkit.Genkit, client *abletonosc.Client) 
 				Parameters:  params,
 			}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonSetDeviceParameter(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_device_parameter", "Ableton Live: set a device parameter value",
-		func(_ *ai.ToolContext, input SetDeviceParameterInput) (SentOutput, error) {
+func NewAbletonSetDeviceParameter(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetDeviceParameterInput, SentOutput]{
+		Name:        "ableton_set_device_parameter",
+		Description: "Ableton Live: set a device parameter value",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetDeviceParameterInput) (SentOutput, error) {
 			if input.TrackIndex < 0 {
 				return SentOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -173,24 +178,24 @@ func NewAbletonSetDeviceParameter(g *genkit.Genkit, client *abletonosc.Client) a
 			}
 			return SentOutput{Sent: true}, nil
 		},
-	)
+	})
 }
 
 type SetDeviceParameterStringInput struct {
-	TrackIndex     int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex    int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	ParameterIndex int    `json:"parameter_index" jsonschema:"description=Parameter index (from get_device_parameters),minimum=0"`
-	Value          string `json:"value" jsonschema:"description=Human-readable value: enum name (e.g. Ins) or numeric with unit (e.g. 180 Hz\\, -3.5 dB\\, 50 %)"`
+	TrackIndex     int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex    int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	ParameterIndex int    `json:"parameter_index" jsonschema:"Parameter index (from get_device_parameters)" schema:"minimum=0"`
+	Value          string `json:"value" jsonschema:"Human-readable value: enum name (e.g. Ins) or numeric with unit (e.g. 180 Hz, -3.5 dB, 50 %)"`
 }
 
 type SetDeviceParameterStringOutput struct {
 	TrackIndex     int      `json:"track_index"`
 	DeviceIndex    int      `json:"device_index"`
 	ParameterIndex int      `json:"parameter_index"`
-	Status         string   `json:"status" jsonschema:"description=set\\, or no_match / invalid_* on failure"`
-	Value          float64  `json:"value,omitempty" jsonschema:"description=Resolved numeric value when status is set"`
-	DisplayValue   string   `json:"display_value,omitempty" jsonschema:"description=Resolved human-readable value when status is set"`
-	Options        []string `json:"options,omitempty" jsonschema:"description=Available enum options when status is no_match"`
+	Status         string   `json:"status" jsonschema:"set, or no_match / invalid_* on failure"`
+	Value          float64  `json:"value,omitempty" jsonschema:"Resolved numeric value when status is set"`
+	DisplayValue   string   `json:"display_value,omitempty" jsonschema:"Resolved human-readable value when status is set"`
+	Options        []string `json:"options,omitempty" jsonschema:"Available enum options when status is no_match"`
 }
 
 func parseSetDeviceParameterStringResponse(res []interface{}) (SetDeviceParameterStringOutput, error) {
@@ -242,10 +247,12 @@ func parseSetDeviceParameterStringResponse(res []interface{}) (SetDeviceParamete
 	}
 }
 
-func NewAbletonSetDeviceParameterString(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_device_parameter_string",
-		"Ableton Live: set a device parameter from a human-readable string such as an enum name (Ins) or a numeric value with unit (180 Hz, -3.5 dB, 50 %); requires the browser patch",
-		func(_ *ai.ToolContext, input SetDeviceParameterStringInput) (SetDeviceParameterStringOutput, error) {
+func NewAbletonSetDeviceParameterString(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetDeviceParameterStringInput, SetDeviceParameterStringOutput]{
+		Name:        "ableton_set_device_parameter_string",
+		Description: "Ableton Live: set a device parameter from a human-readable string such as an enum name (Ins) or a numeric value with unit (180 Hz, -3.5 dB, 50 %); requires the browser patch",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetDeviceParameterStringInput) (SetDeviceParameterStringOutput, error) {
 			if input.TrackIndex < 0 {
 				return SetDeviceParameterStringOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -272,22 +279,22 @@ func NewAbletonSetDeviceParameterString(g *genkit.Genkit, client *abletonosc.Cli
 			}
 			return parseSetDeviceParameterStringResponse(res)
 		},
-	)
+	})
 }
 
 type DeleteDeviceInput struct {
-	TrackIndex  int  `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int  `json:"device_index" jsonschema:"description=Device index on the track (from get_track_devices),minimum=0"`
-	Confirm     bool `json:"confirm,omitempty" jsonschema:"description=Must be true to execute; omit/false returns a preview error without deleting. Prefer ableton_preview_destructive first."`
+	TrackIndex  int  `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int  `json:"device_index" jsonschema:"Device index on the track (from get_track_devices)" schema:"minimum=0"`
+	Confirm     bool `json:"confirm,omitempty" jsonschema:"Must be true to execute; omit/false returns a preview error without deleting. Prefer ableton_preview_destructive first."`
 }
 
 type DeleteDeviceOutput struct {
 	TrackIndex    int    `json:"track_index"`
 	DeviceIndex   int    `json:"device_index"`
-	Status        string `json:"status" jsonschema:"description=deleted\\, or invalid_track_index / invalid_device_index / error on failure"`
-	DeviceName    string `json:"device_name,omitempty" jsonschema:"description=Name of the deleted device"`
-	DevicesBefore *int   `json:"devices_before,omitempty" jsonschema:"description=Device count before deletion"`
-	DevicesAfter  *int   `json:"devices_after,omitempty" jsonschema:"description=Device count after deletion; confirms success"`
+	Status        string `json:"status" jsonschema:"deleted, or invalid_track_index / invalid_device_index / error on failure"`
+	DeviceName    string `json:"device_name,omitempty" jsonschema:"Name of the deleted device"`
+	DevicesBefore *int   `json:"devices_before,omitempty" jsonschema:"Device count before deletion"`
+	DevicesAfter  *int   `json:"devices_after,omitempty" jsonschema:"Device count after deletion; confirms success"`
 }
 
 func parseDeleteDeviceResponse(res []interface{}) (DeleteDeviceOutput, error) {
@@ -330,10 +337,12 @@ func parseDeleteDeviceResponse(res []interface{}) (DeleteDeviceOutput, error) {
 	return out, nil
 }
 
-func NewAbletonDeleteDevice(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_delete_device",
-		"Ableton Live: delete a device from a track by index. Requires confirm=true. Returns device_name and devices_before/after so success is confirmed instead of fire-and-forget; requires the browser patch. To replace a device, delete then load the new one",
-		func(_ *ai.ToolContext, input DeleteDeviceInput) (DeleteDeviceOutput, error) {
+func NewAbletonDeleteDevice(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DeleteDeviceInput, DeleteDeviceOutput]{
+		Name:        "ableton_delete_device",
+		Description: "Ableton Live: delete a device from a track by index. Requires confirm=true. Returns device_name and devices_before/after so success is confirmed instead of fire-and-forget; requires the browser patch. To replace a device, delete then load the new one",
+		Annotations: mcpserver.DestructiveIdempotent(),
+		Handler: func(ctx context.Context, input DeleteDeviceInput) (DeleteDeviceOutput, error) {
 			if input.TrackIndex < 0 {
 				return DeleteDeviceOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -361,5 +370,5 @@ func NewAbletonDeleteDevice(g *genkit.Genkit, client *abletonosc.Client) ai.Tool
 			}
 			return out, nil
 		},
-	)
+	})
 }

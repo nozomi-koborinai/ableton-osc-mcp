@@ -29,10 +29,10 @@ var (
 // BeatGrid places beats and bar lines on the audio.
 type BeatGrid struct {
 	BPM                float64 `json:"bpm"`
-	BeatOffsetSec      float64 `json:"beat_offset_sec" jsonschema:"description=Time of the first beat"`
-	DownbeatSec        float64 `json:"downbeat_sec" jsonschema:"description=Time of the first bar line"`
-	DownbeatConfidence float64 `json:"downbeat_confidence" jsonschema:"description=0-1. When low\\, chords and drum patterns may be rotated by one to three beats; pass downbeat_sec to pin it"`
-	Bars               int     `json:"bars" jsonschema:"description=Whole bars on the grid"`
+	BeatOffsetSec      float64 `json:"beat_offset_sec" jsonschema:"Time of the first beat"`
+	DownbeatSec        float64 `json:"downbeat_sec" jsonschema:"Time of the first bar line"`
+	DownbeatConfidence float64 `json:"downbeat_confidence" jsonschema:"0-1. When low, chords and drum patterns may be rotated by one to three beats; pass downbeat_sec to pin it"`
+	Bars               int     `json:"bars" jsonschema:"Whole bars on the grid"`
 }
 
 type beatGridOptions struct {

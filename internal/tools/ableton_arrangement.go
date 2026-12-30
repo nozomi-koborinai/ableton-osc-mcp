@@ -1,16 +1,15 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const (
@@ -24,9 +23,9 @@ const (
 )
 
 type WriteArrangementInput struct {
-	Sections  []SongSection `json:"sections" jsonschema:"description=The song as a list of sections\\, each a scene for so many bars (1-64 sections\\, 400 bars in all). A section has to be a whole number of times as long as every clip in its scene"`
-	StartBar  int           `json:"start_bar,omitempty" jsonschema:"description=Bar of the Arrangement where the song starts (default 1),minimum=1"`
-	Overwrite bool          `json:"overwrite,omitempty" jsonschema:"description=Delete the Arrangement clips that are in the way\\, on the tracks that hold Session clips and on the Sections track. Only after the person has agreed: what is deleted does not come back"`
+	Sections  []SongSection `json:"sections" jsonschema:"The song as a list of sections, each a scene for so many bars (1-64 sections, 400 bars in all). A section has to be a whole number of times as long as every clip in its scene"`
+	StartBar  int           `json:"start_bar,omitempty" jsonschema:"Bar of the Arrangement where the song starts (default 1)" schema:"minimum=1"`
+	Overwrite bool          `json:"overwrite,omitempty" jsonschema:"Delete the Arrangement clips that are in the way, on the tracks that hold Session clips and on the Sections track. Only after the person has agreed: what is deleted does not come back"`
 }
 
 type WrittenSection struct {
@@ -39,7 +38,7 @@ type WrittenSection struct {
 
 type WriteArrangementOutput struct {
 	StartBar           int              `json:"start_bar"`
-	EndBar             int              `json:"end_bar" jsonschema:"description=Last bar of the song"`
+	EndBar             int              `json:"end_bar" jsonschema:"Last bar of the song"`
 	TotalBars          int              `json:"total_bars"`
 	DurationSec        float64          `json:"duration_sec"`
 	TempoBPM           float64          `json:"tempo_bpm"`
@@ -48,14 +47,14 @@ type WriteArrangementOutput struct {
 	ClipsPlaced        int              `json:"clips_placed"`
 	ClipsReplaced      int              `json:"clips_replaced"`
 	SectionsTrackIndex int              `json:"sections_track_index"`
-	Verified           bool             `json:"verified" jsonschema:"description=The Arrangement was read back and holds what was planned"`
+	Verified           bool             `json:"verified" jsonschema:"The Arrangement was read back and holds what was planned"`
 	Note               string           `json:"note"`
 }
 
 type GetArrangementInput struct {
-	FromBar      int   `json:"from_bar,omitempty" jsonschema:"description=First bar to read (default 1),minimum=1"`
-	ToBar        int   `json:"to_bar,omitempty" jsonschema:"description=Last bar to read (default: to the end),minimum=1"`
-	TrackIndices []int `json:"track_indices,omitempty" jsonschema:"description=Tracks to read (default all)"`
+	FromBar      int   `json:"from_bar,omitempty" jsonschema:"First bar to read (default 1)" schema:"minimum=1"`
+	ToBar        int   `json:"to_bar,omitempty" jsonschema:"Last bar to read (default: to the end)" schema:"minimum=1"`
+	TrackIndices []int `json:"track_indices,omitempty" jsonschema:"Tracks to read (default all)"`
 }
 
 // ArrangementSpan is a clip in the Arrangement, or several copies of it in a row.
@@ -63,7 +62,7 @@ type ArrangementSpan struct {
 	Name     string  `json:"name"`
 	StartBar float64 `json:"start_bar"`
 	Bars     float64 `json:"bars"`
-	Repeats  int     `json:"repeats,omitempty" jsonschema:"description=How many copies follow one another without a gap (omitted for one)"`
+	Repeats  int     `json:"repeats,omitempty" jsonschema:"How many copies follow one another without a gap (omitted for one)"`
 }
 
 type ArrangementLocator struct {
@@ -80,28 +79,32 @@ type ArrangementTrack struct {
 type GetArrangementOutput struct {
 	TempoBPM    float64              `json:"tempo_bpm"`
 	BeatsPerBar int                  `json:"beats_per_bar"`
-	EndBar      float64              `json:"end_bar" jsonschema:"description=Bar in which the last clip ends"`
-	Sections    []ArrangementSpan    `json:"sections" jsonschema:"description=What the Sections track shows: the song as ableton_write_arrangement wrote it"`
+	EndBar      float64              `json:"end_bar" jsonschema:"Bar in which the last clip ends"`
+	Sections    []ArrangementSpan    `json:"sections" jsonschema:"What the Sections track shows: the song as ableton_write_arrangement wrote it"`
 	Locators    []ArrangementLocator `json:"locators"`
-	Tracks      []ArrangementTrack   `json:"tracks" jsonschema:"description=Tracks that have Arrangement clips in the range"`
+	Tracks      []ArrangementTrack   `json:"tracks" jsonschema:"Tracks that have Arrangement clips in the range"`
 }
 
-func NewAbletonWriteArrangement(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_write_arrangement",
-		"Ableton Live: lay a song out in the Arrangement from `sections` (each a scene for so many bars): every clip of a section's scene is copied end to end until the section is full, and a MIDI track named 'Sections', added at the end of the set if missing, gets one empty clip per section with the section's name, so the shape of the song shows on the timeline. Playback is not stopped and the playhead is not moved. Refuses when Arrangement clips are in the way, on any track that holds Session clips or on the Sections track (an earlier version of the song may have used other tracks than this one); overwrite=true deletes those first, for good, so pass it only after the person has agreed. It deletes whole clips only: a clip that lies across the first or the last bar line of the song is refused either way, because Live 11 cannot cut one. A track without Session clips (a recorded vocal) is never touched. Reads the Arrangement back and reports whether it holds what was planned. A track that is playing a Session clip keeps playing that until Back to Arrangement is pressed in Live. The bounce (ableton_bounce_session_pass) records from the scenes, not from this: edits made on the timeline by hand are not in it.",
-		func(_ *ai.ToolContext, input WriteArrangementInput) (WriteArrangementOutput, error) {
+func NewAbletonWriteArrangement(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[WriteArrangementInput, WriteArrangementOutput]{
+		Name:        "ableton_write_arrangement",
+		Description: "Ableton Live: lay a song out in the Arrangement from `sections` (each a scene for so many bars): every clip of a section's scene is copied end to end until the section is full, and a MIDI track named 'Sections', added at the end of the set if missing, gets one empty clip per section with the section's name, so the shape of the song shows on the timeline. Playback is not stopped and the playhead is not moved. Refuses when Arrangement clips are in the way, on any track that holds Session clips or on the Sections track (an earlier version of the song may have used other tracks than this one); overwrite=true deletes those first, for good, so pass it only after the person has agreed. It deletes whole clips only: a clip that lies across the first or the last bar line of the song is refused either way, because Live 11 cannot cut one. A track without Session clips (a recorded vocal) is never touched. Reads the Arrangement back and reports whether it holds what was planned. A track that is playing a Session clip keeps playing that until Back to Arrangement is pressed in Live. The bounce (ableton_bounce_session_pass) records from the scenes, not from this: edits made on the timeline by hand are not in it.",
+		Annotations: mcpserver.DestructiveIdempotent(),
+		Handler: func(ctx context.Context, input WriteArrangementInput) (WriteArrangementOutput, error) {
 			return writeArrangement(client, time.Sleep, input)
 		},
-	)
+	})
 }
 
-func NewAbletonGetArrangement(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_arrangement",
-		"Ableton Live: read the Arrangement in bars — the sections shown on the 'Sections' track, locators, and for each track its clips, with copies that follow one another folded into one line. Use when the person asks what is on the timeline, or to pick up a song's structure again in a later session; not needed right after ableton_write_arrangement, which reports what it wrote.",
-		func(_ *ai.ToolContext, input GetArrangementInput) (GetArrangementOutput, error) {
+func NewAbletonGetArrangement(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[GetArrangementInput, GetArrangementOutput]{
+		Name:        "ableton_get_arrangement",
+		Description: "Ableton Live: read the Arrangement in bars — the sections shown on the 'Sections' track, locators, and for each track its clips, with copies that follow one another folded into one line. Use when the person asks what is on the timeline, or to pick up a song's structure again in a later session; not needed right after ableton_write_arrangement, which reports what it wrote.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input GetArrangementInput) (GetArrangementOutput, error) {
 			return getArrangement(client, input)
 		},
-	)
+	})
 }
 
 type arrangementClip struct {

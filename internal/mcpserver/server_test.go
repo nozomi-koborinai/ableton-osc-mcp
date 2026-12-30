@@ -1,0 +1,345 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+)
+
+type probeInput struct {
+	Value int `json:"value" jsonschema:"Input value"`
+}
+
+type probeOutput struct {
+	Doubled int    `json:"doubled"`
+	Label   string `json:"label"`
+}
+
+type testActionableError struct {
+	Code     string
+	Message  string
+	NextStep string
+}
+
+func (e *testActionableError) Error() string { return e.Code + ": " + e.Message }
+
+func (e *testActionableError) ErrorPayload() ErrorPayload {
+	return ErrorPayload{
+		Code:     e.Code,
+		Message:  e.Message,
+		NextStep: e.NextStep,
+	}
+}
+
+func textOf(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	if len(res.Content) == 0 {
+		t.Fatal("result has no content")
+	}
+	tc, ok := res.Content[0].(mcp.TextContent)
+	if !ok {
+		t.Fatalf("content is %T, want mcp.TextContent", res.Content[0])
+	}
+	return tc.Text
+}
+
+func initServer(t *testing.T, s *server.MCPServer) {
+	t.Helper()
+	initBody := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize",` +
+		`"params":{"protocolVersion":"2025-06-18","capabilities":{},` +
+		`"clientInfo":{"name":"probe","version":"1"}}}`)
+	if resp := s.HandleMessage(context.Background(), initBody); resp == nil {
+		t.Fatal("initialize returned no response")
+	}
+}
+
+func TestNewToolHandlerReturnsJSON(t *testing.T) {
+	tl := NewTool(Spec[probeInput, probeOutput]{
+		Name:        "probe_double",
+		Description: "double a value",
+		Annotations: ReadOnly(),
+		Handler: func(ctx context.Context, in probeInput) (probeOutput, error) {
+			return probeOutput{Doubled: in.Value * 2, Label: "ok"}, nil
+		},
+	})
+
+	req := mcp.CallToolRequest{}
+	req.Params.Name = "probe_double"
+	req.Params.Arguments = map[string]any{"value": 21}
+
+	res, err := tl.Handler(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected error result: %s", textOf(t, res))
+	}
+
+	var got probeOutput
+	if err := json.Unmarshal([]byte(textOf(t, res)), &got); err != nil {
+		t.Fatalf("result was not JSON: %v (text=%q)", err, textOf(t, res))
+	}
+	if got.Doubled != 42 || got.Label != "ok" {
+		t.Errorf("got %+v, want {Doubled:42 Label:ok}", got)
+	}
+}
+
+func TestNewToolHandlerPropagatesContext(t *testing.T) {
+	type ctxKey struct{}
+	var seen string
+
+	tl := NewTool(Spec[struct{}, probeOutput]{
+		Name:        "probe_ctx",
+		Description: "reads context value",
+		Annotations: ReadOnly(),
+		Handler: func(ctx context.Context, _ struct{}) (probeOutput, error) {
+			seen, _ = ctx.Value(ctxKey{}).(string)
+			return probeOutput{Label: seen}, nil
+		},
+	})
+
+	ctx := context.WithValue(context.Background(), ctxKey{}, "trace-123")
+	req := mcp.CallToolRequest{}
+	req.Params.Name = "probe_ctx"
+
+	res, err := tl.Handler(ctx, req)
+	if err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", textOf(t, res))
+	}
+	if seen != "trace-123" {
+		t.Errorf("ctx value = %q, want trace-123", seen)
+	}
+}
+
+func TestNewToolHandlerReportsPlainErrors(t *testing.T) {
+	tl := NewTool(Spec[probeInput, probeOutput]{
+		Name:        "probe_fail",
+		Description: "always fails",
+		Annotations: ReadOnly(),
+		Handler: func(ctx context.Context, _ probeInput) (probeOutput, error) {
+			return probeOutput{}, errors.New("track_index must be >= 0")
+		},
+	})
+
+	req := mcp.CallToolRequest{}
+	req.Params.Name = "probe_fail"
+	req.Params.Arguments = map[string]any{"value": 1}
+
+	res, err := tl.Handler(context.Background(), req)
+	if err != nil {
+		t.Fatalf("handler returned a transport error: %v", err)
+	}
+	if !res.IsError {
+		t.Fatal("expected IsError to be true")
+	}
+	if got := textOf(t, res); got != "track_index must be >= 0" {
+		t.Errorf("error text = %q, want %q", got, "track_index must be >= 0")
+	}
+}
+
+func TestNewToolHandlerMapsStructuredErrorViaErrorsAs(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "direct",
+			err: &testActionableError{
+				Code:     "no_clip",
+				Message:  "slot [0,1] is empty",
+				NextStep: "Create a clip first.",
+			},
+		},
+		{
+			name: "wrapped",
+			err: fmt.Errorf("clip read failed: %w", &testActionableError{
+				Code:     "no_clip",
+				Message:  "slot [0,1] is empty",
+				NextStep: "Create a clip first.",
+			}),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tl := NewTool(Spec[probeInput, probeOutput]{
+				Name:        "probe_actionable",
+				Description: "returns actionable error",
+				Annotations: ReadOnly(),
+				Handler: func(ctx context.Context, _ probeInput) (probeOutput, error) {
+					return probeOutput{}, tc.err
+				},
+			})
+
+			req := mcp.CallToolRequest{}
+			req.Params.Name = "probe_actionable"
+			req.Params.Arguments = map[string]any{"value": 1}
+
+			res, err := tl.Handler(context.Background(), req)
+			if err != nil {
+				t.Fatalf("handler transport error: %v", err)
+			}
+			if !res.IsError {
+				t.Fatal("expected IsError to be true")
+			}
+
+			var payload ErrorPayload
+			if err := json.Unmarshal([]byte(textOf(t, res)), &payload); err != nil {
+				t.Fatalf("error text is not structured JSON: %v (text=%q)", err, textOf(t, res))
+			}
+			if payload.Code != "no_clip" || payload.Message != "slot [0,1] is empty" || payload.NextStep != "Create a clip first." {
+				t.Errorf("payload = %+v", payload)
+			}
+		})
+	}
+}
+
+func TestToolCallRunsInsideCallScopeMiddleware(t *testing.T) {
+	var scopeOpen, ranInsideScope, scopeClosed bool
+
+	tl := NewTool(Spec[probeInput, probeOutput]{
+		Name:        "probe_scope",
+		Description: "reports whether the call scope is open",
+		Annotations: ReadOnly(),
+		Handler: func(ctx context.Context, _ probeInput) (probeOutput, error) {
+			ranInsideScope = scopeOpen
+			return probeOutput{Label: "ok"}, nil
+		},
+	})
+
+	s := New("test", "0.0.1", []Tool{tl}, WithCallScope(func() func() {
+		scopeOpen = true
+		return func() {
+			scopeOpen = false
+			scopeClosed = true
+		}
+	}))
+
+	initServer(t, s)
+
+	callBody := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call",` +
+		`"params":{"name":"probe_scope","arguments":{"value":1}}}`)
+	if resp := s.HandleMessage(context.Background(), callBody); resp == nil {
+		t.Fatal("tools/call returned no response")
+	}
+
+	if !ranInsideScope {
+		t.Error("tool ran before the call scope middleware was opened")
+	}
+	if !scopeClosed {
+		t.Error("call scope middleware was never closed after the tool returned")
+	}
+}
+
+func TestCallScopeClosesOnErrorAndMiddlewareChains(t *testing.T) {
+	var order []string
+
+	tl := NewTool(Spec[probeInput, probeOutput]{
+		Name:        "probe_order",
+		Description: "fails after recording order",
+		Annotations: ReadOnly(),
+		Handler: func(ctx context.Context, _ probeInput) (probeOutput, error) {
+			order = append(order, "handler")
+			return probeOutput{}, errors.New("boom")
+		},
+	})
+
+	s := New("test", "0.0.1", []Tool{tl},
+		WithCallScope(func() func() {
+			order = append(order, "scope_open")
+			return func() {
+				order = append(order, "scope_close")
+			}
+		}),
+		WithMiddleware(func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
+			return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				order = append(order, "mw_before")
+				res, err := next(ctx, req)
+				order = append(order, "mw_after")
+				return res, err
+			}
+		}),
+	)
+
+	initServer(t, s)
+
+	callBody := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call",` +
+		`"params":{"name":"probe_order","arguments":{"value":1}}}`)
+	if resp := s.HandleMessage(context.Background(), callBody); resp == nil {
+		t.Fatal("tools/call returned no response")
+	}
+
+	want := []string{"scope_open", "mw_before", "handler", "mw_after", "scope_close"}
+	if len(order) != len(want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Errorf("order[%d] = %q, want %q (full=%v)", i, order[i], want[i], order)
+		}
+	}
+}
+
+func TestRegisterDirectlyAndSkipsDuplicates(t *testing.T) {
+	s := server.NewMCPServer("test", "0.0.1", server.WithToolCapabilities(false))
+	Register(s, Spec[probeInput, probeOutput]{
+		Name:        "direct_tool",
+		Description: "registered directly",
+		Annotations: Idempotent().WithTitle("Direct Tool"),
+		Handler: func(ctx context.Context, in probeInput) (probeOutput, error) {
+			return probeOutput{Doubled: in.Value * 2}, nil
+		},
+	})
+	initServer(t, s)
+
+	listBody := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	raw, err := json.Marshal(s.HandleMessage(context.Background(), listBody))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var env struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(env.Result.Tools) != 1 || env.Result.Tools[0]["name"] != "direct_tool" {
+		t.Fatalf("unexpected tools/list: %s", string(raw))
+	}
+
+	// Duplicate tools passed to New are skipped cleanly.
+	dupA := NewTool(Spec[struct{}, probeOutput]{
+		Name:        "dup_tool",
+		Description: "first",
+		Annotations: ReadOnly(),
+		Handler:     func(ctx context.Context, _ struct{}) (probeOutput, error) { return probeOutput{Label: "first"}, nil },
+	})
+	dupB := NewTool(Spec[struct{}, probeOutput]{
+		Name:        "dup_tool",
+		Description: "second",
+		Annotations: ReadOnly(),
+		Handler:     func(ctx context.Context, _ struct{}) (probeOutput, error) { return probeOutput{Label: "second"}, nil },
+	})
+	s2 := New("test", "", []Tool{dupA, dupB})
+	initServer(t, s2)
+	raw2, err := json.Marshal(s2.HandleMessage(context.Background(), listBody))
+	if err != nil {
+		t.Fatalf("marshal s2: %v", err)
+	}
+	if err := json.Unmarshal(raw2, &env); err != nil {
+		t.Fatalf("unmarshal s2: %v", err)
+	}
+	if len(env.Result.Tools) != 1 || env.Result.Tools[0]["description"] != "first" {
+		t.Fatalf("duplicate was not skipped cleanly: %s", string(raw2))
+	}
+}

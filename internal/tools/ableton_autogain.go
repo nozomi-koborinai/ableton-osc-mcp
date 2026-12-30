@@ -1,15 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const (
@@ -23,16 +22,16 @@ const (
 )
 
 type AutogainTracksInput struct {
-	TrackIndices  []int    `json:"track_indices,omitempty" jsonschema:"description=Tracks to adjust; omit to include all regular tracks"`
-	TargetLevel   *float64 `json:"target_level,omitempty" jsonschema:"description=Target output meter level 0-1 (default 0.45),minimum=0.05,maximum=0.95"`
-	Tolerance     *float64 `json:"tolerance,omitempty" jsonschema:"description=Acceptable meter error (default 0.05),minimum=0.01,maximum=0.3"`
-	MaxIterations *int     `json:"max_iterations,omitempty" jsonschema:"description=Max adjust loops per track (default 6),minimum=1,maximum=20"`
-	SettleMs      *int     `json:"settle_ms,omitempty" jsonschema:"description=Wait after each volume change in ms (default 150),minimum=0,maximum=2000"`
+	TrackIndices  []int    `json:"track_indices,omitempty" jsonschema:"Tracks to adjust; omit to include all regular tracks"`
+	TargetLevel   *float64 `json:"target_level,omitempty" jsonschema:"Target output meter level 0-1 (default 0.45)" schema:"minimum=0.05,maximum=0.95"`
+	Tolerance     *float64 `json:"tolerance,omitempty" jsonschema:"Acceptable meter error (default 0.05)" schema:"minimum=0.01,maximum=0.3"`
+	MaxIterations *int     `json:"max_iterations,omitempty" jsonschema:"Max adjust loops per track (default 6)" schema:"minimum=1,maximum=20"`
+	SettleMs      *int     `json:"settle_ms,omitempty" jsonschema:"Wait after each volume change in ms (default 150)" schema:"minimum=0,maximum=2000"`
 }
 
 type AutogainTrackResult struct {
 	TrackIndex   int     `json:"track_index"`
-	Status       string  `json:"status" jsonschema:"description=ok\\, silent\\, unchanged\\, capped\\, or partial"`
+	Status       string  `json:"status" jsonschema:"ok, silent, unchanged, capped, or partial"`
 	VolumeBefore float64 `json:"volume_before"`
 	VolumeAfter  float64 `json:"volume_after"`
 	MeterBefore  float64 `json:"meter_before"`
@@ -53,13 +52,15 @@ type autogainClient interface {
 
 type sleeperFunc func(time.Duration)
 
-func NewAbletonAutogainTracks(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_autogain_tracks",
-		"Ableton Live: iteratively adjust track volumes toward a target meter level while audio is playing",
-		func(_ *ai.ToolContext, input AutogainTracksInput) (AutogainTracksOutput, error) {
+func NewAbletonAutogainTracks(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[AutogainTracksInput, AutogainTracksOutput]{
+		Name:        "ableton_autogain_tracks",
+		Description: "Ableton Live: iteratively adjust track volumes toward a target meter level while audio is playing",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input AutogainTracksInput) (AutogainTracksOutput, error) {
 			return autogainTracks(client, input, time.Sleep)
 		},
-	)
+	})
 }
 
 func autogainTracks(client autogainClient, input AutogainTracksInput, sleep sleeperFunc) (AutogainTracksOutput, error) {

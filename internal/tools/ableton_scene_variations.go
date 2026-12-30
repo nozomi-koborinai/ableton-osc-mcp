@@ -1,29 +1,28 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const defaultSceneEnergyVelocityDelta = 12
 
 type CreateSceneEnergyVariationInput struct {
-	SourceSceneIndex int    `json:"source_scene_index" jsonschema:"description=Scene to copy the clips from (0-based),minimum=0"`
-	TrackIndices     []int  `json:"track_indices" jsonschema:"description=MIDI tracks whose clips in the source scene will change,minItems=1"`
-	Variation        string `json:"variation" jsonschema:"description=One change only: lift or pullback"`
-	VelocityDelta    *int   `json:"velocity_delta,omitempty" jsonschema:"description=Velocity change in MIDI units (default 12),minimum=1,maximum=30"`
-	Fire             bool   `json:"fire,omitempty" jsonschema:"description=Fire the duplicated B scene after creating it"`
+	SourceSceneIndex int    `json:"source_scene_index" jsonschema:"Scene to copy the clips from (0-based)" schema:"minimum=0"`
+	TrackIndices     []int  `json:"track_indices" jsonschema:"MIDI tracks whose clips in the source scene will change" schema:"minItems=1"`
+	Variation        string `json:"variation" jsonschema:"One change only: lift or pullback"`
+	VelocityDelta    *int   `json:"velocity_delta,omitempty" jsonschema:"Velocity change in MIDI units (default 12)" schema:"minimum=1,maximum=30"`
+	Fire             bool   `json:"fire,omitempty" jsonschema:"Fire the duplicated B scene after creating it"`
 }
 
 type CreateSceneEnergyVariationOutput struct {
 	SourceSceneIndex int    `json:"source_scene_index"`
-	TargetSceneIndex int    `json:"target_scene_index" jsonschema:"description=Duplicated B scene\\, inserted directly after the source scene"`
+	TargetSceneIndex int    `json:"target_scene_index" jsonschema:"Duplicated B scene, inserted directly after the source scene"`
 	Variation        string `json:"variation"`
 	VelocityDelta    int    `json:"velocity_delta"`
 	TracksChanged    []int  `json:"tracks_changed"`
@@ -38,13 +37,15 @@ type sceneVariationTrack struct {
 	Notes []MidiNote
 }
 
-func NewAbletonCreateSceneEnergyVariation(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_create_scene_energy_variation",
-		"Ableton Live: create only a scene energy A/B variation (lift or pullback) — prefer ableton_compare_ab_variation when you also want to audition",
-		func(_ *ai.ToolContext, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {
+func NewAbletonCreateSceneEnergyVariation(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[CreateSceneEnergyVariationInput, CreateSceneEnergyVariationOutput]{
+		Name:        "ableton_create_scene_energy_variation",
+		Description: "Ableton Live: create only a scene energy A/B variation (lift or pullback) — prefer ableton_compare_ab_variation when you also want to audition",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {
 			return createSceneEnergyVariation(client, input)
 		},
-	)
+	})
 }
 
 func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {

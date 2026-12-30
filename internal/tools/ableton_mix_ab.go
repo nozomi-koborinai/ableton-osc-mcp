@@ -1,23 +1,22 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type MixSnapshotInput struct {
-	TrackIndices []int `json:"track_indices,omitempty" jsonschema:"description=Tracks to capture; omit to include all regular tracks"`
+	TrackIndices []int `json:"track_indices,omitempty" jsonschema:"Tracks to capture; omit to include all regular tracks"`
 }
 
 type MixTrackLevel struct {
-	TrackIndex int     `json:"track_index"`
-	Volume     float64 `json:"volume" jsonschema:"description=Track volume\\, raw 0.0-1.0. Restoring a snapshot uses this value"`
-	VolumeDB   string  `json:"volume_db,omitempty" jsonschema:"description=The level as Live shows it\\, e.g. -6.0 dB (needs the dB mixer patch). Informational; ignored when restoring"`
+	TrackIndex int     `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	Volume     float64 `json:"volume" jsonschema:"Track volume, raw 0.0-1.0. Restoring a snapshot uses this value"`
+	VolumeDB   string  `json:"volume_db,omitempty" jsonschema:"The level as Live shows it, e.g. -6.0 dB (needs the dB mixer patch). Informational; ignored when restoring"`
 }
 
 type MixSnapshotOutput struct {
@@ -25,7 +24,7 @@ type MixSnapshotOutput struct {
 }
 
 type RestoreMixSnapshotInput struct {
-	Tracks []MixTrackLevel `json:"tracks" jsonschema:"description=Snapshot tracks returned by ableton_capture_mix_snapshot"`
+	Tracks []MixTrackLevel `json:"tracks" jsonschema:"Snapshot tracks returned by ableton_capture_mix_snapshot"`
 }
 
 type mixABClient interface {
@@ -33,22 +32,26 @@ type mixABClient interface {
 	Query(address string, args ...interface{}) ([]interface{}, error)
 }
 
-func NewAbletonCaptureMixSnapshot(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_capture_mix_snapshot",
-		"Ableton Live: capture current track volumes (raw, and in dB as Live displays them) as a snapshot to come back to with ableton_restore_mix_snapshot. Not needed around ableton_audition, which puts faders back by itself",
-		func(_ *ai.ToolContext, input MixSnapshotInput) (MixSnapshotOutput, error) {
+func NewAbletonCaptureMixSnapshot(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[MixSnapshotInput, MixSnapshotOutput]{
+		Name:        "ableton_capture_mix_snapshot",
+		Description: "Ableton Live: capture current track volumes (raw, and in dB as Live displays them) as a snapshot to come back to with ableton_restore_mix_snapshot. Not needed around ableton_audition, which puts faders back by itself",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input MixSnapshotInput) (MixSnapshotOutput, error) {
 			return captureMixSnapshot(client, input.TrackIndices)
 		},
-	)
+	})
 }
 
-func NewAbletonRestoreMixSnapshot(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_restore_mix_snapshot",
-		"Ableton Live: restore track volumes from a snapshot taken with ableton_capture_mix_snapshot",
-		func(_ *ai.ToolContext, input RestoreMixSnapshotInput) (MixSnapshotOutput, error) {
+func NewAbletonRestoreMixSnapshot(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[RestoreMixSnapshotInput, MixSnapshotOutput]{
+		Name:        "ableton_restore_mix_snapshot",
+		Description: "Ableton Live: restore track volumes from a snapshot taken with ableton_capture_mix_snapshot",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input RestoreMixSnapshotInput) (MixSnapshotOutput, error) {
 			return restoreMixSnapshot(client, input.Tracks)
 		},
-	)
+	})
 }
 
 func captureMixSnapshot(client mixABClient, requested []int) (MixSnapshotOutput, error) {

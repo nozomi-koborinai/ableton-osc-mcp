@@ -1,12 +1,11 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 // SoundingDevice is a device in the track chain (name + class for resume anchors).
@@ -22,10 +21,10 @@ type SoundingTrack struct {
 	Name              string           `json:"name"`
 	Mute              bool             `json:"mute"`
 	Solo              bool             `json:"solo"`
-	VolumeDB          string           `json:"volume_db,omitempty" jsonschema:"description=Track volume as Live shows it\\, e.g. -6.0 dB (needs the dB mixer patch)"`
-	PlayingSlotIndex  int              `json:"playing_slot_index" jsonschema:"description=-1 when nothing is playing on this track"`
+	VolumeDB          string           `json:"volume_db,omitempty" jsonschema:"Track volume as Live shows it, e.g. -6.0 dB (needs the dB mixer patch)"`
+	PlayingSlotIndex  int              `json:"playing_slot_index" jsonschema:"-1 when nothing is playing on this track"`
 	Devices           []SoundingDevice `json:"devices"`
-	ClipSlotsOccupied []int            `json:"clip_slots_occupied" jsonschema:"description=Scene indices that currently have a clip"`
+	ClipSlotsOccupied []int            `json:"clip_slots_occupied" jsonschema:"Scene indices that currently have a clip"`
 }
 
 type SoundingSnapshotOutput struct {
@@ -198,11 +197,13 @@ func getSoundingSnapshot(client soundingQuerier) (SoundingSnapshotOutput, error)
 	return out, nil
 }
 
-func NewAbletonGetSoundingSnapshot(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_sounding_snapshot",
-		"Ableton Live: full picture of what is currently set up to sound — tempo, playback, scene names, and per-track mute/solo/volume in dB/playing slot, device chain, and which scenes currently have clips. Use when resuming a session or when the request depends on the current arrangement; skip it for a single targeted change. Covers more than ableton_get_session_snapshot.",
-		func(_ *ai.ToolContext, _ struct{}) (SoundingSnapshotOutput, error) {
+func NewAbletonGetSoundingSnapshot(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[struct{}, SoundingSnapshotOutput]{
+		Name:        "ableton_get_sounding_snapshot",
+		Description: "Ableton Live: full picture of what is currently set up to sound — tempo, playback, scene names, and per-track mute/solo/volume in dB/playing slot, device chain, and which scenes currently have clips. Use when resuming a session or when the request depends on the current arrangement; skip it for a single targeted change. Covers more than ableton_get_session_snapshot.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ struct{}) (SoundingSnapshotOutput, error) {
 			return getSoundingSnapshot(client)
 		},
-	)
+	})
 }

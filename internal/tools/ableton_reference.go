@@ -1,15 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
 
@@ -40,13 +39,15 @@ type ListReferenceProfilesOutput struct {
 	Profiles  []ReferenceProfileSummary `json:"profiles"`
 }
 
-func NewAbletonListReferenceProfiles(g *genkit.Genkit, store referenceStore) ai.Tool {
-	return genkit.DefineTool(g, "ableton_list_reference_profiles",
-		"Saved reference mix profiles: name, source, LUFS, crest, and 9-band spectrum, as kept by save_reference_as. Read-only. Not needed when the person has already named the references to compare against.",
-		func(_ *ai.ToolContext, _ EmptyInput) (ListReferenceProfilesOutput, error) {
+func NewAbletonListReferenceProfiles(store referenceStore) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, ListReferenceProfilesOutput]{
+		Name:        "ableton_list_reference_profiles",
+		Description: "Saved reference mix profiles: name, source, LUFS, crest, and 9-band spectrum, as kept by save_reference_as. Read-only. Not needed when the person has already named the references to compare against.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ EmptyInput) (ListReferenceProfilesOutput, error) {
 			return listReferenceProfiles(store)
 		},
-	)
+	})
 }
 
 func listReferenceProfiles(store referenceStore) (ListReferenceProfilesOutput, error) {

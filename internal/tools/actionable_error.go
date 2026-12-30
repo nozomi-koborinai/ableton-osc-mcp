@@ -1,8 +1,11 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 // ActionableError is a structured failure with a concrete next manual step
@@ -11,6 +14,19 @@ type ActionableError struct {
 	Code     string // stable machine-readable code, e.g. "unsupported_live_version"
 	Message  string // what failed
 	NextStep string // one concrete action a human (or agent) should take next
+}
+
+// ErrorPayload exposes ActionableError's structured fields to mcpserver so
+// MCP tool error responses preserve {code, message, next_step} as JSON.
+func (e *ActionableError) ErrorPayload() mcpserver.ErrorPayload {
+	if e == nil {
+		return mcpserver.ErrorPayload{}
+	}
+	return mcpserver.ErrorPayload{
+		Code:     e.Code,
+		Message:  e.Message,
+		NextStep: e.NextStep,
+	}
 }
 
 func (e *ActionableError) Error() string {
@@ -40,7 +56,8 @@ func wrapActionable(err error, code, next string) error {
 	if err == nil {
 		return nil
 	}
-	if _, ok := err.(*ActionableError); ok {
+	var ae *ActionableError
+	if errors.As(err, &ae) {
 		return err
 	}
 	return &ActionableError{Code: code, Message: err.Error(), NextStep: next}

@@ -1,15 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/splice"
 )
 
@@ -26,8 +25,8 @@ type GetSpliceLibraryOutput struct {
 }
 
 type SearchSpliceSamplesInput struct {
-	Query      string `json:"query,omitempty" jsonschema:"description=Substring match against sample name or relative path"`
-	MaxResults *int   `json:"max_results,omitempty" jsonschema:"description=Max matches to return (default 20\\, max 50),minimum=1,maximum=50"`
+	Query      string `json:"query,omitempty" jsonschema:"Substring match against sample name or relative path"`
+	MaxResults *int   `json:"max_results,omitempty" jsonschema:"Max matches to return (default 20, max 50)" schema:"minimum=1,maximum=50"`
 }
 
 type SearchSpliceSamplesOutput struct {
@@ -38,11 +37,11 @@ type SearchSpliceSamplesOutput struct {
 }
 
 type LoadSpliceSampleInput struct {
-	AbsolutePath string `json:"absolute_path,omitempty" jsonschema:"description=Absolute path from ableton_search_splice_samples"`
-	RelativePath string `json:"relative_path,omitempty" jsonschema:"description=Path relative to the resolved Splice library root"`
-	TrackIndex   int    `json:"track_index" jsonschema:"description=Destination audio track index,minimum=0"`
-	ClipIndex    int    `json:"clip_index" jsonschema:"description=Session clip slot index,minimum=0"`
-	Fire         bool   `json:"fire,omitempty" jsonschema:"description=Fire the clip after loading"`
+	AbsolutePath string `json:"absolute_path,omitempty" jsonschema:"Absolute path from ableton_search_splice_samples"`
+	RelativePath string `json:"relative_path,omitempty" jsonschema:"Path relative to the resolved Splice library root"`
+	TrackIndex   int    `json:"track_index" jsonschema:"Destination audio track index" schema:"minimum=0"`
+	ClipIndex    int    `json:"clip_index" jsonschema:"Session clip slot index" schema:"minimum=0"`
+	Fire         bool   `json:"fire,omitempty" jsonschema:"Fire the clip after loading"`
 }
 
 type LoadSpliceSampleOutput struct {
@@ -58,31 +57,37 @@ type spliceLoadClient interface {
 	Query(address string, args ...interface{}) ([]interface{}, error)
 }
 
-func NewAbletonGetSpliceLibrary(g *genkit.Genkit, settings SpliceLibrarySettings) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_splice_library",
-		"Locate the local Splice content folder (synced downloads only; does not call the Splice cloud API)",
-		func(_ *ai.ToolContext, _ EmptyInput) (GetSpliceLibraryOutput, error) {
+func NewAbletonGetSpliceLibrary(settings SpliceLibrarySettings) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, GetSpliceLibraryOutput]{
+		Name:        "ableton_get_splice_library",
+		Description: "Locate the local Splice content folder (synced downloads only; does not call the Splice cloud API)",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ EmptyInput) (GetSpliceLibraryOutput, error) {
 			return getSpliceLibrary(settings.ConfiguredPath), nil
 		},
-	)
+	})
 }
 
-func NewAbletonSearchSpliceSamples(g *genkit.Genkit, settings SpliceLibrarySettings) ai.Tool {
-	return genkit.DefineTool(g, "ableton_search_splice_samples",
-		"Search audio files under the local Splice library folder (already downloaded/synced samples only)",
-		func(_ *ai.ToolContext, input SearchSpliceSamplesInput) (SearchSpliceSamplesOutput, error) {
+func NewAbletonSearchSpliceSamples(settings SpliceLibrarySettings) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SearchSpliceSamplesInput, SearchSpliceSamplesOutput]{
+		Name:        "ableton_search_splice_samples",
+		Description: "Search audio files under the local Splice library folder (already downloaded/synced samples only)",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input SearchSpliceSamplesInput) (SearchSpliceSamplesOutput, error) {
 			return searchSpliceSamples(settings.ConfiguredPath, input)
 		},
-	)
+	})
 }
 
-func NewAbletonLoadSpliceSample(g *genkit.Genkit, client *abletonosc.Client, settings SpliceLibrarySettings) ai.Tool {
-	return genkit.DefineTool(g, "ableton_load_splice_sample",
-		"Load a local Splice audio file into an empty session clip slot on an audio track (requires Live 12.0.5+ and the AbletonOSC browser patch)",
-		func(_ *ai.ToolContext, input LoadSpliceSampleInput) (LoadSpliceSampleOutput, error) {
+func NewAbletonLoadSpliceSample(client *abletonosc.Client, settings SpliceLibrarySettings) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[LoadSpliceSampleInput, LoadSpliceSampleOutput]{
+		Name:        "ableton_load_splice_sample",
+		Description: "Load a local Splice audio file into an empty session clip slot on an audio track (requires Live 12.0.5+ and the AbletonOSC browser patch)",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input LoadSpliceSampleInput) (LoadSpliceSampleOutput, error) {
 			return loadSpliceSample(client, settings.ConfiguredPath, input)
 		},
-	)
+	})
 }
 
 func getSpliceLibrary(configured string) GetSpliceLibraryOutput {

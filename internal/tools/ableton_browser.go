@@ -1,54 +1,53 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type FindBrowserItemInput struct {
-	Query string `json:"query" jsonschema:"description=Search string for Live Browser items (e.g. drum kit name)"`
+	Query string `json:"query" jsonschema:"Search string for Live Browser items (e.g. drum kit name)"`
 }
 
 type FindBrowserItemOutput struct {
-	Matches []string `json:"matches" jsonschema:"description=Matching browser paths (up to 20)"`
+	Matches []string `json:"matches" jsonschema:"Matching browser paths (up to 20)"`
 }
 
 type LoadBrowserItemInput struct {
-	TrackIndex int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ItemName   string `json:"item_name" jsonschema:"description=Browser item name to load (e.g. Street Kit)"`
+	TrackIndex int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ItemName   string `json:"item_name" jsonschema:"Browser item name to load (e.g. Street Kit)"`
 }
 
 type LoadBrowserItemOutput struct {
 	TrackIndex    int    `json:"track_index"`
-	Status        string `json:"status" jsonschema:"description=loaded or not_found"`
+	Status        string `json:"status" jsonschema:"loaded or not_found"`
 	ItemName      string `json:"item_name"`
 	DevicesBefore *int   `json:"devices_before,omitempty"`
 	DevicesAfter  *int   `json:"devices_after,omitempty"`
 }
 
 type LoadDevicePresetInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	PresetName  string `json:"preset_name" jsonschema:"description=Preset name to hotswap onto the device"`
+	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	PresetName  string `json:"preset_name" jsonschema:"Preset name to hotswap onto the device"`
 }
 
 type LoadDevicePresetOutput struct {
 	TrackIndex  int    `json:"track_index"`
 	DeviceIndex int    `json:"device_index"`
-	Status      string `json:"status" jsonschema:"description=loaded\\, not_found\\, or invalid_device_index"`
+	Status      string `json:"status" jsonschema:"loaded, not_found, or invalid_device_index"`
 	PresetName  string `json:"preset_name"`
 }
 
 type ListBrowserFolderInput struct {
-	RootName  string   `json:"root_name,omitempty" jsonschema:"description=Browser root name; omit to list roots"`
-	PathParts []string `json:"path_parts,omitempty" jsonschema:"description=Optional folder path under root"`
+	RootName  string   `json:"root_name,omitempty" jsonschema:"Browser root name; omit to list roots"`
+	PathParts []string `json:"path_parts,omitempty" jsonschema:"Optional folder path under root"`
 }
 
 type BrowserFolderItem struct {
@@ -58,16 +57,16 @@ type BrowserFolderItem struct {
 }
 
 type ListBrowserFolderOutput struct {
-	RootName  string              `json:"root_name,omitempty" jsonschema:"description=Empty when listing roots"`
+	RootName  string              `json:"root_name,omitempty" jsonschema:"Empty when listing roots"`
 	PathParts []string            `json:"path_parts,omitempty"`
 	Items     []BrowserFolderItem `json:"items"`
 }
 
 type LoadBrowserPathInput struct {
-	TrackIndex int      `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	RootName   string   `json:"root_name" jsonschema:"description=Browser root (e.g. Drums)"`
-	PathParts  []string `json:"path_parts,omitempty" jsonschema:"description=Optional folder path under root"`
-	ItemName   string   `json:"item_name" jsonschema:"description=Loadable item name under the folder"`
+	TrackIndex int      `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	RootName   string   `json:"root_name" jsonschema:"Browser root (e.g. Drums)"`
+	PathParts  []string `json:"path_parts,omitempty" jsonschema:"Optional folder path under root"`
+	ItemName   string   `json:"item_name" jsonschema:"Loadable item name under the folder"`
 }
 
 type LoadBrowserPathOutput struct {
@@ -248,9 +247,12 @@ func loadAtPathArgs(trackIndex int, rootName string, pathParts []string, itemNam
 	return args
 }
 
-func NewAbletonFindBrowserItem(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_find_browser_item", "Ableton Live: search Browser for loadable items (requires browser patch)",
-		func(_ *ai.ToolContext, input FindBrowserItemInput) (FindBrowserItemOutput, error) {
+func NewAbletonFindBrowserItem(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[FindBrowserItemInput, FindBrowserItemOutput]{
+		Name:        "ableton_find_browser_item",
+		Description: "Ableton Live: search Browser for loadable items (requires browser patch)",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input FindBrowserItemInput) (FindBrowserItemOutput, error) {
 			query := strings.TrimSpace(input.Query)
 			if query == "" {
 				return FindBrowserItemOutput{}, errors.New("query is required")
@@ -261,12 +263,15 @@ func NewAbletonFindBrowserItem(g *genkit.Genkit, client *abletonosc.Client) ai.T
 			}
 			return FindBrowserItemOutput{Matches: toStringSlice(res)}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonListBrowserFolder(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_list_browser_folder", "Ableton Live: list Browser roots or folder children (requires browser patch)",
-		func(_ *ai.ToolContext, input ListBrowserFolderInput) (ListBrowserFolderOutput, error) {
+func NewAbletonListBrowserFolder(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[ListBrowserFolderInput, ListBrowserFolderOutput]{
+		Name:        "ableton_list_browser_folder",
+		Description: "Ableton Live: list Browser roots or folder children (requires browser patch)",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input ListBrowserFolderInput) (ListBrowserFolderOutput, error) {
 			rootName := strings.TrimSpace(input.RootName)
 			pathParts := make([]string, 0, len(input.PathParts))
 			for _, part := range input.PathParts {
@@ -294,12 +299,15 @@ func NewAbletonListBrowserFolder(g *genkit.Genkit, client *abletonosc.Client) ai
 			}
 			return parseListBrowserFolderResponse(res, rootName, pathParts)
 		},
-	)
+	})
 }
 
-func NewAbletonLoadBrowserItem(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_load_browser_item", "Ableton Live: load a Browser item (e.g. Drum Rack kit) onto a track",
-		func(_ *ai.ToolContext, input LoadBrowserItemInput) (LoadBrowserItemOutput, error) {
+func NewAbletonLoadBrowserItem(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[LoadBrowserItemInput, LoadBrowserItemOutput]{
+		Name:        "ableton_load_browser_item",
+		Description: "Ableton Live: load a Browser item (e.g. Drum Rack kit) onto a track",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input LoadBrowserItemInput) (LoadBrowserItemOutput, error) {
 			if input.TrackIndex < 0 {
 				return LoadBrowserItemOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -313,12 +321,15 @@ func NewAbletonLoadBrowserItem(g *genkit.Genkit, client *abletonosc.Client) ai.T
 			}
 			return parseLoadBrowserItemResponse(res)
 		},
-	)
+	})
 }
 
-func NewAbletonLoadBrowserPath(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_load_browser_path", "Ableton Live: load a Browser item onto a track by exact path (requires browser patch)",
-		func(_ *ai.ToolContext, input LoadBrowserPathInput) (LoadBrowserPathOutput, error) {
+func NewAbletonLoadBrowserPath(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[LoadBrowserPathInput, LoadBrowserPathOutput]{
+		Name:        "ableton_load_browser_path",
+		Description: "Ableton Live: load a Browser item onto a track by exact path (requires browser patch)",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input LoadBrowserPathInput) (LoadBrowserPathOutput, error) {
 			if input.TrackIndex < 0 {
 				return LoadBrowserPathOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -355,12 +366,15 @@ func NewAbletonLoadBrowserPath(g *genkit.Genkit, client *abletonosc.Client) ai.T
 				DevicesAfter:  parsed.DevicesAfter,
 			}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonLoadDevicePreset(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_load_device_preset", "Ableton Live: hotswap a preset onto an existing device",
-		func(_ *ai.ToolContext, input LoadDevicePresetInput) (LoadDevicePresetOutput, error) {
+func NewAbletonLoadDevicePreset(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[LoadDevicePresetInput, LoadDevicePresetOutput]{
+		Name:        "ableton_load_device_preset",
+		Description: "Ableton Live: hotswap a preset onto an existing device",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input LoadDevicePresetInput) (LoadDevicePresetOutput, error) {
 			if input.TrackIndex < 0 {
 				return LoadDevicePresetOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -382,5 +396,5 @@ func NewAbletonLoadDevicePreset(g *genkit.Genkit, client *abletonosc.Client) ai.
 			}
 			return parseLoadDevicePresetResponse(res)
 		},
-	)
+	})
 }
