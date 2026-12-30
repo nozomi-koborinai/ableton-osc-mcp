@@ -365,6 +365,11 @@ func TestClipPropertiesAndExtractHandlers(t *testing.T) {
 	}); res.IsError || !strings.Contains(res.Text, `"fired":true`) {
 		t.Errorf("ableton_clip_properties match_tempo = %+v", res)
 	}
+	if res := callMCPTool(t, srv, "ableton_clip_properties", map[string]any{
+		"track_index": 0, "clip_index": 0, "fire": true,
+	}); res.IsError || !strings.Contains(res.Text, `"fired":true`) {
+		t.Errorf("ableton_clip_properties fire-only = %+v", res)
+	}
 	if res := callMCPTool(t, srv, "ableton_clip_properties", map[string]any{"track_index": 0, "clip_index": 0, "pitch_coarse": 99}); !res.IsError {
 		t.Errorf("ableton_clip_properties out of range pitch should fail")
 	}
@@ -632,6 +637,12 @@ func TestUnifiedMixerDevicesBrowserSimplerEnvelopeAndStoresHandlers(t *testing.T
 	}
 
 	// Envelopes
+	if res := callMCPTool(t, srv, "ableton_clip_envelope", map[string]any{"action": "get", "track_index": 0, "clip_index": 0}); !res.IsError || !strings.Contains(res.Text, "device_index is required") {
+		t.Errorf("ableton_clip_envelope get without device_index should fail: %+v", res)
+	}
+	if res := callMCPTool(t, srv, "ableton_clip_envelope", map[string]any{"action": "clear", "track_index": 0, "clip_index": 0, "device_index": -1}); !res.IsError || !strings.Contains(res.Text, "parameter_index is required") {
+		t.Errorf("ableton_clip_envelope clear without parameter_index should fail: %+v", res)
+	}
 	if res := callMCPTool(t, srv, "ableton_clip_envelope", map[string]any{"action": "get", "track_index": 0, "clip_index": 0, "device_index": -1, "parameter_index": 0}); res.IsError || !strings.Contains(res.Text, "Track Volume") {
 		t.Errorf("ableton_clip_envelope get = %+v", res)
 	}

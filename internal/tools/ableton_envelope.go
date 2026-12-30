@@ -33,8 +33,8 @@ type ClipEnvelopeInput struct {
 	Action         string         `json:"action" jsonschema:"Action: get (sample via value_at_time), set_steps (write steps), clear (clear one envelope), or clear_all (clear all envelopes on the clip)" schema:"enum=get,enum=set_steps,enum=clear,enum=clear_all"`
 	TrackIndex     int            `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
 	ClipIndex      int            `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
-	DeviceIndex    int            `json:"device_index,omitempty" jsonschema:"Device index, or -1 for mixer (0=volume, 1=panning, 2+N=send N); ignored for clear_all"`
-	ParameterIndex int            `json:"parameter_index,omitempty" jsonschema:"Parameter index (mixer: 0=volume, 1=panning, 2+N=send N; device: from ableton_device_params); ignored for clear_all"`
+	DeviceIndex    *int           `json:"device_index,omitempty" jsonschema:"Required for get/set_steps/clear: device index, or -1 for mixer (0=volume, 1=panning, 2+N=send N); ignored for clear_all" schema:"minimum=-1"`
+	ParameterIndex *int           `json:"parameter_index,omitempty" jsonschema:"Required for get/set_steps/clear: parameter index (mixer: 0=volume, 1=panning, 2+N=send N; device: from ableton_device_params); ignored for clear_all" schema:"minimum=0"`
 	StartBeats     *float64       `json:"start_beats,omitempty" jsonschema:"For get: sample window start in beats (default 0)"`
 	EndBeats       *float64       `json:"end_beats,omitempty" jsonschema:"For get: sample window end in beats (default clip length)"`
 	StepBeats      *float64       `json:"step_beats,omitempty" jsonschema:"For get: sample step in beats (default 0.25)"`
@@ -90,11 +90,12 @@ func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
 			action := strings.ToLower(strings.TrimSpace(in.Action))
 			switch action {
 			case "get":
-				if err := validateEnvelopeIndices(in.DeviceIndex, in.ParameterIndex); err != nil {
+				devIdx, paramIdx, err := resolveEnvelopeIndices(in.DeviceIndex, in.ParameterIndex)
+				if err != nil {
 					return ClipEnvelopeOutput{}, err
 				}
 				res, err := client.ClipEnvelope(ctx,
-					in.TrackIndex, in.ClipIndex, in.DeviceIndex, in.ParameterIndex,
+					in.TrackIndex, in.ClipIndex, devIdx, paramIdx,
 					live.EnvelopeWindow{
 						StartBeats: in.StartBeats,
 						EndBeats:   in.EndBeats,
@@ -126,7 +127,8 @@ func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
 				}, nil
 
 			case "set_steps":
-				if err := validateEnvelopeIndices(in.DeviceIndex, in.ParameterIndex); err != nil {
+				devIdx, paramIdx, err := resolveEnvelopeIndices(in.DeviceIndex, in.ParameterIndex)
+				if err != nil {
 					return ClipEnvelopeOutput{}, err
 				}
 				if len(in.Steps) == 0 {
@@ -140,7 +142,7 @@ func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
 					steps = append(steps, live.EnvelopeStep{Time: s.Time, Duration: s.Duration, Value: s.Value})
 				}
 				res, err := client.SetClipEnvelopeSteps(ctx,
-					in.TrackIndex, in.ClipIndex, in.DeviceIndex, in.ParameterIndex,
+					in.TrackIndex, in.ClipIndex, devIdx, paramIdx,
 					in.Clear, steps)
 				if err != nil {
 					var se *live.StatusError
@@ -163,15 +165,18 @@ func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
 
 			case "clear", "clear_all":
 				all := action == "clear_all"
+				var devIdx, paramIdx int
 				if !all {
-					if err := validateEnvelopeIndices(in.DeviceIndex, in.ParameterIndex); err != nil {
+					var err error
+					devIdx, paramIdx, err = resolveEnvelopeIndices(in.DeviceIndex, in.ParameterIndex)
+					if err != nil {
 						return ClipEnvelopeOutput{}, err
 					}
 				}
 				summary := fmt.Sprintf("clear all envelopes on clip [%d,%d]", in.TrackIndex, in.ClipIndex)
 				if !all {
 					summary = fmt.Sprintf("clear envelope device=%d param=%d on clip [%d,%d]",
-						in.DeviceIndex, in.ParameterIndex, in.TrackIndex, in.ClipIndex)
+						devIdx, paramIdx, in.TrackIndex, in.ClipIndex)
 				}
 				if err := requireConfirm(in.Confirm, "clear_clip_envelope", summary); err != nil {
 					return ClipEnvelopeOutput{}, err
@@ -183,7 +188,7 @@ func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
 				if all {
 					res, err = client.ClearAllClipEnvelopes(ctx, in.TrackIndex, in.ClipIndex)
 				} else {
-					res, err = client.ClearClipEnvelope(ctx, in.TrackIndex, in.ClipIndex, in.DeviceIndex, in.ParameterIndex)
+					res, err = client.ClearClipEnvelope(ctx, in.TrackIndex, in.ClipIndex, devIdx, paramIdx)
 				}
 				if err != nil {
 					var se *live.StatusError
@@ -206,6 +211,19 @@ func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
 			}
 		},
 	})
+}
+
+func resolveEnvelopeIndices(deviceIndex, parameterIndex *int) (int, int, error) {
+	if deviceIndex == nil {
+		return 0, 0, errors.New("device_index is required (use -1 for mixer, >= 0 for a device)")
+	}
+	if parameterIndex == nil {
+		return 0, 0, errors.New("parameter_index is required")
+	}
+	if err := validateEnvelopeIndices(*deviceIndex, *parameterIndex); err != nil {
+		return 0, 0, err
+	}
+	return *deviceIndex, *parameterIndex, nil
 }
 
 func validateEnvelopeIndices(deviceIndex, parameterIndex int) error {

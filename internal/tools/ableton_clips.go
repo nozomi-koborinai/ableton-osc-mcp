@@ -92,21 +92,6 @@ type ExtractClipRegionOutput struct {
 	Name        string  `json:"name,omitempty"`
 }
 
-func midiNotesFromLive(in []live.Note) []MidiNote {
-	out := make([]MidiNote, 0, len(in))
-	for _, n := range in {
-		m := n.Mute
-		out = append(out, MidiNote{
-			Pitch:     n.Pitch,
-			StartTime: n.StartTime,
-			Duration:  n.Duration,
-			Velocity:  n.Velocity,
-			Mute:      &m,
-		})
-	}
-	return out
-}
-
 func requireAudioClip(ctx context.Context, client *live.Client, track, clip int) error {
 	isAudio, err := client.ClipIsAudio(ctx, track, clip)
 	if err != nil {
@@ -216,7 +201,7 @@ func newAbletonClipProperties(client *live.Client) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[ClipPropertiesInput, ClipProperties]{
 		Name:        "ableton_clip_properties",
 		Description: "Ableton Live: get a clip's edit properties (when called with only track_index and clip_index) or update pitch (pitch_coarse/pitch_fine), warp (warping/warp_mode/match_tempo), and/or region markers (start_marker/end_marker/loop_start/loop_end), optionally firing the clip afterward.",
-		Annotations: mcpserver.Idempotent(),
+		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, in ClipPropertiesInput) (ClipProperties, error) {
 			return handleClipProperties(ctx, client, in)
 		},
@@ -322,11 +307,6 @@ func handleClipProperties(ctx context.Context, client *live.Client, in ClipPrope
 				return ClipProperties{}, err
 			}
 		}
-		if in.Fire {
-			if err := client.FireClipSlot(ctx, in.TrackIndex, in.ClipIndex); err != nil {
-				return ClipProperties{}, fmt.Errorf("fire clip: %w", err)
-			}
-		}
 	}
 
 	props, err := client.ClipProperties(ctx, in.TrackIndex, in.ClipIndex)
@@ -353,7 +333,10 @@ func handleClipProperties(ctx context.Context, client *live.Client, in ClipPrope
 		LoopStart:         props.LoopStart,
 		LoopEnd:           props.LoopEnd,
 	}
-	if in.Fire && hasWrite {
+	if in.Fire {
+		if err := client.FireClipSlot(ctx, in.TrackIndex, in.ClipIndex); err != nil {
+			return ClipProperties{}, fmt.Errorf("fire clip: %w", err)
+		}
 		f := true
 		out.Fired = &f
 	}

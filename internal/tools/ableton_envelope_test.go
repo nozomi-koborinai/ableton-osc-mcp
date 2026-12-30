@@ -71,4 +71,11 @@ func TestValidateEnvelopeIndices(t *testing.T) {
 	if err := validateEnvelopeIndices(0, -1); err == nil {
 		t.Fatal("expected error for parameter_index < 0")
 	}
+	zero := 0
+	if _, _, err := resolveEnvelopeIndices(nil, &zero); err == nil {
+		t.Fatal("expected error for missing device_index")
+	}
+	if _, _, err := resolveEnvelopeIndices(&zero, nil); err == nil {
+		t.Fatal("expected error for missing parameter_index")
+	}
 }
