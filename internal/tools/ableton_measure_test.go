@@ -8,6 +8,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/recorder"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
 
@@ -28,15 +29,17 @@ type scriptedMeasureDeps struct {
 
 func (s *scriptedMeasureDeps) deps(f *fakeRecorder, store ReferenceStore) measureDeps {
 	return measureDeps{
-		record:   f.deps(),
-		duration: func(string) (float64, error) { return 60, nil },
-		analyze: func(_ string, opts audioanalyze.Options) (audioanalyze.Result, error) {
-			s.windows = append(s.windows, opts)
-			mix := s.mixes[0]
-			if len(s.mixes) > 1 {
-				s.mixes = s.mixes[1:]
-			}
-			return audioanalyze.Result{MixProfile: &mix}, nil
+		recorder: recorder.MeasureDeps{
+			Record:   f.deps(),
+			Duration: func(string) (float64, error) { return 60, nil },
+			Analyze: func(_ string, opts audioanalyze.Options) (audioanalyze.Result, error) {
+				s.windows = append(s.windows, opts)
+				mix := s.mixes[0]
+				if len(s.mixes) > 1 {
+					s.mixes = s.mixes[1:]
+				}
+				return audioanalyze.Result{MixProfile: &mix}, nil
+			},
 		},
 		store: store,
 	}

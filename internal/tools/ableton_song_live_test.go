@@ -6,9 +6,10 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/arrangement"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 // Acceptance tests for "song and delivery" against a running Ableton Live:
@@ -100,11 +101,11 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 		for track := range names {
 			_, _ = client.DeleteArrangementClips(ctx, track, from, to)
 		}
-		deleteLiveTracksNamed(t, client, arrangementSectionsTrack)
+		deleteLiveTracksNamed(t, client, arrangement.SectionsTrackName)
 	})
 
 	song := []SongSection{{SceneIndex: 0, Bars: 2, Name: "Verse"}, {SceneIndex: 1, Bars: 1, Name: "Hook"}}
-	written, err := writeArrangement(ctx, client, time.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
+	written, err := writeArrangement(ctx, client, timing.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
 	if err != nil {
 		t.Fatalf("writeArrangement() error = %v", err)
 	}
@@ -127,7 +128,7 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 	}
 
 	// A second write finds the first in the way, and says what.
-	_, err = writeArrangement(ctx, client, time.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
+	_, err = writeArrangement(ctx, client, timing.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "arrangement_occupied" {
 		t.Fatalf("second write: error = %v, want arrangement_occupied", err)
@@ -135,7 +136,7 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 	t.Logf("refused: %s", actionableErr.Message)
 
 	// With overwrite the song is replaced: one section now, and nothing left of the longer one.
-	rewritten, err := writeArrangement(ctx, client, time.Sleep, WriteArrangementInput{Sections: song[:1], StartBar: startBar, Overwrite: true})
+	rewritten, err := writeArrangement(ctx, client, timing.Sleep, WriteArrangementInput{Sections: song[:1], StartBar: startBar, Overwrite: true})
 	if err != nil {
 		t.Fatalf("rewrite: error = %v", err)
 	}

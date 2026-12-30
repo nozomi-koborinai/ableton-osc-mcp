@@ -3,11 +3,8 @@
 package reference
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -15,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/jsonfile"
 )
 
 const fileVersion = 1
@@ -108,16 +106,13 @@ func (s *Store) List() ([]Profile, error) {
 }
 
 func (s *Store) load() (fileContents, error) {
-	data, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return fileContents{Version: fileVersion, Profiles: map[string]Profile{}}, nil
-	}
-	if err != nil {
-		return fileContents{}, fmt.Errorf("read reference profiles: %w", err)
-	}
 	var contents fileContents
-	if err := json.Unmarshal(data, &contents); err != nil {
-		return fileContents{}, fmt.Errorf("parse reference profiles: %w", err)
+	exists, err := jsonfile.Read(s.path, &contents)
+	if err != nil {
+		return fileContents{}, fmt.Errorf("load reference profiles: %w", err)
+	}
+	if !exists {
+		return fileContents{Version: fileVersion, Profiles: map[string]Profile{}}, nil
 	}
 	if contents.Version != fileVersion {
 		return fileContents{}, fmt.Errorf("unsupported reference profiles version: %d", contents.Version)
@@ -129,37 +124,8 @@ func (s *Store) load() (fileContents, error) {
 }
 
 func (s *Store) save(contents fileContents) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fmt.Errorf("create reference profiles directory: %w", err)
-	}
-	data, err := json.MarshalIndent(contents, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode reference profiles: %w", err)
-	}
-	data = append(data, '\n')
-
-	temp, err := os.CreateTemp(filepath.Dir(s.path), ".reference-profiles-*.json")
-	if err != nil {
-		return fmt.Errorf("create reference profiles temp file: %w", err)
-	}
-	tempPath := temp.Name()
-	defer func() {
-		_ = os.Remove(tempPath)
-	}()
-
-	if _, err := temp.Write(data); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write reference profiles: %w", err)
-	}
-	if err := temp.Chmod(0o600); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("set reference profiles permissions: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("close reference profiles: %w", err)
-	}
-	if err := os.Rename(tempPath, s.path); err != nil {
-		return fmt.Errorf("replace reference profiles: %w", err)
+	if err := jsonfile.Write(s.path, contents); err != nil {
+		return fmt.Errorf("save reference profiles: %w", err)
 	}
 	return nil
 }

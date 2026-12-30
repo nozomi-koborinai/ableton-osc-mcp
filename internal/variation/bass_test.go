@@ -1,4 +1,4 @@
-package tools
+package variation
 
 import (
 	"context"
@@ -12,11 +12,11 @@ import (
 func TestShiftBassOctave(t *testing.T) {
 	t.Parallel()
 
-	notes := []MidiNote{
+	notes := []live.Note{
 		{Pitch: 36, StartTime: 0, Duration: 1, Velocity: 100},
 		{Pitch: 120, StartTime: 1, Duration: 1, Velocity: 100},
 	}
-	got, changed, skipped := shiftBassOctave(notes, 12)
+	got, changed, skipped := shiftOctave(notes, 12)
 	if changed != 1 || skipped != 1 {
 		t.Fatalf("changed=%d skipped=%d, want 1/1", changed, skipped)
 	}
@@ -31,8 +31,8 @@ func TestShiftBassOctave(t *testing.T) {
 func TestShortenBassNotes(t *testing.T) {
 	t.Parallel()
 
-	notes := []MidiNote{{Pitch: 36, StartTime: 0, Duration: 1, Velocity: 100}}
-	got, changed, skipped := shortenBassNotes(notes, 1)
+	notes := []live.Note{{Pitch: 36, StartTime: 0, Duration: 1, Velocity: 100}}
+	got, changed, skipped := shortenNotes(notes, 1)
 	if changed != 1 || skipped != 0 {
 		t.Fatalf("changed=%d skipped=%d, want 1/0", changed, skipped)
 	}
@@ -44,9 +44,8 @@ func TestShortenBassNotes(t *testing.T) {
 func TestVaryBassNotesGroove(t *testing.T) {
 	t.Parallel()
 
-	notes := []MidiNote{{Pitch: 36, StartTime: 0.5, Duration: 0.5, Velocity: 100}}
-	opts := bassVariationOptions{Strength: 1, Seed: 42}
-	got, changed, skipped := varyBassNotes(notes, 4, "groove", opts, rand.New(rand.NewSource(opts.Seed)))
+	notes := []live.Note{{Pitch: 36, StartTime: 0.5, Duration: 0.5, Velocity: 100}}
+	got, changed, skipped := VaryBassNotes(notes, 4, "groove", 1, 42, rand.New(rand.NewSource(42)))
 	if changed != 1 || skipped != 0 {
 		t.Fatalf("changed=%d skipped=%d, want 1/0", changed, skipped)
 	}
@@ -55,7 +54,7 @@ func TestVaryBassNotesGroove(t *testing.T) {
 	}
 }
 
-func TestCreateBassVariation(t *testing.T) {
+func TestCreateBass(t *testing.T) {
 	t.Parallel()
 
 	seed := int64(7)
@@ -72,7 +71,7 @@ func TestCreateBassVariation(t *testing.T) {
 		sendErr: map[string]error{},
 	}
 
-	got, err := createBassVariation(context.Background(), live.New(stub), CreateBassVariationInput{
+	got, err := CreateBass(context.Background(), live.New(stub), BassRequest{
 		TrackIndex:      2,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -82,7 +81,7 @@ func TestCreateBassVariation(t *testing.T) {
 		Fire:            true,
 	})
 	if err != nil {
-		t.Fatalf("createBassVariation() error = %v", err)
+		t.Fatalf("CreateBass() error = %v", err)
 	}
 	if got.NotesChanged != 1 || got.NotesSkipped != 0 {
 		t.Errorf("result = %#v, want one changed / no skipped", got)
@@ -98,7 +97,7 @@ func TestCreateBassVariation(t *testing.T) {
 	}
 }
 
-func TestCreateBassVariationRejectsNoChange(t *testing.T) {
+func TestCreateBassRejectsNoChange(t *testing.T) {
 	t.Parallel()
 
 	strength := 0.0
@@ -113,7 +112,7 @@ func TestCreateBassVariationRejectsNoChange(t *testing.T) {
 		},
 		sendErr: map[string]error{},
 	}
-	_, err := createBassVariation(context.Background(), live.New(stub), CreateBassVariationInput{
+	_, err := CreateBass(context.Background(), live.New(stub), BassRequest{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -121,7 +120,7 @@ func TestCreateBassVariationRejectsNoChange(t *testing.T) {
 		Strength:        &strength,
 	})
 	if err == nil {
-		t.Fatal("createBassVariation() error = nil, want no-change error")
+		t.Fatal("CreateBass() error = nil, want no-change error")
 	}
 	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("must not duplicate when no variation can be made")

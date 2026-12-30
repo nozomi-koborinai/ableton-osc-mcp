@@ -20,10 +20,6 @@ type DuplicateClipToInput struct {
 	TargetTrackIndex *int `json:"target_track_index,omitempty" jsonschema:"Target track index; omit to duplicate within the same track" schema:"minimum=0"`
 }
 
-type HasClipOutput struct {
-	HasClip bool `json:"has_clip"`
-}
-
 type FireClipSlotInput struct {
 	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
 	ClipIndex  int `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
@@ -43,20 +39,6 @@ func midiNotesFromLive(in []live.Note) []MidiNote {
 			Duration:  n.Duration,
 			Velocity:  n.Velocity,
 			Mute:      &m,
-		})
-	}
-	return out
-}
-
-func liveNotesFromMidi(in []MidiNote) []live.Note {
-	out := make([]live.Note, 0, len(in))
-	for _, n := range in {
-		out = append(out, live.Note{
-			Pitch:     n.Pitch,
-			StartTime: n.StartTime,
-			Duration:  n.Duration,
-			Velocity:  n.Velocity,
-			Mute:      n.Mute != nil && *n.Mute,
 		})
 	}
 	return out

@@ -1,4 +1,6 @@
-package tools
+// Package mixer implements dB mixer level resolution, mix snapshot capture and
+// transactional restore, and iterative meter-based autogain against Ableton Live.
+package mixer
 
 import (
 	"context"
@@ -6,34 +8,39 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/actionerr"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
-// levelChange says how a level should change: exactly one of a raw position,
-// an absolute dB value, or a dB delta from the current level.
-type levelChange struct {
+// LevelChange specifies how a mixer level should change: exactly one of Raw,
+// DB, or DeltaDB must be set.
+type LevelChange struct {
 	Raw     *float64
 	DB      *float64
 	DeltaDB *float64
 }
 
-var errMixerDBPatchMissing = &ActionableError{
-	Code:     "mixer_db_patch_missing",
-	Message:  "this AbletonOSC install has no dB mixer handlers",
-	NextStep: "Copy remote-script/abletonosc/browser.py and master.py into AbletonOSC again, then restart Live (or send /live/api/reload). Raw values (0.0-1.0) keep working meanwhile.",
-	Err:      live.ErrMixerDBPatchMissing,
+func dbPatchMissingError() error {
+	return &actionerr.Error{
+		Code:     "mixer_db_patch_missing",
+		Message:  "this AbletonOSC install has no dB mixer handlers",
+		NextStep: "Copy remote-script/abletonosc/browser.py and master.py into AbletonOSC again, then restart Live (or send /live/api/reload). Raw values (0.0-1.0) keep working meanwhile.",
+		Err:      live.ErrMixerDBPatchMissing,
+	}
 }
 
-func isMixerDBPatchMissing(err error) bool {
-	return errors.Is(err, errMixerDBPatchMissing) || errors.Is(err, live.ErrMixerDBPatchMissing)
+// IsDBPatchMissing reports whether err indicates the dB mixer patch is missing.
+func IsDBPatchMissing(err error) bool {
+	return errors.Is(err, live.ErrMixerDBPatchMissing)
 }
 
-func mapMixerError(err error) error {
+// MapError turns live mixer status errors into structured actionable errors.
+func MapError(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, live.ErrMixerDBPatchMissing) {
-		return errMixerDBPatchMissing
+		return dbPatchMissingError()
 	}
 	var se *live.StatusError
 	if !errors.As(err, &se) {
@@ -41,21 +48,21 @@ func mapMixerError(err error) error {
 	}
 	switch se.Code {
 	case "invalid_track_index":
-		return &ActionableError{
+		return &actionerr.Error{
 			Code:     se.Code,
 			Message:  se.Message,
 			NextStep: "Call ableton_get_track_names and pick a valid track_index.",
 			Err:      se,
 		}
 	case "invalid_send_index":
-		return &ActionableError{
+		return &actionerr.Error{
 			Code:     se.Code,
 			Message:  se.Message,
 			NextStep: "Call ableton_get_return_tracks; send_index matches return track order (0=A, 1=B, …).",
 			Err:      se,
 		}
 	case "level_out_of_range":
-		return &ActionableError{
+		return &actionerr.Error{
 			Code:     se.Code,
 			Message:  se.Message,
 			NextStep: "Ask for a level within the fader's range.",
@@ -66,20 +73,22 @@ func mapMixerError(err error) error {
 	}
 }
 
-func queryMixerLevel(ctx context.Context, c *live.Client, t live.MixerTarget) (live.MixerLevel, error) {
+// QueryLevel reads a mixer target's raw position and dB display string.
+func QueryLevel(ctx context.Context, c *live.Client, t live.MixerTarget) (live.MixerLevel, error) {
 	level, err := c.MixerLevel(ctx, t)
-	return level, mapMixerError(err)
+	return level, MapError(err)
 }
 
-func queryTrackVolumesDB(ctx context.Context, c *live.Client) ([]live.MixerLevel, error) {
+// QueryTrackVolumesDB reads every regular track's volume in dB.
+func QueryTrackVolumesDB(ctx context.Context, c *live.Client) ([]live.MixerLevel, error) {
 	levels, err := c.TrackVolumesDB(ctx)
-	return levels, mapMixerError(err)
+	return levels, MapError(err)
 }
 
-// applyLevelChange validates the request, resolves dB to a raw position when
-// needed, sets it with the stock setter, and reads the level back. rawField
-// names the raw input ("volume" or "value") for error messages.
-func applyLevelChange(ctx context.Context, c *live.Client, t live.MixerTarget, change levelChange, rawField string) (live.MixerLevel, error) {
+// ApplyLevelChange validates change, resolves dB to a raw position when needed,
+// writes it via Live's stock setter, and reads the resulting level back.
+// rawField names the raw input ("volume" or "value") in error messages.
+func ApplyLevelChange(ctx context.Context, c *live.Client, t live.MixerTarget, change LevelChange, rawField string) (live.MixerLevel, error) {
 	given := 0
 	for _, v := range []*float64{change.Raw, change.DB, change.DeltaDB} {
 		if v != nil {
@@ -103,22 +112,22 @@ func applyLevelChange(ctx context.Context, c *live.Client, t live.MixerTarget, c
 	case change.DB != nil:
 		resolved, err := c.ResolveRawForDB(ctx, t, *change.DB)
 		if err != nil {
-			return live.MixerLevel{}, mapMixerError(err)
+			return live.MixerLevel{}, MapError(err)
 		}
 		raw = resolved
 	default:
-		current, err := queryMixerLevel(ctx, c, t)
+		current, err := QueryLevel(ctx, c, t)
 		if err != nil {
 			return live.MixerLevel{}, err
 		}
 		if current.Silent {
-			return live.MixerLevel{}, actionable("delta_from_silence",
+			return live.MixerLevel{}, actionerr.New("delta_from_silence",
 				"the level is at -inf dB, so a dB change has nothing to start from",
 				"Set an absolute level with db instead.")
 		}
 		resolved, err := c.ResolveRawForDB(ctx, t, current.DB+*change.DeltaDB)
 		if err != nil {
-			return live.MixerLevel{}, mapMixerError(err)
+			return live.MixerLevel{}, MapError(err)
 		}
 		raw = resolved
 	}
@@ -126,15 +135,15 @@ func applyLevelChange(ctx context.Context, c *live.Client, t live.MixerTarget, c
 	if err := c.SetMixerTargetRaw(ctx, t, raw); err != nil {
 		return live.MixerLevel{}, err
 	}
-	level, err := queryMixerLevel(ctx, c, t)
-	if isMixerDBPatchMissing(err) {
+	level, err := QueryLevel(ctx, c, t)
+	if IsDBPatchMissing(err) {
 		return live.MixerLevel{Raw: raw}, nil // set by raw value on an old patch: no display to report
 	}
 	return level, err
 }
 
 func invalidLevelChange(rawField, detail string) error {
-	return actionable("invalid_level_change",
+	return actionerr.New("invalid_level_change",
 		fmt.Sprintf("give exactly one of %s, db, delta_db (%s)", rawField, detail),
 		fmt.Sprintf("Use db for an absolute level (e.g. -6), delta_db for a change (e.g. -2), or %s for a raw position 0.0-1.0.", rawField))
 }

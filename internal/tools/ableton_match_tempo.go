@@ -8,6 +8,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 const (
@@ -70,7 +71,7 @@ func matchClipTempo(ctx context.Context, client *live.Client, input MatchClipTem
 		return MatchClipTempoOutput{}, errors.New("match tempo only works on audio clips")
 	}
 
-	tempo, err := queryAuditionTempo(ctx, client)
+	tempo, err := timing.Tempo(ctx, client)
 	if err != nil {
 		return MatchClipTempoOutput{}, err
 	}

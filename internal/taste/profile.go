@@ -1,13 +1,12 @@
 package taste
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/jsonfile"
 )
 
 const profileVersion = 1
@@ -104,17 +103,13 @@ func (s *Store) Load() (Profile, error) {
 }
 
 func (s *Store) load() (Profile, error) {
-	data, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return Profile{Version: profileVersion, Preferences: []Preference{}}, nil
-	}
-	if err != nil {
-		return Profile{}, fmt.Errorf("read taste profile: %w", err)
-	}
-
 	var profile Profile
-	if err := json.Unmarshal(data, &profile); err != nil {
-		return Profile{}, fmt.Errorf("parse taste profile: %w", err)
+	exists, err := jsonfile.Read(s.path, &profile)
+	if err != nil {
+		return Profile{}, fmt.Errorf("load taste profile: %w", err)
+	}
+	if !exists {
+		return Profile{Version: profileVersion, Preferences: []Preference{}}, nil
 	}
 	if profile.Version != profileVersion {
 		return Profile{}, fmt.Errorf("unsupported taste profile version: %d", profile.Version)
@@ -126,37 +121,8 @@ func (s *Store) load() (Profile, error) {
 }
 
 func (s *Store) save(profile Profile) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fmt.Errorf("create taste profile directory: %w", err)
-	}
-	data, err := json.MarshalIndent(profile, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode taste profile: %w", err)
-	}
-	data = append(data, '\n')
-
-	temp, err := os.CreateTemp(filepath.Dir(s.path), ".taste-profile-*.json")
-	if err != nil {
-		return fmt.Errorf("create taste profile temp file: %w", err)
-	}
-	tempPath := temp.Name()
-	defer func() {
-		_ = os.Remove(tempPath)
-	}()
-
-	if _, err := temp.Write(data); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write taste profile: %w", err)
-	}
-	if err := temp.Chmod(0o600); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("set taste profile permissions: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("close taste profile: %w", err)
-	}
-	if err := os.Rename(tempPath, s.path); err != nil {
-		return fmt.Errorf("replace taste profile: %w", err)
+	if err := jsonfile.Write(s.path, profile); err != nil {
+		return fmt.Errorf("save taste profile: %w", err)
 	}
 	return nil
 }

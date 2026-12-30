@@ -24,6 +24,8 @@ type Config struct {
 	Timeout               time.Duration
 	TasteProfilePath      string
 	ReferenceProfilesPath string
+	IntentsDir            string
+	SlicePresetsDir       string
 	SplicePath            string // optional; empty means auto-detect common Splice folders
 }
 
@@ -33,32 +35,27 @@ func Load() Config {
 	if host == "" {
 		host = defaultAbletonHost
 	}
+	baseDir := defaultAppConfigDir()
 	return Config{
 		AbletonHost:           host,
 		AbletonPort:           envInt("ABLETON_OSC_PORT", defaultAbletonPort),
 		AbletonClientHost:     strings.TrimSpace(os.Getenv("ABLETON_OSC_CLIENT_HOST")),
 		AbletonClientPort:     envInt("ABLETON_OSC_CLIENT_PORT", defaultAbletonClientPort),
 		Timeout:               envDurationMs("ABLETON_OSC_TIMEOUT_MS", defaultTimeoutMs),
-		TasteProfilePath:      envString("ABLETON_OSC_TASTE_PROFILE_PATH", defaultTasteProfilePath()),
-		ReferenceProfilesPath: envString("ABLETON_OSC_REFERENCE_PROFILES_PATH", defaultReferenceProfilesPath()),
+		TasteProfilePath:      envString("ABLETON_OSC_TASTE_PROFILE_PATH", filepath.Join(baseDir, "taste-profile.json")),
+		ReferenceProfilesPath: envString("ABLETON_OSC_REFERENCE_PROFILES_PATH", filepath.Join(baseDir, "reference-profiles.json")),
+		IntentsDir:            envString("ABLETON_OSC_INTENTS_DIR", filepath.Join(baseDir, "intents")),
+		SlicePresetsDir:       envString("ABLETON_OSC_SLICE_PRESETS_DIR", filepath.Join(baseDir, "slice-presets")),
 		SplicePath:            strings.TrimSpace(os.Getenv("ABLETON_OSC_SPLICE_PATH")),
 	}
 }
 
-func defaultTasteProfilePath() string {
+func defaultAppConfigDir() string {
 	dir, err := os.UserConfigDir()
 	if err != nil || dir == "" {
 		dir = os.TempDir()
 	}
-	return filepath.Join(dir, "ableton-osc-mcp", "taste-profile.json")
-}
-
-func defaultReferenceProfilesPath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil || dir == "" {
-		dir = os.TempDir()
-	}
-	return filepath.Join(dir, "ableton-osc-mcp", "reference-profiles.json")
+	return filepath.Join(dir, "ableton-osc-mcp")
 }
 
 func envString(key string, def string) string {

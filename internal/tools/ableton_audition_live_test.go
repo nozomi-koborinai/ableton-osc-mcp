@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audition"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/recorder"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 // Acceptance tests for ableton_audition against a running Ableton Live. The
@@ -32,7 +36,7 @@ func liveAuditionSetup(t *testing.T, client *live.Client) (int, int) {
 	t.Helper()
 	ctx := context.Background()
 	probe := liveProbeTrack(t, client)
-	t.Cleanup(func() { deleteLiveTracksNamed(t, client, auditionIndicatorName) })
+	t.Cleanup(func() { deleteLiveTracksNamed(t, client, audition.IndicatorTrackName) })
 
 	// An effect behind Operator is the realistic thing to switch. Where Utility
 	// lives depends on the Live version; failing both, Operator itself will do.
@@ -55,7 +59,7 @@ func liveAuditionSetup(t *testing.T, client *live.Client) (int, int) {
 		t.Log("could not load Utility; switching Operator instead")
 	}
 
-	if _, err := applyLevelChange(ctx, client, live.TrackVolumeTarget(probe), levelChange{DB: ptr(-6)}, "volume"); err != nil {
+	if _, err := mixer.ApplyLevelChange(ctx, client, live.TrackVolumeTarget(probe), mixer.LevelChange{DB: ptr(-6)}, "volume"); err != nil {
 		t.Fatalf("set the probe level: %v", err)
 	}
 	if err := client.FireClipSlot(ctx, probe, 0); err != nil {
@@ -94,7 +98,7 @@ func liveIndicatorName(t *testing.T, client *live.Client) string {
 		t.Fatalf("track names: %v", err)
 	}
 	for i := len(names) - 1; i >= 0; i-- {
-		if strings.HasPrefix(names[i], auditionIndicatorName) {
+		if strings.HasPrefix(names[i], audition.IndicatorTrackName) {
 			return names[i]
 		}
 	}
@@ -118,7 +122,7 @@ func sampleLiveAudition(t *testing.T, client *live.Client, probe, device int) (l
 	t.Helper()
 	ctx := context.Background()
 	before := liveIndicatorName(t, client)
-	level, err := queryMixerLevel(ctx, client, live.TrackVolumeTarget(probe))
+	level, err := mixer.QueryLevel(ctx, client, live.TrackVolumeTarget(probe))
 	if err != nil {
 		t.Fatalf("level: %v", err)
 	}
@@ -142,7 +146,7 @@ func TestLiveAudition(t *testing.T) {
 	ctx := context.Background()
 	client := liveMeasureClient(t)
 	probe, device := liveAuditionSetup(t, client)
-	quantization, err := queryClipTriggerQuantization(ctx, client)
+	quantization, err := timing.ClipTriggerQuantization(ctx, client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +157,7 @@ func TestLiveAudition(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		out, err := runAudition(ctx, client, time.Sleep, AuditionInput{Variants: liveAuditionVariants(probe, device), BarsPerVariant: 2})
+		out, err := runAudition(ctx, client, timing.Sleep, AuditionInput{Variants: liveAuditionVariants(probe, device), BarsPerVariant: 2})
 		done <- outcome{out, err}
 	}()
 
@@ -205,15 +209,15 @@ func TestLiveAudition(t *testing.T) {
 	// Everything is back.
 	time.Sleep(300 * time.Millisecond)
 	after, _ := sampleLiveAudition(t, client, probe, device)
-	if after.name != auditionIndicatorName || after.slot != 0 || !sameLevel(after.db, -6) || !after.active {
+	if after.name != audition.IndicatorTrackName || after.slot != 0 || !sameLevel(after.db, -6) || !after.active {
 		t.Errorf("after the audition: %+v, want Audition, slot 0, -6.0 dB, device on", after)
 	}
-	if now, err := queryClipTriggerQuantization(ctx, client); err != nil || now != quantization {
+	if now, err := timing.ClipTriggerQuantization(ctx, client); err != nil || now != quantization {
 		t.Errorf("clip trigger quantization = %d (%v), want %d back", now, err, quantization)
 	}
 
 	// commit writes C in and leaves it.
-	committed, err := runAudition(ctx, client, time.Sleep, AuditionInput{Variants: liveAuditionVariants(probe, device), Commit: "C"})
+	committed, err := runAudition(ctx, client, timing.Sleep, AuditionInput{Variants: liveAuditionVariants(probe, device), Commit: "C"})
 	if err != nil {
 		t.Fatalf("commit error = %v", err)
 	}
@@ -234,7 +238,7 @@ func TestLiveAuditionGivesUpWhenTheListenerStopsPlayback(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := runAudition(ctx, client, time.Sleep, AuditionInput{Variants: liveAuditionVariants(probe, device), Play: []string{"B", "C"}, BarsPerVariant: 4})
+		_, err := runAudition(ctx, client, timing.Sleep, AuditionInput{Variants: liveAuditionVariants(probe, device), Play: []string{"B", "C"}, BarsPerVariant: 4})
 		done <- err
 	}()
 	// Into the second bar of B, the listener has heard enough.
@@ -258,10 +262,10 @@ func TestLiveAuditionGivesUpWhenTheListenerStopsPlayback(t *testing.T) {
 
 	time.Sleep(500 * time.Millisecond)
 	after, _ := sampleLiveAudition(t, client, probe, device)
-	if after.name != auditionIndicatorName || after.slot != 0 || !sameLevel(after.db, -6) || !after.active {
+	if after.name != audition.IndicatorTrackName || after.slot != 0 || !sameLevel(after.db, -6) || !after.active {
 		t.Errorf("after the stop: %+v, want Audition, slot 0 ready to play, -6.0 dB, device on", after)
 	}
-	playing, err := queryAuditionIsPlaying(ctx, client)
+	playing, err := timing.IsPlaying(ctx, client)
 	if err != nil || playing {
 		t.Errorf("is_playing = %v (%v); the listener stopped playback and it should stay stopped", playing, err)
 	}
@@ -321,7 +325,7 @@ func TestLiveAuditionFaderLandsJustBeforeTheBarLine(t *testing.T) {
 	ctx := context.Background()
 	client := liveMeasureClient(t)
 	probe := liveProbeTrack(t, client)
-	t.Cleanup(func() { deleteLiveTracksNamed(t, client, auditionIndicatorName) })
+	t.Cleanup(func() { deleteLiveTracksNamed(t, client, audition.IndicatorTrackName) })
 
 	// One note, longer than the whole test: every new note starts with an attack
 	// that would look like a level change of its own.
@@ -339,16 +343,16 @@ func TestLiveAuditionFaderLandsJustBeforeTheBarLine(t *testing.T) {
 
 	// Each engine adds its own track at the end of the set. One after the other,
 	// or each would take the other's new track for its own.
-	if _, err := ensureNamedAudioTrack(ctx, client, measureTrackName, time.Sleep); err != nil {
+	if _, err := recorder.EnsureAudioTrack(ctx, client, recorder.MeasureTrackName, timing.Sleep); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ensureAuditionIndicator(ctx, client, time.Sleep); err != nil {
+	if _, _, err := audition.EnsureIndicator(ctx, client, timing.Sleep); err != nil {
 		t.Fatal(err)
 	}
 
 	auditionDone := make(chan error, 1)
 	go func() {
-		_, err := runAudition(ctx, client, time.Sleep, AuditionInput{
+		_, err := runAudition(ctx, client, timing.Sleep, AuditionInput{
 			Variants: []AuditionVariant{
 				{Label: "X", Description: "as it is"},
 				{Label: "C", Description: "-6 dB", Mix: []AuditionMix{{TrackIndex: probe, DeltaDB: -6}}},
@@ -357,9 +361,9 @@ func TestLiveAuditionFaderLandsJustBeforeTheBarLine(t *testing.T) {
 		})
 		auditionDone <- err
 	}()
-	take, err := recordResampledPass(ctx, client, realRecordDeps(), recordPlan{
-		TrackName: measureTrackName,
-		Spans:     []recordSpan{{Bars: 8}},
+	take, err := recorder.RecordPass(ctx, client, realRecordDeps(), recorder.Plan{
+		TrackName: recorder.MeasureTrackName,
+		Spans:     []recorder.Span{{Bars: 8}},
 	})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
@@ -369,7 +373,7 @@ func TestLiveAuditionFaderLandsJustBeforeTheBarLine(t *testing.T) {
 	}
 
 	mono, rate := readAIFFMono(t, take.FilePaths[0])
-	start, end, err := locateWindow(float64(len(mono))/rate, take)
+	start, end, err := recorder.LocateWindow(float64(len(mono))/rate, take)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,12 +442,12 @@ func TestLiveAuditionStopsATrackOnTheBarLine(t *testing.T) {
 	ctx := context.Background()
 	client := liveMeasureClient(t)
 	probe := liveProbeTrack(t, client)
-	t.Cleanup(func() { deleteLiveTracksNamed(t, client, auditionIndicatorName) })
+	t.Cleanup(func() { deleteLiveTracksNamed(t, client, audition.IndicatorTrackName) })
 	if err := client.StartPlaying(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitForLive(t, "playback to start", func() bool {
-		playing, err := queryAuditionIsPlaying(ctx, client)
+		playing, err := timing.IsPlaying(ctx, client)
 		return err == nil && playing
 	})
 	if slot := livePlayingSlot(t, client, probe); slot >= 0 {
@@ -456,7 +460,7 @@ func TestLiveAuditionStopsATrackOnTheBarLine(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		out, err := runAudition(ctx, client, time.Sleep, AuditionInput{
+		out, err := runAudition(ctx, client, timing.Sleep, AuditionInput{
 			Variants: []AuditionVariant{
 				{Label: "X", Description: "silent, as it is"},
 				{Label: "B", Description: "the blip", Clips: []AuditionClip{{TrackIndex: probe, ClipIndex: 1}}},
@@ -477,7 +481,7 @@ func TestLiveAuditionStopsATrackOnTheBarLine(t *testing.T) {
 		case result = <-done:
 			running = false
 		default:
-			beat, err := queryCurrentSongTime(ctx, client)
+			beat, err := timing.CurrentSongTime(ctx, client)
 			if err != nil {
 				t.Fatal(err)
 			}

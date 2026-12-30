@@ -8,13 +8,10 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
 const (
-	drumPitchKick  = 36 // C1
-	drumPitchSnare = 38 // D1
-	drumPitchHat   = 42 // F#1
-
 	defaultDrumLengthBeats = 16.0
 	defaultDrumPattern     = "basic_backbeat"
 )
@@ -95,7 +92,7 @@ func setupDrumTrack(ctx context.Context, client *live.Client, input SetupDrumTra
 	if pattern == "" {
 		pattern = defaultDrumPattern
 	}
-	notes, err := buildDrumPattern(pattern, lengthBeats)
+	notes, err := variation.BuildDrumPattern(pattern, lengthBeats)
 	if err != nil {
 		return SetupDrumTrackOutput{}, err
 	}
@@ -153,7 +150,7 @@ func setupDrumTrack(ctx context.Context, client *live.Client, input SetupDrumTra
 		return SetupDrumTrackOutput{}, fmt.Errorf("set clip name: %w", err)
 	}
 
-	if err := client.AddClipNotes(ctx, trackIndex, clipIndex, liveNotesFromMidi(notes)); err != nil {
+	if err := client.AddClipNotes(ctx, trackIndex, clipIndex, notes); err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("add notes: %w", err)
 	}
 
@@ -175,51 +172,4 @@ func setupDrumTrack(ctx context.Context, client *live.Client, input SetupDrumTra
 		NotesAdded:  len(notes),
 		Fired:       fired,
 	}, nil
-}
-
-func buildDrumPattern(pattern string, lengthBeats float64) ([]MidiNote, error) {
-	bars := int(lengthBeats / 4)
-	if bars < 1 {
-		bars = 1
-	}
-	// Keep notes inside the clip even when length is not a multiple of 4.
-	end := lengthBeats
-
-	switch strings.ToLower(pattern) {
-	case "basic_backbeat":
-		return drumNotesForBars(bars, end, []float64{0, 2}, []float64{1, 3}, 0.5), nil
-	case "four_on_floor":
-		return drumNotesForBars(bars, end, []float64{0, 1, 2, 3}, []float64{1, 3}, 0.5), nil
-	case "kick_only":
-		return drumNotesForBars(bars, end, []float64{0, 1, 2, 3}, nil, 0), nil
-	default:
-		return nil, fmt.Errorf("unsupported pattern %q (use basic_backbeat, four_on_floor, or kick_only)", pattern)
-	}
-}
-
-func drumNotesForBars(bars int, end float64, kickBeats, snareBeats []float64, hatStep float64) []MidiNote {
-	notes := make([]MidiNote, 0, bars*32)
-	for bar := 0; bar < bars; bar++ {
-		base := float64(bar * 4)
-		for _, beat := range kickBeats {
-			start := base + beat
-			if start >= end {
-				continue
-			}
-			notes = append(notes, MidiNote{Pitch: drumPitchKick, StartTime: start, Duration: 0.25, Velocity: 110})
-		}
-		for _, beat := range snareBeats {
-			start := base + beat
-			if start >= end {
-				continue
-			}
-			notes = append(notes, MidiNote{Pitch: drumPitchSnare, StartTime: start, Duration: 0.25, Velocity: 100})
-		}
-		if hatStep > 0 {
-			for t := base; t < base+4 && t < end; t += hatStep {
-				notes = append(notes, MidiNote{Pitch: drumPitchHat, StartTime: t, Duration: 0.125, Velocity: 80})
-			}
-		}
-	}
-	return notes
 }

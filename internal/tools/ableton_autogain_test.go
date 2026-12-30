@@ -5,9 +5,9 @@ import (
 	"errors"
 	"math"
 	"testing"
-	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 )
 
 type autogainStub struct {
@@ -58,7 +58,7 @@ func (s *autogainStub) Send(_ context.Context, address string, args ...any) erro
 func TestNextAutogainVolume(t *testing.T) {
 	t.Parallel()
 
-	got, capped := nextAutogainVolume(0.5, 0.2, 0.4, 0.12)
+	got, capped := mixer.NextVolume(0.5, 0.2, 0.4, 0.12)
 	if !capped {
 		t.Fatal("expected step cap")
 	}
@@ -66,7 +66,7 @@ func TestNextAutogainVolume(t *testing.T) {
 		t.Errorf("next = %v, want 0.62", got)
 	}
 
-	got, capped = nextAutogainVolume(0.5, 0.5, 0.45, 0.12)
+	got, capped = mixer.NextVolume(0.5, 0.5, 0.45, 0.12)
 	if capped {
 		t.Fatal("did not expect cap for small move")
 	}
@@ -95,7 +95,7 @@ func TestAutogainTracksRaisesQuietTrack(t *testing.T) {
 	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{
 		TrackIndices: []int{0},
 		SettleMs:     &settle,
-	}, func(time.Duration) {})
+	}, noSleep)
 	if err != nil {
 		t.Fatalf("autogainTracks() error = %v", err)
 	}
@@ -128,7 +128,7 @@ func TestAutogainTracksSkipsSilent(t *testing.T) {
 	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{
 		TrackIndices: []int{1},
 		SettleMs:     &settle,
-	}, func(time.Duration) {})
+	}, noSleep)
 	if err != nil {
 		t.Fatalf("autogainTracks() error = %v", err)
 	}
@@ -153,7 +153,7 @@ func TestAutogainTracksResolvesAllTracks(t *testing.T) {
 		meterAt: map[int]int{},
 	}
 	settle := 0
-	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{SettleMs: &settle}, func(time.Duration) {})
+	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{SettleMs: &settle}, noSleep)
 	if err != nil {
 		t.Fatalf("autogainTracks() error = %v", err)
 	}
@@ -169,7 +169,7 @@ func TestAutogainTracksValidation(t *testing.T) {
 	t.Parallel()
 
 	bad := 0.01
-	_, err := autogainTracks(context.Background(), live.New(&autogainStub{}), AutogainTracksInput{TargetLevel: &bad}, func(time.Duration) {})
+	_, err := autogainTracks(context.Background(), live.New(&autogainStub{}), AutogainTracksInput{TargetLevel: &bad}, noSleep)
 	if err == nil {
 		t.Fatal("expected target_level validation error")
 	}

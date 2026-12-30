@@ -12,8 +12,11 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/recorder"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 // Acceptance tests for the dB mixer and the measure tool against a running
@@ -66,7 +69,7 @@ func liveProbeTrack(t *testing.T, client *live.Client) int {
 	t.Cleanup(func() {
 		_ = client.StopPlaying(ctx)
 		_ = client.StopAllClips(ctx)
-		deleteLiveTracksNamed(t, client, "Probe", measureTrackName, "Bounce")
+		deleteLiveTracksNamed(t, client, "Probe", recorder.MeasureTrackName, "Bounce")
 	})
 	if err := client.SetTrackName(ctx, track, "Probe"); err != nil {
 		t.Fatal(err)
@@ -111,16 +114,10 @@ func deleteLiveTracksNamed(t *testing.T, client *live.Client, names ...string) {
 	}
 }
 
-func realRecordDeps() recordDeps {
-	return recordDeps{
-		sleep: time.Sleep,
-		fileSize: func(path string) (int64, error) {
-			info, err := os.Stat(path)
-			if err != nil {
-				return 0, err
-			}
-			return info.Size(), nil
-		},
+func realRecordDeps() recorder.Deps {
+	return recorder.Deps{
+		Sleep:    timing.Sleep,
+		FileSize: recorder.DefaultFileSize,
 	}
 }
 
@@ -156,7 +153,7 @@ func TestLiveMixerDB(t *testing.T) {
 	}
 
 	tooHigh := 10.0
-	before, _ := queryMixerLevel(ctx, client, live.TrackVolumeTarget(track))
+	before, _ := mixer.QueryLevel(ctx, client, live.TrackVolumeTarget(track))
 	_, err = setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &tooHigh})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "level_out_of_range" {
@@ -164,7 +161,7 @@ func TestLiveMixerDB(t *testing.T) {
 	} else {
 		t.Logf("+10 dB -> %s", actionableErr.Message)
 	}
-	after, _ := queryMixerLevel(ctx, client, live.TrackVolumeTarget(track))
+	after, _ := mixer.QueryLevel(ctx, client, live.TrackVolumeTarget(track))
 	if before.Raw != after.Raw {
 		t.Errorf("a refused level still moved the fader: %v -> %v", before.Raw, after.Raw)
 	}
@@ -184,7 +181,7 @@ func TestLiveMixerDB(t *testing.T) {
 			t.Errorf("turn the send off again: %v", err)
 		}
 	}
-	master, err := queryMixerLevel(ctx, client, live.MasterVolumeTarget())
+	master, err := mixer.QueryLevel(ctx, client, live.MasterVolumeTarget())
 	if err != nil {
 		t.Fatalf("read master: %v", err)
 	}
@@ -249,12 +246,12 @@ func TestLiveRecordWindowLinesUpWithTheBar(t *testing.T) {
 	liveProbeTrack(t, client)
 
 	scene0 := 0
-	take, err := recordResampledPass(ctx, client, realRecordDeps(), recordPlan{
-		TrackName: measureTrackName,
-		Spans:     []recordSpan{{SceneIndex: &scene0, Bars: 2}},
+	take, err := recorder.RecordPass(ctx, client, realRecordDeps(), recorder.Plan{
+		TrackName: recorder.MeasureTrackName,
+		Spans:     []recorder.Span{{SceneIndex: &scene0, Bars: 2}},
 	})
 	if err != nil {
-		t.Fatalf("recordResampledPass() error = %v", err)
+		t.Fatalf("recorder.RecordPass() error = %v", err)
 	}
 	t.Logf("take: %+v", take)
 	if len(take.FilePaths) != 1 {
@@ -268,9 +265,9 @@ func TestLiveRecordWindowLinesUpWithTheBar(t *testing.T) {
 	t.Logf("file %.3f s; if recording starts at once: %.3f s; if it waits for the bar: %.3f s",
 		total, (take.RecordOffBeat-take.RecordOnBeat)*secPerBeat, (take.RecordOffBeat-take.WindowStart)*secPerBeat)
 
-	start, end, err := locateWindow(total, take)
+	start, end, err := recorder.LocateWindow(total, take)
 	if err != nil {
-		t.Fatalf("locateWindow: %v", err)
+		t.Fatalf("recorder.LocateWindow: %v", err)
 	}
 	res, err := audioanalyze.AnalyzeFile(take.FilePaths[0], audioanalyze.Options{StartSec: start, EndSec: end})
 	if err != nil {
@@ -299,7 +296,10 @@ func TestLiveMeasureMix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := measureDeps{record: realRecordDeps(), analyze: audioanalyze.AnalyzeFile, duration: audioanalyze.ProbeDuration, store: store}
+	deps := measureDeps{
+		recorder: recorder.MeasureDeps{Record: realRecordDeps(), Analyze: audioanalyze.AnalyzeFile, Duration: audioanalyze.ProbeDuration},
+		store:    store,
+	}
 
 	scene0 := 0
 	first, err := measureMixTool(ctx, client, deps, MeasureMixInput{SceneIndex: &scene0, Bars: 2})
@@ -308,7 +308,7 @@ func TestLiveMeasureMix(t *testing.T) {
 	}
 	t.Logf("mix: LUFS %.2f, TP %.2f, crest %.2f, analyzed %.2f s, took %.1f s", first.Mix.LUFSIntegrated, first.Mix.TruePeakDBTP, first.Mix.CrestDB, first.Mix.AnalyzedSec, first.DurationSec)
 	t.Logf("files: %v", first.RecordedFiles)
-	tempo, _ := queryAuditionTempo(ctx, client)
+	tempo, _ := timing.Tempo(ctx, client)
 	if want := 2 * 4 * 60 / tempo; math.Abs(first.Mix.AnalyzedSec-want) > 0.06 {
 		t.Errorf("analyzed %.3f s, want two bars = %.3f s", first.Mix.AnalyzedSec, want)
 	}
@@ -340,7 +340,7 @@ func TestLiveMeasureMix(t *testing.T) {
 	// The tool tidies up after itself.
 	names, _ := client.TrackNames(ctx)
 	for i, name := range names {
-		if name != measureTrackName {
+		if name != recorder.MeasureTrackName {
 			continue
 		}
 		slots, err := client.TrackClipSlotHasClip(ctx, i)

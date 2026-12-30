@@ -5,9 +5,11 @@ import (
 	"os"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/config"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/intent"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/preset"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/taste"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/tools"
@@ -55,11 +57,23 @@ func main() {
 		log.Fatal(err)
 	}
 
+	intentStore, err := intent.NewStore(cfg.IntentsDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	slicePresetStore, err := preset.NewStore(cfg.SlicePresetsDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	toolList := tools.Register(tools.Deps{
-		Live:           liveClient,
-		Transport:      ableton,
-		TasteStore:     tasteStore,
-		ReferenceStore: referenceStore,
+		Live:             liveClient,
+		Transport:        ableton,
+		TasteStore:       tasteStore,
+		ReferenceStore:   referenceStore,
+		IntentStore:      intentStore,
+		SlicePresetStore: slicePresetStore,
 		Diagnose: tools.DiagnoseSettings{
 			Host:       cfg.AbletonHost,
 			Port:       cfg.AbletonPort,

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/arrangement"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
@@ -195,7 +196,7 @@ func (f *fakeArrangementLive) Send(_ context.Context, address string, args ...an
 
 func (f *fakeArrangementLive) clips(track int) []arrClip { return f.touching(track, 0, 1e12) }
 
-func noSleep(time.Duration) {}
+func noSleep(context.Context, time.Duration) error { return nil }
 
 // Intro for two bars, then the Hook for eight.
 func testSong() []SongSection {
@@ -494,13 +495,13 @@ func TestWriteArrangementRefusesAClipThatLiesAcrossItsEdges(t *testing.T) {
 func TestWriteArrangementVerifiesThatNothingElseIsLeftInItsStretch(t *testing.T) {
 	t.Parallel()
 
-	got := compareArrangement(
+	got := arrangement.Compare(
 		[]live.ArrangementClip{{Name: "Drums A", Start: 0, End: 8}, {Name: "left over", Start: 8, End: 12}},
 		[]live.ArrangementClip{{Start: 0, End: 8}})
 	if got == "" {
 		t.Error("a clip that is not in the plan went unnoticed")
 	}
-	if got := compareArrangement([]live.ArrangementClip{{Name: "Drums A", Start: 0, End: 8}}, []live.ArrangementClip{{Start: 0, End: 8}}); got != "" {
+	if got := arrangement.Compare([]live.ArrangementClip{{Name: "Drums A", Start: 0, End: 8}}, []live.ArrangementClip{{Start: 0, End: 8}}); got != "" {
 		t.Errorf("the plan itself is reported as a problem: %s", got)
 	}
 }

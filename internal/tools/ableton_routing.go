@@ -8,6 +8,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 )
 
 // --- Return tracks ---
@@ -150,7 +151,7 @@ func getTrackSends(ctx context.Context, client *live.Client, input GetTrackSends
 			s.ReturnName = returns[i].Name
 		}
 		// The display is a bonus: an old patch just leaves it out.
-		if level, err := queryMixerLevel(ctx, client, live.TrackSendTarget(input.TrackIndex, i)); err == nil {
+		if level, err := mixer.QueryLevel(ctx, client, live.TrackSendTarget(input.TrackIndex, i)); err == nil {
 			s.Display = level.Display
 		}
 		sends = append(sends, s)
@@ -181,8 +182,8 @@ func setTrackSend(ctx context.Context, c *live.Client, input SetTrackSendInput) 
 	if input.TrackIndex < 0 || input.SendIndex < 0 {
 		return MixerLevelOutput{}, errors.New("track_index and send_index must be >= 0")
 	}
-	level, err := applyLevelChange(ctx, c, live.TrackSendTarget(input.TrackIndex, input.SendIndex),
-		levelChange{Raw: input.Value, DB: input.DB, DeltaDB: input.DeltaDB}, "value")
+	level, err := mixer.ApplyLevelChange(ctx, c, live.TrackSendTarget(input.TrackIndex, input.SendIndex),
+		mixer.LevelChange{Raw: input.Value, DB: input.DB, DeltaDB: input.DeltaDB}, "value")
 	if err != nil {
 		return MixerLevelOutput{}, err
 	}

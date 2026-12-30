@@ -6,6 +6,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 )
 
 // SoundingDevice is a device in the track chain (name + class for resume anchors).
@@ -124,7 +125,7 @@ func getSoundingSnapshot(ctx context.Context, client *live.Client) (SoundingSnap
 	}
 
 	// Bonus: an old patch just leaves the levels out.
-	if levels, err := queryTrackVolumesDB(ctx, client); err == nil {
+	if levels, err := mixer.QueryTrackVolumesDB(ctx, client); err == nil {
 		for t := range tracks {
 			if t < len(levels) {
 				tracks[t].VolumeDB = levels[t].Display

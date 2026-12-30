@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
 type recipeCall struct {
@@ -45,56 +46,62 @@ func (s *recipeClientStub) Query(ctx context.Context, address string, args ...an
 	return res, nil
 }
 
+const (
+	testDrumKick  = 36
+	testDrumSnare = 38
+	testDrumHat   = 42
+)
+
 func TestBuildDrumPattern(t *testing.T) {
 	t.Parallel()
 
 	t.Run("basic_backbeat_one_bar", func(t *testing.T) {
 		t.Parallel()
-		notes, err := buildDrumPattern("basic_backbeat", 4)
+		notes, err := variation.BuildDrumPattern("basic_backbeat", 4)
 		if err != nil {
-			t.Fatalf("buildDrumPattern() error = %v", err)
+			t.Fatalf("BuildDrumPattern() error = %v", err)
 		}
-		if countPitch(notes, drumPitchKick) != 2 {
-			t.Errorf("kick count = %d, want 2", countPitch(notes, drumPitchKick))
+		if countPitch(notes, testDrumKick) != 2 {
+			t.Errorf("kick count = %d, want 2", countPitch(notes, testDrumKick))
 		}
-		if countPitch(notes, drumPitchSnare) != 2 {
-			t.Errorf("snare count = %d, want 2", countPitch(notes, drumPitchSnare))
+		if countPitch(notes, testDrumSnare) != 2 {
+			t.Errorf("snare count = %d, want 2", countPitch(notes, testDrumSnare))
 		}
-		if countPitch(notes, drumPitchHat) != 8 {
-			t.Errorf("hat count = %d, want 8", countPitch(notes, drumPitchHat))
+		if countPitch(notes, testDrumHat) != 8 {
+			t.Errorf("hat count = %d, want 8", countPitch(notes, testDrumHat))
 		}
 	})
 
 	t.Run("four_on_floor_two_bars", func(t *testing.T) {
 		t.Parallel()
-		notes, err := buildDrumPattern("four_on_floor", 8)
+		notes, err := variation.BuildDrumPattern("four_on_floor", 8)
 		if err != nil {
-			t.Fatalf("buildDrumPattern() error = %v", err)
+			t.Fatalf("BuildDrumPattern() error = %v", err)
 		}
-		if countPitch(notes, drumPitchKick) != 8 {
-			t.Errorf("kick count = %d, want 8", countPitch(notes, drumPitchKick))
+		if countPitch(notes, testDrumKick) != 8 {
+			t.Errorf("kick count = %d, want 8", countPitch(notes, testDrumKick))
 		}
 	})
 
 	t.Run("kick_only", func(t *testing.T) {
 		t.Parallel()
-		notes, err := buildDrumPattern("kick_only", 4)
+		notes, err := variation.BuildDrumPattern("kick_only", 4)
 		if err != nil {
-			t.Fatalf("buildDrumPattern() error = %v", err)
+			t.Fatalf("BuildDrumPattern() error = %v", err)
 		}
-		if countPitch(notes, drumPitchKick) != 4 {
-			t.Errorf("kick count = %d, want 4", countPitch(notes, drumPitchKick))
+		if countPitch(notes, testDrumKick) != 4 {
+			t.Errorf("kick count = %d, want 4", countPitch(notes, testDrumKick))
 		}
-		if countPitch(notes, drumPitchSnare) != 0 || countPitch(notes, drumPitchHat) != 0 {
+		if countPitch(notes, testDrumSnare) != 0 || countPitch(notes, testDrumHat) != 0 {
 			t.Errorf("kick_only should not include snare/hat")
 		}
 	})
 
 	t.Run("unsupported", func(t *testing.T) {
 		t.Parallel()
-		_, err := buildDrumPattern("latin", 16)
+		_, err := variation.BuildDrumPattern("latin", 16)
 		if err == nil {
-			t.Fatal("buildDrumPattern() error = nil, want error")
+			t.Fatal("BuildDrumPattern() error = nil, want error")
 		}
 	})
 }
@@ -209,7 +216,7 @@ func TestSetupDrumTrackValidation(t *testing.T) {
 	}
 }
 
-func countPitch(notes []MidiNote, pitch int) int {
+func countPitch(notes []live.Note, pitch int) int {
 	n := 0
 	for _, note := range notes {
 		if note.Pitch == pitch {

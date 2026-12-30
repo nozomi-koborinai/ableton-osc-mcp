@@ -8,12 +8,14 @@ import (
 
 // Deps carries everything the tool constructors need.
 type Deps struct {
-	Live           *live.Client
-	Transport      osc.Transport
-	TasteStore     TasteStore
-	ReferenceStore ReferenceStore
-	Diagnose       DiagnoseSettings
-	Splice         SpliceLibrarySettings
+	Live             *live.Client
+	Transport        osc.Transport
+	TasteStore       TasteStore
+	ReferenceStore   ReferenceStore
+	IntentStore      IntentStore
+	SlicePresetStore SlicePresetStore
+	Diagnose         DiagnoseSettings
+	Splice           SpliceLibrarySettings
 }
 
 // Register builds every MCP tool and returns them in a stable order.
@@ -106,11 +108,11 @@ func Register(deps Deps) []mcpserver.Tool {
 		newAbletonSetSimplerPlaybackMode(c),
 		newAbletonSetSimplerSlicing(c),
 		newAbletonGetSimplerSlices(c),
-		newAbletonSaveSlicePreset(c),
-		newAbletonLoadSlicePreset(c),
-		newAbletonListSlicePresets(),
-		newAbletonApplyDeviceIntent(c),
-		newAbletonListIntents(),
+		newAbletonSaveSlicePreset(c, deps.SlicePresetStore),
+		newAbletonLoadSlicePreset(c, deps.SlicePresetStore),
+		newAbletonListSlicePresets(deps.SlicePresetStore),
+		newAbletonApplyDeviceIntent(c, deps.IntentStore),
+		newAbletonListIntents(deps.IntentStore),
 		newAbletonFindBrowserItem(c),
 		newAbletonListBrowserFolder(c),
 		newAbletonLoadBrowserItem(c),

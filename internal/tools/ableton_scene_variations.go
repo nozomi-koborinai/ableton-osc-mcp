@@ -2,15 +2,11 @@ package tools
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
-
-const defaultSceneEnergyVelocityDelta = 12
 
 type CreateSceneEnergyVariationInput struct {
 	SourceSceneIndex int    `json:"source_scene_index" jsonschema:"Scene to copy the clips from (0-based)" schema:"minimum=0"`
@@ -32,11 +28,6 @@ type CreateSceneEnergyVariationOutput struct {
 	PreferencePrompt string `json:"preference_prompt"`
 }
 
-type sceneVariationTrack struct {
-	Index int
-	Notes []MidiNote
-}
-
 func newAbletonCreateSceneEnergyVariation(client *live.Client) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[CreateSceneEnergyVariationInput, CreateSceneEnergyVariationOutput]{
 		Name:        "ableton_create_scene_energy_variation",
@@ -49,184 +40,25 @@ func newAbletonCreateSceneEnergyVariation(client *live.Client) mcpserver.Tool {
 }
 
 func createSceneEnergyVariation(ctx context.Context, client *live.Client, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {
-	if input.SourceSceneIndex < 0 {
-		return CreateSceneEnergyVariationOutput{}, errors.New("source_scene_index must be >= 0")
-	}
-	variation := strings.ToLower(strings.TrimSpace(input.Variation))
-	if variation != "lift" && variation != "pullback" {
-		return CreateSceneEnergyVariationOutput{}, errors.New("variation must be lift or pullback")
-	}
-	velocityDelta := defaultSceneEnergyVelocityDelta
-	if input.VelocityDelta != nil {
-		velocityDelta = *input.VelocityDelta
-	}
-	if velocityDelta < 1 || velocityDelta > 30 {
-		return CreateSceneEnergyVariationOutput{}, errors.New("velocity_delta must be between 1 and 30")
-	}
-
-	numScenes, err := client.NumScenes(ctx)
-	if err != nil {
-		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("get scene count: %w", err)
-	}
-	if input.SourceSceneIndex >= numScenes {
-		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("source_scene_index %d is outside %d scenes", input.SourceSceneIndex, numScenes)
-	}
-	trackIndices, err := validateSceneVariationTracks(input.TrackIndices)
+	res, err := variation.CreateSceneEnergy(ctx, client, variation.SceneEnergyRequest{
+		SourceSceneIndex: input.SourceSceneIndex,
+		TrackIndices:     input.TrackIndices,
+		Variation:        input.Variation,
+		VelocityDelta:    input.VelocityDelta,
+		Fire:             input.Fire,
+	})
 	if err != nil {
 		return CreateSceneEnergyVariationOutput{}, err
 	}
-
-	sourceTracks := make([]sceneVariationTrack, 0, len(trackIndices))
-	skipped := make([]int, 0)
-	for _, trackIndex := range trackIndices {
-		hasClip, err := client.SlotHasClip(ctx, trackIndex, input.SourceSceneIndex)
-		if err != nil {
-			return CreateSceneEnergyVariationOutput{}, fmt.Errorf("track %d source clip: %w", trackIndex, err)
-		}
-		if !hasClip {
-			skipped = append(skipped, trackIndex)
-			continue
-		}
-		rawNotes, err := client.ClipNotes(ctx, trackIndex, input.SourceSceneIndex)
-		if err != nil {
-			return CreateSceneEnergyVariationOutput{}, fmt.Errorf("track %d must contain a MIDI clip: %w", trackIndex, err)
-		}
-		notes := midiNotesFromLive(rawNotes)
-		if len(notes) == 0 {
-			skipped = append(skipped, trackIndex)
-			continue
-		}
-		sourceTracks = append(sourceTracks, sceneVariationTrack{Index: trackIndex, Notes: notes})
-	}
-	if len(sourceTracks) == 0 {
-		return CreateSceneEnergyVariationOutput{}, errors.New("no selected tracks contain MIDI notes in the source scene")
-	}
-
-	delta := velocityDelta
-	if variation == "pullback" {
-		delta = -velocityDelta
-	}
-	changedNotes := 0
-	variedTracks := make([]sceneVariationTrack, 0, len(sourceTracks))
-	for _, track := range sourceTracks {
-		varied, changed := shiftNoteVelocities(track.Notes, delta)
-		if changed == 0 {
-			skipped = append(skipped, track.Index)
-			continue
-		}
-		variedTracks = append(variedTracks, sceneVariationTrack{Index: track.Index, Notes: varied})
-		changedNotes += changed
-	}
-	if len(variedTracks) == 0 {
-		return CreateSceneEnergyVariationOutput{}, errors.New("variation would not change any selected MIDI notes")
-	}
-
-	if err := client.DuplicateScene(ctx, input.SourceSceneIndex); err != nil {
-		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("duplicate source scene: %w", err)
-	}
-	afterNumScenes, err := client.NumScenes(ctx)
-	if err != nil {
-		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("verify duplicated scene: %w", err)
-	}
-	if afterNumScenes != numScenes+1 {
-		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("scene count after duplicate = %d, want %d", afterNumScenes, numScenes+1)
-	}
-	targetSceneIndex := input.SourceSceneIndex + 1
-
-	for _, track := range variedTracks {
-		original := sourceNotesForTrack(sourceTracks, track.Index)
-		if err := replaceVariationNotes(ctx, client, track.Index, targetSceneIndex, original, track.Notes); err != nil {
-			return CreateSceneEnergyVariationOutput{}, discardSceneVariation(
-				ctx,
-				client,
-				targetSceneIndex,
-				fmt.Errorf("track %d update failed: %w", track.Index, err),
-			)
-		}
-	}
-	if err := client.SetSceneName(ctx, targetSceneIndex, "Variation: energy "+variation); err != nil {
-		return CreateSceneEnergyVariationOutput{}, discardSceneVariation(ctx, client, targetSceneIndex, fmt.Errorf("set name failed: %w", err))
-	}
-
-	fired := false
-	if input.Fire {
-		if err := client.FireScene(ctx, targetSceneIndex); err != nil {
-			// B is already a valid variation; keep it for A/B comparison even if launch fails.
-			return CreateSceneEnergyVariationOutput{}, fmt.Errorf(
-				"fire target scene %d failed: %w (variation scene kept for A/B comparison)",
-				targetSceneIndex, err,
-			)
-		}
-		fired = true
-	}
-
-	changedTracks := make([]int, 0, len(variedTracks))
-	for _, track := range variedTracks {
-		changedTracks = append(changedTracks, track.Index)
-	}
 	return CreateSceneEnergyVariationOutput{
-		SourceSceneIndex: input.SourceSceneIndex,
-		TargetSceneIndex: targetSceneIndex,
-		Variation:        variation,
-		VelocityDelta:    velocityDelta,
-		TracksChanged:    changedTracks,
-		TracksSkipped:    skipped,
-		NotesChanged:     changedNotes,
-		Fired:            fired,
-		PreferencePrompt: auditionPreferencePrompt("scene", "scene", variation),
+		SourceSceneIndex: res.SourceSceneIndex,
+		TargetSceneIndex: res.TargetSceneIndex,
+		Variation:        res.Variation,
+		VelocityDelta:    res.VelocityDelta,
+		TracksChanged:    res.TracksChanged,
+		TracksSkipped:    res.TracksSkipped,
+		NotesChanged:     res.NotesChanged,
+		Fired:            res.Fired,
+		PreferencePrompt: res.PreferencePrompt,
 	}, nil
-}
-
-func discardSceneVariation(ctx context.Context, client *live.Client, sceneIndex int, cause error) error {
-	if err := client.DeleteScene(ctx, sceneIndex); err != nil {
-		return fmt.Errorf("scene variation failed: %w; cleanup of scene %d also failed: %v", cause, sceneIndex, err)
-	}
-	return fmt.Errorf("scene variation failed: %w; duplicated scene %d removed", cause, sceneIndex)
-}
-
-func validateSceneVariationTracks(trackIndices []int) ([]int, error) {
-	if len(trackIndices) == 0 {
-		return nil, errors.New("track_indices must not be empty")
-	}
-	seen := make(map[int]bool, len(trackIndices))
-	out := make([]int, 0, len(trackIndices))
-	for _, trackIndex := range trackIndices {
-		if trackIndex < 0 {
-			return nil, errors.New("track_indices must be >= 0")
-		}
-		if seen[trackIndex] {
-			return nil, fmt.Errorf("duplicate track_index: %d", trackIndex)
-		}
-		seen[trackIndex] = true
-		out = append(out, trackIndex)
-	}
-	return out, nil
-}
-
-func shiftNoteVelocities(notes []MidiNote, delta int) ([]MidiNote, int) {
-	out := copyMidiNotes(notes)
-	changed := 0
-	for i := range out {
-		velocity := out[i].Velocity + delta
-		if velocity < 1 {
-			velocity = 1
-		}
-		if velocity > 127 {
-			velocity = 127
-		}
-		if velocity != out[i].Velocity {
-			out[i].Velocity = velocity
-			changed++
-		}
-	}
-	return out, changed
-}
-
-func sourceNotesForTrack(tracks []sceneVariationTrack, trackIndex int) []MidiNote {
-	for _, track := range tracks {
-		if track.Index == trackIndex {
-			return track.Notes
-		}
-	}
-	return nil
 }

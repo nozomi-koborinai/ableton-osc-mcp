@@ -3,13 +3,11 @@ package tools
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 	"strings"
-	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/recorder"
 )
 
 type CreateAudioTrackInput struct {
@@ -214,120 +212,45 @@ func newAbletonBounceSessionPass(client *live.Client) mcpserver.Tool {
 		Description: "Ableton Live: record a pass of scenes onto a Bounce audio track via Resampling and return the audio file Live wrote (leaves a Session clip; not a rendered export). `sections` records a whole song — each section a scene for so many bars — and then keeps recording tail_bars with every clip stopped, so that reverb and delay ring out instead of being cut on the bar line. Runs in real time and blocks for the length of the song (54 bars at 143 BPM: a minute and a half), after up to a bar of waiting. Starts from a clean slate (Back to Arrangement, all clips stopped), and for the length of the pass disarms any other armed track, which it re-arms afterwards. The file is a raw 48 kHz recording: ableton_finalize_audio turns it into a delivery, when the person wants one.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input BounceSessionPassInput) (BounceSessionPassOutput, error) {
-			return bounceSessionPass(ctx, client, recordDeps{
-				sleep: time.Sleep,
-				fileSize: func(path string) (int64, error) {
-					info, err := os.Stat(path)
-					if err != nil {
-						return 0, err
-					}
-					return info.Size(), nil
-				},
-			}, input)
+			return bounceSessionPass(ctx, client, recorder.Deps{}, input)
 		},
 	})
 }
 
-const (
-	defaultSongTailBars = 2
-	maxSongTailBars     = 8
-)
-
-func bounceSessionPass(ctx context.Context, c *live.Client, deps recordDeps, input BounceSessionPassInput) (BounceSessionPassOutput, error) {
-	trackName := strings.TrimSpace(input.TrackName)
-	if trackName == "" {
-		trackName = "Bounce"
-	}
-	out := BounceSessionPassOutput{OK: true, TrackName: trackName}
-
-	var spans []recordSpan
-	tailBars := 0
-	if len(input.Sections) > 0 {
-		if len(input.SceneIndices) > 0 || input.BarsPerScene != 0 {
-			return BounceSessionPassOutput{}, invalidSongPlan("give sections, or scene_indices with bars_per_scene, not both")
-		}
-		if err := validateSongSections(input.Sections); err != nil {
-			return BounceSessionPassOutput{}, err
-		}
-		tailBars = defaultSongTailBars
-	} else {
-		out.BarsPerScene = input.BarsPerScene
-		if out.BarsPerScene <= 0 {
-			out.BarsPerScene = 4
-		}
-	}
-	if input.TailBars != nil {
-		if tailBars = *input.TailBars; tailBars < 0 || tailBars > maxSongTailBars {
-			return BounceSessionPassOutput{}, invalidSongPlan("tail_bars must be 0 to %d, got %d", maxSongTailBars, tailBars)
-		}
-	}
-
-	var sections []SongSection
-	if len(input.Sections) > 0 {
-		var err error
-		if sections, err = resolveSongSections(ctx, c, input.Sections); err != nil {
-			return BounceSessionPassOutput{}, err
-		}
-		for i := range sections {
-			out.ScenesFired = append(out.ScenesFired, sections[i].SceneIndex)
-			spans = append(spans, recordSpan{SceneIndex: &sections[i].SceneIndex, Bars: sections[i].Bars})
-		}
-	} else {
-		out.ScenesFired = input.SceneIndices
-		if len(out.ScenesFired) == 0 {
-			out.ScenesFired = []int{2, 1, 0, 3, 0} // Intro, Verse, Hook, Bridge, Hook
-		}
-		for i := range out.ScenesFired {
-			spans = append(spans, recordSpan{SceneIndex: &out.ScenesFired[i], Bars: out.BarsPerScene})
-		}
-	}
-	if tailBars > 0 {
-		spans = append(spans, recordSpan{StopClips: true, Bars: tailBars})
-	}
-
-	take, err := recordResampledPass(ctx, c, deps, recordPlan{TrackName: trackName, Spans: spans, StopClipsAtEnds: true})
+func bounceSessionPass(ctx context.Context, c *live.Client, deps recorder.Deps, input BounceSessionPassInput) (BounceSessionPassOutput, error) {
+	res, err := recorder.Bounce(ctx, c, deps, recorder.BounceRequest{
+		Sections:     input.Sections,
+		TailBars:     input.TailBars,
+		SceneIndices: input.SceneIndices,
+		BarsPerScene: input.BarsPerScene,
+		TrackName:    input.TrackName,
+	})
 	if err != nil {
 		return BounceSessionPassOutput{}, err
 	}
-	secPerBar := float64(take.BeatsPerBar) * 60 / take.TempoBPM
-	bar := 0
-	for _, section := range sections {
-		out.Sections = append(out.Sections, BouncedSection{
-			Name: section.Name, SceneIndex: section.SceneIndex, Bars: section.Bars, StartSec: round2(float64(bar) * secPerBar),
-		})
-		bar += section.Bars
-	}
-	out.TrackIndex = take.TrackIndex
-	out.TailSec = round2(float64(tailBars) * secPerBar)
-	out.TempoBPM = take.TempoBPM
-	out.DurationSec = take.WindowBeats * 60 / take.TempoBPM // what was recorded, bar to bar
-	out.RoutingType = take.RoutingType
-	out.FilePaths = take.FilePaths
-	return out, nil
-}
-
-func ensureNamedAudioTrack(ctx context.Context, client *live.Client, name string, sleep auditionSleeper) (int, error) {
-	idx, _, _, err := client.EnsureNamedTrack(ctx, live.TrackKindAudio, name, nil, live.SleepFunc(sleep))
-	if err != nil {
-		return -1, err
-	}
-	return idx, nil
-}
-
-func pickResamplingRouting(ctx context.Context, client *live.Client, trackIndex int) (string, error) {
-	types, err := client.AvailableTrackInputRoutings(ctx, trackIndex)
-	if err != nil {
-		return "", err
-	}
-	for _, t := range types {
-		if strings.EqualFold(t, "Resampling") {
-			return t, nil
+	var sections []BouncedSection
+	if len(res.Sections) > 0 {
+		sections = make([]BouncedSection, len(res.Sections))
+		for i, s := range res.Sections {
+			sections[i] = BouncedSection{
+				Name:       s.Name,
+				SceneIndex: s.SceneIndex,
+				Bars:       s.Bars,
+				StartSec:   s.StartSec,
+			}
 		}
 	}
-	for _, t := range types {
-		if strings.Contains(strings.ToLower(t), "resampling") {
-			return t, nil
-		}
-	}
-	return "", fmt.Errorf("resampling input not available on track %d; available=%v", trackIndex, types)
+	return BounceSessionPassOutput{
+		OK:           res.OK,
+		TrackIndex:   res.TrackIndex,
+		TrackName:    res.TrackName,
+		ScenesFired:  res.ScenesFired,
+		BarsPerScene: res.BarsPerScene,
+		Sections:     sections,
+		TailSec:      res.TailSec,
+		TempoBPM:     res.TempoBPM,
+		DurationSec:  res.DurationSec,
+		RoutingType:  res.RoutingType,
+		FilePaths:    res.FilePaths,
+	}, nil
 }

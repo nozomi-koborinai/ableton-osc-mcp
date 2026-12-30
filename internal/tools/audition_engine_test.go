@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 // fakeAuditionLive is the fake Live of the record engine tests (song time that
@@ -79,8 +81,8 @@ func (f *fakeAuditionLive) advance(d float64) {
 	f.songTime = math.Max(f.songTime, target) // never back behind a line just crossed
 }
 
-func (f *fakeAuditionLive) sleeper() auditionSleeper {
-	return func(d time.Duration) { f.advance(d.Seconds() * f.tempo / 60) }
+func (f *fakeAuditionLive) sleeper() timing.Sleeper {
+	return func(_ context.Context, d time.Duration) error { f.advance(d.Seconds() * f.tempo / 60); return nil }
 }
 
 func (f *fakeAuditionLive) Query(ctx context.Context, address string, args ...any) ([]any, error) {
@@ -379,7 +381,7 @@ func TestAuditionInDBNeedsTheMixerPatch(t *testing.T) {
 	f := newFakeAuditionLive()
 	f.mixer.noPatch = true
 	_, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants()})
-	if !isMixerDBPatchMissing(err) {
+	if !mixer.IsDBPatchMissing(err) {
 		t.Errorf("error = %v, want mixer_db_patch_missing", err)
 	}
 	if len(f.timeline) != 0 {
