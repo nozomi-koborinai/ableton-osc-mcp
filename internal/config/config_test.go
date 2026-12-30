@@ -9,7 +9,18 @@ import (
 
 func TestLoadDefaults(t *testing.T) {
 	// Clear any env vars that might be set.
-	for _, key := range []string{"ABLETON_OSC_HOST", "ABLETON_OSC_PORT", "ABLETON_OSC_CLIENT_HOST", "ABLETON_OSC_CLIENT_PORT", "ABLETON_OSC_TIMEOUT_MS", "ABLETON_OSC_TASTE_PROFILE_PATH", "ABLETON_OSC_SPLICE_PATH"} {
+	for _, key := range []string{
+		"ABLETON_OSC_HOST",
+		"ABLETON_OSC_PORT",
+		"ABLETON_OSC_CLIENT_HOST",
+		"ABLETON_OSC_CLIENT_PORT",
+		"ABLETON_OSC_TIMEOUT_MS",
+		"ABLETON_OSC_TASTE_PROFILE_PATH",
+		"ABLETON_OSC_REFERENCE_PROFILES_PATH",
+		"ABLETON_OSC_INTENTS_DIR",
+		"ABLETON_OSC_SLICE_PRESETS_DIR",
+		"ABLETON_OSC_SPLICE_PATH",
+	} {
 		t.Setenv(key, "")
 	}
 
@@ -30,8 +41,17 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Timeout != 500*time.Millisecond {
 		t.Errorf("Timeout = %v, want %v", cfg.Timeout, 500*time.Millisecond)
 	}
-	if cfg.TasteProfilePath == "" {
-		t.Error("TasteProfilePath is empty")
+	if !strings.HasSuffix(cfg.TasteProfilePath, filepath.Join("ableton-osc-mcp", "taste-profile.json")) {
+		t.Errorf("TasteProfilePath = %q", cfg.TasteProfilePath)
+	}
+	if !strings.HasSuffix(cfg.ReferenceProfilesPath, filepath.Join("ableton-osc-mcp", "reference-profiles.json")) {
+		t.Errorf("ReferenceProfilesPath = %q", cfg.ReferenceProfilesPath)
+	}
+	if !strings.HasSuffix(cfg.IntentsDir, filepath.Join("ableton-osc-mcp", "intents")) {
+		t.Errorf("IntentsDir = %q", cfg.IntentsDir)
+	}
+	if !strings.HasSuffix(cfg.SlicePresetsDir, filepath.Join("ableton-osc-mcp", "slice-presets")) {
+		t.Errorf("SlicePresetsDir = %q", cfg.SlicePresetsDir)
 	}
 	if cfg.SplicePath != "" {
 		t.Errorf("SplicePath = %q, want empty (auto-detect)", cfg.SplicePath)
@@ -45,6 +65,9 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("ABLETON_OSC_CLIENT_PORT", "12001")
 	t.Setenv("ABLETON_OSC_TIMEOUT_MS", "1000")
 	t.Setenv("ABLETON_OSC_TASTE_PROFILE_PATH", "/tmp/taste-profile.json")
+	t.Setenv("ABLETON_OSC_REFERENCE_PROFILES_PATH", "/tmp/my-refs.json")
+	t.Setenv("ABLETON_OSC_INTENTS_DIR", "/tmp/my-intents")
+	t.Setenv("ABLETON_OSC_SLICE_PRESETS_DIR", "/tmp/my-presets")
 	t.Setenv("ABLETON_OSC_SPLICE_PATH", "/tmp/Splice")
 
 	cfg := Load()
@@ -67,6 +90,15 @@ func TestLoadFromEnv(t *testing.T) {
 	if cfg.TasteProfilePath != "/tmp/taste-profile.json" {
 		t.Errorf("TasteProfilePath = %q, want custom path", cfg.TasteProfilePath)
 	}
+	if cfg.ReferenceProfilesPath != "/tmp/my-refs.json" {
+		t.Errorf("ReferenceProfilesPath = %q, want /tmp/my-refs.json", cfg.ReferenceProfilesPath)
+	}
+	if cfg.IntentsDir != "/tmp/my-intents" {
+		t.Errorf("IntentsDir = %q, want /tmp/my-intents", cfg.IntentsDir)
+	}
+	if cfg.SlicePresetsDir != "/tmp/my-presets" {
+		t.Errorf("SlicePresetsDir = %q, want /tmp/my-presets", cfg.SlicePresetsDir)
+	}
 	if cfg.SplicePath != "/tmp/Splice" {
 		t.Errorf("SplicePath = %q, want /tmp/Splice", cfg.SplicePath)
 	}
@@ -83,19 +115,5 @@ func TestLoadInvalidEnvFallsBackToDefaults(t *testing.T) {
 	}
 	if cfg.Timeout != 500*time.Millisecond {
 		t.Errorf("Timeout = %v, want %v (default)", cfg.Timeout, 500*time.Millisecond)
-	}
-}
-
-func TestLoadReferenceProfilesPath(t *testing.T) {
-	t.Setenv("ABLETON_OSC_REFERENCE_PROFILES_PATH", "")
-	got := Load().ReferenceProfilesPath
-	want := filepath.Join("ableton-osc-mcp", "reference-profiles.json")
-	if !strings.HasSuffix(got, want) {
-		t.Errorf("default ReferenceProfilesPath = %q, want it to end with %q", got, want)
-	}
-
-	t.Setenv("ABLETON_OSC_REFERENCE_PROFILES_PATH", "/tmp/my-refs.json")
-	if got := Load().ReferenceProfilesPath; got != "/tmp/my-refs.json" {
-		t.Errorf("ReferenceProfilesPath from env = %q, want /tmp/my-refs.json", got)
 	}
 }

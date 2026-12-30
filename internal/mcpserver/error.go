@@ -22,10 +22,27 @@ type StructuredError interface {
 	ErrorPayload() ErrorPayload
 }
 
+type actionableError interface {
+	error
+	ActionableFields() (code, message, nextStep string)
+}
+
 func errorToolResult(err error) *mcp.CallToolResult {
+	var payload ErrorPayload
+	var structured bool
 	var se StructuredError
 	if errors.As(err, &se) {
-		payload := se.ErrorPayload()
+		payload = se.ErrorPayload()
+		structured = true
+	} else {
+		var ae actionableError
+		if errors.As(err, &ae) {
+			code, msg, next := ae.ActionableFields()
+			payload = ErrorPayload{Code: code, Message: msg, NextStep: next}
+			structured = true
+		}
+	}
+	if structured {
 		if payload.Message == "" {
 			payload.Message = err.Error()
 		}
