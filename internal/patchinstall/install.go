@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -25,9 +26,9 @@ type HandlerSpec struct {
 	Class  string
 }
 
-// PatchReloadModules lists the patch modules reloaded by manager.py in order.
+// patchReloadModules lists the patch modules reloaded by manager.py in order.
 // patch_common must reload before handler modules that import from it.
-var PatchReloadModules = []string{
+var patchReloadModules = []string{
 	"patch_common",
 	"browser",
 	"device_ext",
@@ -38,8 +39,8 @@ var PatchReloadModules = []string{
 	"master",
 }
 
-// PatchHandlers lists the modular handler classes registered in manager.py and abletonosc/__init__.py.
-var PatchHandlers = []HandlerSpec{
+// patchHandlers lists the modular handler classes registered in manager.py and abletonosc/__init__.py.
+var patchHandlers = []HandlerSpec{
 	{Module: "browser", Class: "BrowserHandler"},
 	{Module: "device_ext", Class: "DeviceExtHandler"},
 	{Module: "simpler", Class: "SimplerHandler"},
@@ -47,6 +48,16 @@ var PatchHandlers = []HandlerSpec{
 	{Module: "arrangement", Class: "ArrangementHandler"},
 	{Module: "mixer_db", Class: "MixerDBHandler"},
 	{Module: "master", Class: "MasterHandler"},
+}
+
+// ReloadModules returns a defensive copy of the patch modules reloaded by manager.py in order.
+func ReloadModules() []string {
+	return slices.Clone(patchReloadModules)
+}
+
+// Handlers returns a defensive copy of the modular handler classes registered in manager.py.
+func Handlers() []HandlerSpec {
+	return slices.Clone(patchHandlers)
 }
 
 var (
@@ -209,12 +220,12 @@ func insertAfterOrdered(lines []string, anchor string, entries []string, desc st
 func PatchManagerText(text string) (string, bool, error) {
 	lines, nl, trailing := splitLines(text)
 
-	handlerEntries := make([]string, 0, len(PatchHandlers))
-	for _, h := range PatchHandlers {
+	handlerEntries := make([]string, 0, len(patchHandlers))
+	for _, h := range patchHandlers {
 		handlerEntries = append(handlerEntries, fmt.Sprintf("abletonosc.%s(self),", h.Class))
 	}
-	reloadEntries := make([]string, 0, len(PatchReloadModules))
-	for _, mod := range PatchReloadModules {
+	reloadEntries := make([]string, 0, len(patchReloadModules))
+	for _, mod := range patchReloadModules {
 		reloadEntries = append(reloadEntries, fmt.Sprintf("importlib.reload(abletonosc.%s)", mod))
 	}
 
@@ -242,9 +253,9 @@ func PatchManagerText(text string) (string, bool, error) {
 func PatchInitText(text string) (string, bool) {
 	lines, nl, _ := splitLines(text)
 
-	required := make([]string, 0, 1+len(PatchHandlers))
+	required := make([]string, 0, 1+len(patchHandlers))
 	required = append(required, "from . import patch_common")
-	for _, h := range PatchHandlers {
+	for _, h := range patchHandlers {
 		required = append(required, fmt.Sprintf("from .%s import %s", h.Module, h.Class))
 	}
 
@@ -351,7 +362,7 @@ func Install(opts Options) (Result, error) {
 		foundModules[strings.TrimSuffix(entry.Name(), ".py")] = true
 	}
 
-	for _, mod := range PatchReloadModules {
+	for _, mod := range patchReloadModules {
 		if !foundModules[mod] {
 			return Result{}, fmt.Errorf("embedded patch source missing required module %s.py", mod)
 		}

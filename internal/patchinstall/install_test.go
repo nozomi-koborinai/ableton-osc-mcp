@@ -55,7 +55,7 @@ from .device import DeviceHandler
 
 func fakeSourceFS() fstest.MapFS {
 	m := fstest.MapFS{}
-	for _, mod := range PatchReloadModules {
+	for _, mod := range ReloadModules() {
 		m[mod+".py"] = &fstest.MapFile{Data: []byte("# " + mod + "\n")}
 	}
 	return m
@@ -86,8 +86,8 @@ func TestInstallFreshAndIdempotent(t *testing.T) {
 	if !res.ManagerPatched || !res.InitPatched {
 		t.Fatalf("expected manager and init patched, got %+v", res)
 	}
-	if len(res.FilesWritten) != len(PatchReloadModules) {
-		t.Fatalf("expected %d files written, got %v", len(PatchReloadModules), res.FilesWritten)
+	if len(res.FilesWritten) != len(ReloadModules()) {
+		t.Fatalf("expected %d files written, got %v", len(ReloadModules()), res.FilesWritten)
 	}
 
 	mgrBytes, err := os.ReadFile(filepath.Join(root, "manager.py"))
@@ -95,13 +95,13 @@ func TestInstallFreshAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr := string(mgrBytes)
-	for _, h := range PatchHandlers {
+	for _, h := range Handlers() {
 		want := "                abletonosc." + h.Class + "(self),"
 		if !strings.Contains(mgr, want) {
 			t.Errorf("manager.py missing %q", want)
 		}
 	}
-	for _, mod := range PatchReloadModules {
+	for _, mod := range ReloadModules() {
 		want := "            importlib.reload(abletonosc." + mod + ")"
 		if !strings.Contains(mgr, want) {
 			t.Errorf("manager.py missing %q", want)
@@ -119,7 +119,7 @@ func TestInstallFreshAndIdempotent(t *testing.T) {
 	if !strings.Contains(initText, "from . import patch_common") {
 		t.Errorf("__init__.py missing patch_common import")
 	}
-	for _, h := range PatchHandlers {
+	for _, h := range Handlers() {
 		want := "from ." + h.Module + " import " + h.Class
 		if !strings.Contains(initText, want) {
 			t.Errorf("__init__.py missing %q", want)
@@ -134,8 +134,8 @@ func TestInstallFreshAndIdempotent(t *testing.T) {
 	if res2.ManagerPatched || res2.InitPatched || len(res2.FilesWritten) != 0 {
 		t.Fatalf("expected no-op on re-run, got %+v", res2)
 	}
-	if len(res2.FilesUnchanged) != len(PatchReloadModules) {
-		t.Fatalf("expected all %d files unchanged, got %v", len(PatchReloadModules), res2.FilesUnchanged)
+	if len(res2.FilesUnchanged) != len(ReloadModules()) {
+		t.Fatalf("expected all %d files unchanged, got %v", len(ReloadModules()), res2.FilesUnchanged)
 	}
 }
 
@@ -157,7 +157,7 @@ func TestInstallUpgradesLegacyPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr := string(mgrBytes)
-	for _, h := range PatchHandlers {
+	for _, h := range Handlers() {
 		if c := strings.Count(mgr, "abletonosc."+h.Class+"(self),"); c != 1 {
 			t.Errorf("expected exactly 1 registration for %s, got %d", h.Class, c)
 		}
@@ -176,7 +176,7 @@ func TestInstallDryRunLeavesDiskUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DryRun failed: %v", err)
 	}
-	if !res.DryRun || !res.ManagerPatched || !res.InitPatched || len(res.FilesWritten) != len(PatchReloadModules) {
+	if !res.DryRun || !res.ManagerPatched || !res.InitPatched || len(res.FilesWritten) != len(ReloadModules()) {
 		t.Fatalf("unexpected dry-run result: %+v", res)
 	}
 
@@ -277,5 +277,22 @@ func TestPatchManagerPreservesCRLF(t *testing.T) {
 	}
 	if strings.Contains(strings.ReplaceAll(patched, "\r\n", ""), "\n") {
 		t.Errorf("found bare LF in CRLF-patched manager.py")
+	}
+}
+
+func TestAccessorsReturnDefensiveCopies(t *testing.T) {
+	t.Parallel()
+	mods := ReloadModules()
+	origMod := mods[0]
+	mods[0] = "mutated"
+	if got := ReloadModules()[0]; got != origMod {
+		t.Fatalf("ReloadModules() was mutated: got %q, want %q", got, origMod)
+	}
+
+	handlers := Handlers()
+	origHandler := handlers[0]
+	handlers[0] = HandlerSpec{Module: "mutated", Class: "Mutated"}
+	if got := Handlers()[0]; got != origHandler {
+		t.Fatalf("Handlers() was mutated: got %+v, want %+v", got, origHandler)
 	}
 }

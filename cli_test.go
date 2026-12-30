@@ -79,7 +79,7 @@ func TestMaybeRunCLIInstallPatchUsesEmbeddedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mod := range patchinstall.PatchReloadModules {
+	for _, mod := range patchinstall.ReloadModules() {
 		embedded, err := fs.ReadFile(sub, mod+".py")
 		if err != nil {
 			t.Fatalf("embedded %s.py missing: %v", mod, err)
