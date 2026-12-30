@@ -1,7 +1,9 @@
 package audioanalyze
 
 import (
+	"fmt"
 	"math"
+	"sync"
 	"testing"
 )
 
@@ -34,6 +36,18 @@ func defaultTestBeat() testBeat {
 	}
 }
 
+var (
+	defaultBeatOnce    sync.Once
+	defaultBeatSamples []float64
+)
+
+func defaultTestBeatSamples() []float64 {
+	defaultBeatOnce.Do(func() {
+		defaultBeatSamples = defaultTestBeat().render()
+	})
+	return defaultBeatSamples
+}
+
 func (b testBeat) stepSec() float64 { return 60 / b.bpm / 4 }
 
 func (b testBeat) render() []float64 {
@@ -63,7 +77,7 @@ func (b testBeat) render() []float64 {
 		}
 		return freqs
 	}
-	clap, hat := band(1500, 5000, 40), band(8000, 15000, 40)
+	clap, hat := band(1500, 5000, 12), band(8000, 15000, 12)
 	for bar := 0; bar < b.bars; bar++ {
 		barStart := b.offsetSec + float64(bar)*16*b.stepSec()
 		within := func(steps []int, play func(at float64)) {
@@ -100,7 +114,7 @@ func TestBeatGridFindsTheBeatAndTheDownbeat(t *testing.T) {
 	t.Parallel()
 
 	beat := defaultTestBeat()
-	grid, ok := buildBeatGrid(beat.render(), beat.sampleRate, beatGridOptions{BPM: 140.3, TuningCents: 0})
+	grid, ok := buildBeatGrid(defaultTestBeatSamples(), beat.sampleRate, beatGridOptions{BPM: 140.3, TuningCents: 0})
 	if !ok {
 		t.Fatal("buildBeatGrid returned ok=false")
 	}
@@ -123,13 +137,14 @@ func TestBeatGridTakesAGivenDownbeatAtItsWord(t *testing.T) {
 	t.Parallel()
 
 	beat := defaultTestBeat()
+	samples := defaultTestBeatSamples()
 	given := beat.offsetSec + 60/140.0 // a beat later than the true one: the caller knows best
-	grid, ok := buildBeatGrid(beat.render(), beat.sampleRate, beatGridOptions{BPM: 140, ExactTempo: true, DownbeatSec: given, DownbeatSet: true})
+	grid, ok := buildBeatGrid(samples, beat.sampleRate, beatGridOptions{BPM: 140, ExactTempo: true, DownbeatSec: given, DownbeatSet: true})
 	if !ok || math.Abs(grid.DownbeatSec-given) > 1e-3 || grid.DownbeatConfidence != 1 || grid.BPM != 140 {
 		t.Errorf("grid = %+v, want the downbeat at %.3f s, confidence 1, tempo untouched", grid, given)
 	}
 	// A bounce starts on its bar line: zero is a downbeat like any other.
-	grid, ok = buildBeatGrid(beat.render(), beat.sampleRate, beatGridOptions{BPM: 140, ExactTempo: true, DownbeatSec: 0, DownbeatSet: true})
+	grid, ok = buildBeatGrid(samples, beat.sampleRate, beatGridOptions{BPM: 140, ExactTempo: true, DownbeatSec: 0, DownbeatSet: true})
 	if !ok || grid.DownbeatSec != 0 || grid.BeatOffsetSec != 0 {
 		t.Errorf("grid = %+v, want everything on zero", grid)
 	}
@@ -143,7 +158,7 @@ func TestBeatGridNeedsEnoughMusic(t *testing.T) {
 	if _, ok := buildBeatGrid(short.render(), short.sampleRate, beatGridOptions{BPM: 140}); ok {
 		t.Error("one bar is not enough to find a bar grid in")
 	}
-	if _, ok := buildBeatGrid(defaultTestBeat().render(), 44100, beatGridOptions{BPM: 0}); ok {
+	if _, ok := buildBeatGrid(defaultTestBeatSamples(), 44100, beatGridOptions{BPM: 0}); ok {
 		t.Error("no tempo, no grid")
 	}
 }
@@ -155,14 +170,18 @@ func TestBeatGridSettlesOnTheTempoWhoseSixteenthsTheOnsetsSitOn(t *testing.T) {
 	t.Parallel()
 
 	beat := defaultTestBeat()
-	beat.bars = 16
+	beat.bars = 8
 	beat.high = []int{0, 2, 3, 5, 6, 8, 11, 12, 15, 16, 18, 19, 21, 22, 24, 31} // hats that do not just tick eighths
 	samples := beat.render()
+	lanes := onsetEnvelopes(samples, beat.sampleRate)
 	for name, estimate := range map[string]float64{"two thirds": 140 * 2.0 / 3, "three halves": 210, "four thirds": 140 * 4.0 / 3, "right": 140.4} {
-		grid, ok := buildBeatGrid(samples, beat.sampleRate, beatGridOptions{BPM: estimate})
-		if !ok || math.Abs(grid.BPM-140) > 0.3 {
-			t.Errorf("estimate %s (%.1f BPM): grid at %.2f BPM, want 140", name, estimate, grid.BPM)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			grid, ok := buildBeatGridFrom(lanes, samples, beat.sampleRate, beatGridOptions{BPM: estimate})
+			if !ok || math.Abs(grid.BPM-140) > 0.3 {
+				t.Errorf("estimate %s (%.1f BPM): grid at %.2f BPM, want 140", name, estimate, grid.BPM)
+			}
+		})
 	}
 }
 
@@ -190,33 +209,37 @@ func TestDeepAnalysisSurvivesUnusualSampleRates(t *testing.T) {
 	t.Parallel()
 
 	for _, rate := range []int{8000, 22050, 96000} {
-		beat := defaultTestBeat()
-		beat.sampleRate, beat.bars = rate, 4
-		samples := beat.render()
-		tuning := estimateTuning(samples, rate)
-		grid, ok := buildBeatGrid(samples, rate, beatGridOptions{BPM: 140, ExactTempo: true, DownbeatSec: beat.offsetSec, DownbeatSet: true, TuningCents: tuning.correction()})
-		if !ok {
-			t.Errorf("%d Hz: no grid", rate)
-			continue
-		}
-		if _, ok := estimateHarmony(samples, rate, grid, tuning.correction(), KeyResult{}, false); !ok {
-			t.Errorf("%d Hz: no harmony", rate)
-		}
-		drums, ok := estimateDrumGrid(samples, rate, grid)
-		if !ok || drums.Lanes[0].Pattern != "x.....x.....x...|...x......x....." {
-			t.Errorf("%d Hz: drum grid = %+v", rate, drums)
-		}
+		t.Run(fmt.Sprintf("%dHz", rate), func(t *testing.T) {
+			t.Parallel()
+			beat := defaultTestBeat()
+			beat.sampleRate, beat.bars = rate, 4
+			samples := beat.render()
+			tuning := estimateTuning(samples, rate)
+			grid, ok := buildBeatGrid(samples, rate, beatGridOptions{BPM: 140, ExactTempo: true, DownbeatSec: beat.offsetSec, DownbeatSet: true, TuningCents: tuning.correction()})
+			if !ok {
+				t.Fatalf("%d Hz: no grid", rate)
+			}
+			if _, ok := estimateHarmony(samples, rate, grid, tuning.correction(), KeyResult{}, false); !ok {
+				t.Errorf("%d Hz: no harmony", rate)
+			}
+			drums, ok := estimateDrumGrid(samples, rate, grid)
+			if !ok || drums.Lanes[0].Pattern != "x.....x.....x...|...x......x....." {
+				t.Errorf("%d Hz: drum grid = %+v", rate, drums)
+			}
+		})
 	}
-	// And on nothing at all.
-	silence := make([]float64, 10*44100)
-	if grid, ok := buildBeatGrid(silence, 44100, beatGridOptions{BPM: 120}); ok {
-		if _, ok := estimateHarmony(silence, 44100, grid, 0, KeyResult{}, false); !ok {
-			t.Error("silence: harmony should still answer, with N.C.")
+	t.Run("silence", func(t *testing.T) {
+		t.Parallel()
+		silence := make([]float64, 4*44100)
+		if grid, ok := buildBeatGrid(silence, 44100, beatGridOptions{BPM: 120}); ok {
+			if _, ok := estimateHarmony(silence, 44100, grid, 0, KeyResult{}, false); !ok {
+				t.Error("silence: harmony should still answer, with N.C.")
+			}
+			if drums, ok := estimateDrumGrid(silence, 44100, grid); !ok || drums.Lanes[0].Pattern != emptyDrumPattern() {
+				t.Errorf("silence: drum grid = %+v", drums)
+			}
 		}
-		if drums, ok := estimateDrumGrid(silence, 44100, grid); !ok || drums.Lanes[0].Pattern != emptyDrumPattern() {
-			t.Errorf("silence: drum grid = %+v", drums)
-		}
-	}
+	})
 }
 
 // Knowing where a bar starts says nothing about the tempo. With the downbeat
@@ -227,16 +250,20 @@ func TestBeatGridStillSearchesTheTempoWhenOnlyTheDownbeatIsGiven(t *testing.T) {
 	t.Parallel()
 
 	beat := defaultTestBeat()
-	beat.bars = 16
+	beat.bars = 8
 	beat.high = []int{0, 2, 3, 5, 6, 8, 11, 12, 15, 16, 18, 19, 21, 22, 24, 31}
 	samples := beat.render()
+	lanes := onsetEnvelopes(samples, beat.sampleRate)
 	for name, estimate := range map[string]float64{"two thirds": 140 * 2.0 / 3, "a little off": 140.6} {
-		grid, ok := buildBeatGrid(samples, beat.sampleRate, beatGridOptions{BPM: estimate, DownbeatSec: beat.offsetSec, DownbeatSet: true})
-		if !ok || math.Abs(grid.BPM-140) > 0.3 {
-			t.Errorf("estimate %s (%.1f BPM): grid at %.2f BPM, want 140", name, estimate, grid.BPM)
-		}
-		if math.Abs(grid.DownbeatSec-beat.offsetSec) > 1e-3 || grid.DownbeatConfidence != 1 {
-			t.Errorf("estimate %s: downbeat at %.3f s with confidence %.2f, want the given one kept", name, grid.DownbeatSec, grid.DownbeatConfidence)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			grid, ok := buildBeatGridFrom(lanes, samples, beat.sampleRate, beatGridOptions{BPM: estimate, DownbeatSec: beat.offsetSec, DownbeatSet: true})
+			if !ok || math.Abs(grid.BPM-140) > 0.3 {
+				t.Errorf("estimate %s (%.1f BPM): grid at %.2f BPM, want 140", name, estimate, grid.BPM)
+			}
+			if math.Abs(grid.DownbeatSec-beat.offsetSec) > 1e-3 || grid.DownbeatConfidence != 1 {
+				t.Errorf("estimate %s: downbeat at %.3f s with confidence %.2f, want the given one kept", name, grid.DownbeatSec, grid.DownbeatConfidence)
+			}
+		})
 	}
 }

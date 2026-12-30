@@ -178,6 +178,10 @@ func buildBeatGrid(samples []float64, sampleRate int, opts beatGridOptions) (Bea
 	if sampleRate <= 0 || opts.BPM <= 0 {
 		return BeatGrid{}, false
 	}
+	// When both tempo and downbeat are pinned, no onset envelope search runs.
+	if opts.ExactTempo && opts.DownbeatSet {
+		return buildBeatGridFrom(onsetLanes{}, samples, sampleRate, opts)
+	}
 	return buildBeatGridFrom(onsetEnvelopes(samples, sampleRate), samples, sampleRate, opts)
 }
 

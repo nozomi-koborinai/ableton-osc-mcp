@@ -55,9 +55,9 @@ func TestMeasureMixWidthSeparatesMonoWideAndInverted(t *testing.T) {
 
 	sr := 48000
 	rng := rand.New(rand.NewSource(1))
-	left := make([]float64, sr*4)
-	other := make([]float64, sr*4)
-	inverted := make([]float64, sr*4)
+	left := make([]float64, sr*2)
+	other := make([]float64, sr*2)
+	inverted := make([]float64, sr*2)
 	for i := range left {
 		left[i] = rng.Float64()*2 - 1
 		other[i] = rng.Float64()*2 - 1

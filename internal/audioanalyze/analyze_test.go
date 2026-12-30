@@ -100,8 +100,12 @@ func writeClickWAV(t *testing.T, path string, sampleRate, bpm, seconds int) {
 	write(uint16(16))
 	_, _ = f.Write([]byte("data"))
 	write(uint32(dataBytes))
-	for _, s := range pcm {
-		write(s)
+	buf := make([]byte, len(pcm)*2)
+	for i, s := range pcm {
+		binary.LittleEndian.PutUint16(buf[i*2:], uint16(s))
+	}
+	if _, err := f.Write(buf); err != nil {
+		t.Fatal(err)
 	}
 }
 

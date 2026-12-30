@@ -1,8 +1,21 @@
-# AbletonOSC Browser + Master Patch
+# AbletonOSC Modular Patch
 
-Adds Live Browser `load_item()` support and master-track mix helpers so MCP tools can load devices and adjust the mix bus without drag-and-drop.
+Adds Live Browser `load_item()`, extended device/Simpler/envelope/Arrangement/dB mixer handlers, and master-track mix helpers so MCP tools can control Live without drag-and-drop.
 
 Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). Some handlers (notably `create_audio_clip`) require Live **12.0.5+**; see the main [README supported-versions section](../README.md#supported-ableton-live-versions).
+
+## Modules
+
+| Module | Handler class | Responsibility |
+|--------|---------------|----------------|
+| `abletonosc/patch_common.py` | _(shared helpers)_ | dB display parsing/binary search, Arrangement range helpers, track/device resolution |
+| `abletonosc/browser.py` | `BrowserHandler` | Browser search/list/load, preset hotswap, `create_audio_clip` |
+| `abletonosc/device_ext.py` | `DeviceExtHandler` | Parameter display strings, string-based param setter, confirmed device delete, sidechain routing |
+| `abletonosc/simpler.py` | `SimplerHandler` | Simpler playback/slicing state and slice maps |
+| `abletonosc/envelope.py` | `EnvelopeHandler` | Session clip automation envelopes |
+| `abletonosc/arrangement.py` | `ArrangementHandler` | Arrangement clip query and range delete |
+| `abletonosc/mixer_db.py` | `MixerDBHandler` | Track/send/song dB mixer queries and return tracks |
+| `abletonosc/master.py` | `MasterHandler` | Master track volume, dB helpers, meters, devices, and parameters |
 
 ## What it adds
 
@@ -48,7 +61,22 @@ Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). 
 | `/live/master/device/get/parameters/{name,value,min,max}` | `device_index` | Master device params |
 | `/live/master/device/set/parameter/value` | `device_index`, `parameter_index`, `value` | Set master device param |
 
-## Install (macOS)
+## Install (recommended: built-in CLI)
+
+The `ableton-osc-mcp` binary embeds all patch files and patches `manager.py` / `abletonosc/__init__.py` directly — no git clone or Python required:
+
+```bash
+# Auto-detect default AbletonOSC folder under User Library
+ableton-osc-mcp install-patch
+
+# Preview changes without modifying disk
+ableton-osc-mcp install-patch --dry-run
+
+# Or specify a custom AbletonOSC path
+ableton-osc-mcp install-patch --target "/path/to/AbletonOSC"
+```
+
+## Install (manual / from git checkout)
 
 Assumes stock [AbletonOSC](https://github.com/ideoforms/AbletonOSC) is already at:
 
@@ -59,32 +87,8 @@ From this repository root:
 ```bash
 ABLETONOSC="$HOME/Music/Ableton/User Library/Remote Scripts/AbletonOSC"
 
-cp remote-script/abletonosc/browser.py "$ABLETONOSC/abletonosc/browser.py"
-cp remote-script/abletonosc/master.py "$ABLETONOSC/abletonosc/master.py"
+cp remote-script/abletonosc/*.py "$ABLETONOSC/abletonosc/"
 python3 remote-script/apply_manager_patch.py "$ABLETONOSC"
 ```
 
 Then **fully restart Ableton Live** (hot-reload is not enough after `manager.py` changes).
-
-## Manual manager.py edits
-
-In `manager.py` `init_api` handlers list, add:
-
-```python
-abletonosc.BrowserHandler(self),
-abletonosc.MasterHandler(self),
-```
-
-In `reload_imports`, add:
-
-```python
-importlib.reload(abletonosc.browser)
-importlib.reload(abletonosc.master)
-```
-
-In `abletonosc/__init__.py`:
-
-```python
-from .browser import BrowserHandler
-from .master import MasterHandler
-```

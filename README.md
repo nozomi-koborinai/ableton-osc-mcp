@@ -58,7 +58,15 @@ This repo ships a small Remote Script patch under [`remote-script/`](remote-scri
 - `/live/track/get/arrangement_clips` · `/live/track/delete_arrangement_clips` (read the Arrangement; delete the clips wholly inside a range)
 - `/live/track/get/volume_db` · `volume_for_db` · `send_db` · `send_for_db`, `/live/song/get/track_volumes_db`, `/live/master/get/volume_db` · `volume_for_db` (mixer levels as Live displays them in dB, and the raw value for a dB target)
 
-Install steps: see [remote-script/README.md](remote-script/README.md).
+Install using the built-in CLI (embeds all patch files, no git clone required):
+
+```bash
+ableton-osc-mcp install-patch             # auto-detects AbletonOSC under User Library
+ableton-osc-mcp install-patch --dry-run   # preview changes without modifying files
+ableton-osc-mcp install-patch --target "/path/to/AbletonOSC"
+```
+
+Manual install steps and module breakdown: see [remote-script/README.md](remote-script/README.md).
 After applying the patch, **restart Ableton Live** (a full restart is required the first time; `/live/api/reload` alone is not enough).
 
 ## How it Works
@@ -223,6 +231,15 @@ git clone https://github.com/nozomi-koborinai/ableton-osc-mcp.git
 cd ableton-osc-mcp
 go build -o ableton-osc-mcp .
 ```
+
+#### Verify & install the Remote Script patch
+
+```bash
+ableton-osc-mcp --version
+ableton-osc-mcp install-patch
+```
+
+Running `ableton-osc-mcp` with no arguments starts the stdio MCP server (used by Cursor / Claude Desktop below).
 
 ### 4. Configure MCP Client
 
@@ -670,7 +687,7 @@ This does **not** call the Splice cloud API or download new sounds. It uses samp
 
 1. Sync/download sounds in the Splice app
 2. Optional: set `ABLETON_OSC_SPLICE_PATH` if auto-detect misses your folder
-3. Re-copy `remote-script/abletonosc/browser.py` into AbletonOSC (adds `/live/clip_slot/create_audio_clip`) and restart Live
+3. Run `ableton-osc-mcp install-patch` (or copy `remote-script/abletonosc/*.py` into AbletonOSC) and restart Live
 4. Use `ableton_search_splice_samples` → `ableton_load_splice_sample` on an **audio** track empty slot
 
 Loading into a clip slot needs **Ableton Live 12.0.5+** (`ClipSlot.create_audio_clip`).
