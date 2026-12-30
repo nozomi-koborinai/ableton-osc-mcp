@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"testing"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestBarLeadBeatsIsHalfASecondButAtLeastABeat(t *testing.T) {
@@ -29,15 +32,16 @@ func TestBarLeadBeatsIsHalfASecondButAtLeastABeat(t *testing.T) {
 func TestNextSafeBarLineLetsACloseLineGoBy(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.songTime = 1.5 // two and a half beats before bar line 4: plenty of time
-	_, line, err := nextSafeBarLine(live, live.advance, live.tempo, live.signature)
+	f := newFakeRecorder()
+	c := live.New(f)
+	f.songTime = 1.5 // two and a half beats before bar line 4: plenty of time
+	_, line, err := nextSafeBarLine(context.Background(), c, f.advance, f.tempo, f.signature)
 	if err != nil || line != 4 {
 		t.Errorf("from beat 1.5: line = %v, %v; want 4", line, err)
 	}
 
-	live.songTime = 3.9 // a command sent now would land after bar line 4
-	now, line, err := nextSafeBarLine(live, live.advance, live.tempo, live.signature)
+	f.songTime = 3.9 // a command sent now would land after bar line 4
+	now, line, err := nextSafeBarLine(context.Background(), c, f.advance, f.tempo, f.signature)
 	if err != nil || line != 8 || now < 4 {
 		t.Errorf("from beat 3.9: now = %v line = %v, %v; want to be past 4 and aiming for 8", now, line, err)
 	}
@@ -50,15 +54,15 @@ type slowPollLive struct {
 	tempo    float64
 }
 
-func (l *slowPollLive) Send(string, ...interface{}) error { return nil }
+func (l *slowPollLive) Send(context.Context, string, ...any) error { return nil }
 
-func (l *slowPollLive) Query(address string, _ ...interface{}) ([]interface{}, error) {
+func (l *slowPollLive) Query(_ context.Context, address string, _ ...any) ([]any, error) {
 	l.songTime += 0.1 * l.tempo / 60
 	switch address {
 	case "/live/song/get/current_song_time":
-		return []interface{}{float32(l.songTime)}, nil
+		return []any{float32(l.songTime)}, nil
 	case "/live/song/get/is_playing":
-		return []interface{}{int32(1)}, nil
+		return []any{int32(1)}, nil
 	}
 	return nil, errors.New("unexpected query: " + address)
 }
@@ -67,15 +71,15 @@ func TestWaitUntilSongTimeDoesNotOvershootByAPollRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	for _, target := range []float64{7.7, 8, 9.13} {
-		live := &slowPollLive{tempo: 120}
-		sleep := func(d time.Duration) { live.songTime += d.Seconds() * live.tempo / 60 }
-		if err := waitUntilSongTime(live, sleep, target, live.tempo); err != nil {
+		f := &slowPollLive{tempo: 120}
+		sleep := func(d time.Duration) { f.songTime += d.Seconds() * f.tempo / 60 }
+		if err := waitUntilSongTime(context.Background(), live.New(f), sleep, target, f.tempo); err != nil {
 			t.Fatalf("waitUntilSongTime() error = %v", err)
 		}
 		// A fader sent 150 ms ahead of a bar line must not arrive after it: the
 		// wait may be a few milliseconds late, not a whole round trip (0.2 beats here).
-		if late := live.songTime - target; late < -1e-6 || late > 0.02 {
-			t.Errorf("target %v: returned at beat %.3f, %.3f beats late", target, live.songTime, late)
+		if late := f.songTime - target; late < -1e-6 || late > 0.02 {
+			t.Errorf("target %v: returned at beat %.3f, %.3f beats late", target, f.songTime, late)
 		}
 	}
 }

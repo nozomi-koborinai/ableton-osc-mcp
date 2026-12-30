@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type mixABCall struct {
@@ -18,23 +21,23 @@ type mixABStub struct {
 	calls     []mixABCall
 }
 
-func (s *mixABStub) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (s *mixABStub) Query(_ context.Context, address string, args ...any) ([]any, error) {
 	switch address {
 	case "/live/song/get/track_names":
-		return []interface{}{"Drums", "Bass"}, nil
+		return []any{"Drums", "Bass"}, nil
 	case "/live/track/get/volume":
 		index := int(args[0].(int32))
 		volume, ok := s.volumes[index]
 		if !ok {
 			return nil, errors.New("missing track volume")
 		}
-		return []interface{}{int32(index), float32(volume)}, nil
+		return []any{int32(index), float32(volume)}, nil
 	default:
 		return nil, errors.New("unexpected query: " + address)
 	}
 }
 
-func (s *mixABStub) Send(address string, args ...interface{}) error {
+func (s *mixABStub) Send(_ context.Context, address string, args ...any) error {
 	if address != "/live/track/set/volume" {
 		return errors.New("unexpected send: " + address)
 	}
@@ -51,8 +54,8 @@ func (s *mixABStub) Send(address string, args ...interface{}) error {
 func TestCaptureMixSnapshot(t *testing.T) {
 	t.Parallel()
 
-	client := &mixABStub{volumes: map[int]float64{0: 0.5, 1: 0.7}}
-	got, err := captureMixSnapshot(client, nil)
+	stub := &mixABStub{volumes: map[int]float64{0: 0.5, 1: 0.7}}
+	got, err := captureMixSnapshot(context.Background(), live.New(stub), nil)
 	if err != nil {
 		t.Fatalf("captureMixSnapshot() error = %v", err)
 	}
@@ -67,19 +70,20 @@ func TestCaptureMixSnapshot(t *testing.T) {
 func TestRestoreMixSnapshotPutsVolumesBack(t *testing.T) {
 	t.Parallel()
 
-	client := &mixABStub{volumes: map[int]float64{0: 0.5, 1: 0.7}}
-	before, err := captureMixSnapshot(client, nil)
+	stub := &mixABStub{volumes: map[int]float64{0: 0.5, 1: 0.7}}
+	c := live.New(stub)
+	before, err := captureMixSnapshot(context.Background(), c, nil)
 	if err != nil {
 		t.Fatalf("captureMixSnapshot() error = %v", err)
 	}
-	client.volumes[0], client.volumes[1] = 0.6, 0.6
+	stub.volumes[0], stub.volumes[1] = 0.6, 0.6
 
-	restored, err := restoreMixSnapshot(client, before.Tracks)
+	restored, err := restoreMixSnapshot(context.Background(), c, before.Tracks)
 	if err != nil {
 		t.Fatalf("restoreMixSnapshot() error = %v", err)
 	}
-	if len(restored.Tracks) != 2 || math.Abs(client.volumes[0]-0.5) > 1e-6 || math.Abs(client.volumes[1]-0.7) > 1e-6 {
-		t.Errorf("restored = %#v volumes=%v", restored, client.volumes)
+	if len(restored.Tracks) != 2 || math.Abs(stub.volumes[0]-0.5) > 1e-6 || math.Abs(stub.volumes[1]-0.7) > 1e-6 {
+		t.Errorf("restored = %#v volumes=%v", restored, stub.volumes)
 	}
 }
 
@@ -87,30 +91,31 @@ func TestRestoreMixSnapshotRollsBackOnSetFailure(t *testing.T) {
 	t.Parallel()
 
 	failing := 1
-	client := &mixABStub{
+	stub := &mixABStub{
 		volumes:   map[int]float64{0: 0.6, 1: 0.6},
 		failTrack: &failing,
 	}
-	_, err := restoreMixSnapshot(client, []MixTrackLevel{{TrackIndex: 0, Volume: 0.5}, {TrackIndex: 1, Volume: 0.7}})
+	_, err := restoreMixSnapshot(context.Background(), live.New(stub), []MixTrackLevel{{TrackIndex: 0, Volume: 0.5}, {TrackIndex: 1, Volume: 0.7}})
 	if err == nil {
 		t.Fatal("restoreMixSnapshot() error = nil, want error")
 	}
-	if math.Abs(client.volumes[0]-0.6) > 1e-6 {
-		t.Errorf("track 0 volume = %v, want rollback to 0.6", client.volumes[0])
+	if math.Abs(stub.volumes[0]-0.6) > 1e-6 {
+		t.Errorf("track 0 volume = %v, want rollback to 0.6", stub.volumes[0])
 	}
 }
 
 func TestRestoreMixSnapshotValidation(t *testing.T) {
 	t.Parallel()
 
-	client := &mixABStub{volumes: map[int]float64{0: 0.5}}
-	if _, err := restoreMixSnapshot(client, nil); err == nil {
+	stub := &mixABStub{volumes: map[int]float64{0: 0.5}}
+	c := live.New(stub)
+	if _, err := restoreMixSnapshot(context.Background(), c, nil); err == nil {
 		t.Fatal("an empty snapshot should fail")
 	}
-	if _, err := restoreMixSnapshot(client, []MixTrackLevel{{TrackIndex: 0, Volume: 1.3}}); err == nil {
+	if _, err := restoreMixSnapshot(context.Background(), c, []MixTrackLevel{{TrackIndex: 0, Volume: 1.3}}); err == nil {
 		t.Fatal("a volume outside 0-1 should fail")
 	}
-	if len(client.calls) != 0 {
-		t.Errorf("calls = %v, want nothing sent", client.calls)
+	if len(stub.calls) != 0 {
+		t.Errorf("calls = %v, want nothing sent", stub.calls)
 	}
 }

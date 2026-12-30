@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"context"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestShiftBassOctave(t *testing.T) {
@@ -57,8 +60,8 @@ func TestCreateBassVariation(t *testing.T) {
 
 	seed := int64(7)
 	strength := 1.0
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(2), int32(1), false},
 			"/live/clip/get/notes": {
 				int32(2), int32(0),
@@ -69,7 +72,7 @@ func TestCreateBassVariation(t *testing.T) {
 		sendErr: map[string]error{},
 	}
 
-	got, err := createBassVariation(client, CreateBassVariationInput{
+	got, err := createBassVariation(context.Background(), live.New(stub), CreateBassVariationInput{
 		TrackIndex:      2,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -87,10 +90,10 @@ func TestCreateBassVariation(t *testing.T) {
 	if !got.Fired {
 		t.Error("Fired = false, want true")
 	}
-	if !hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") {
+	if !hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("expected source clip duplication")
 	}
-	if hasVariationSendWithClip(client.calls, "/live/clip/remove/notes", 0) {
+	if hasVariationSendWithClip(stub.calls, "/live/clip/remove/notes", 0) {
 		t.Error("source clip must not be cleared")
 	}
 }
@@ -99,8 +102,8 @@ func TestCreateBassVariationRejectsNoChange(t *testing.T) {
 	t.Parallel()
 
 	strength := 0.0
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), false},
 			"/live/clip/get/notes": {
 				int32(0), int32(0),
@@ -110,7 +113,7 @@ func TestCreateBassVariationRejectsNoChange(t *testing.T) {
 		},
 		sendErr: map[string]error{},
 	}
-	_, err := createBassVariation(client, CreateBassVariationInput{
+	_, err := createBassVariation(context.Background(), live.New(stub), CreateBassVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -120,7 +123,7 @@ func TestCreateBassVariationRejectsNoChange(t *testing.T) {
 	if err == nil {
 		t.Fatal("createBassVariation() error = nil, want no-change error")
 	}
-	if hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") {
+	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("must not duplicate when no variation can be made")
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -37,18 +37,18 @@ type sceneVariationTrack struct {
 	Notes []MidiNote
 }
 
-func NewAbletonCreateSceneEnergyVariation(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[CreateSceneEnergyVariationInput, CreateSceneEnergyVariationOutput]{
+func newAbletonCreateSceneEnergyVariation(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[CreateSceneEnergyVariationInput, CreateSceneEnergyVariationOutput]{
 		Name:        "ableton_create_scene_energy_variation",
 		Description: "Ableton Live: create only a scene energy A/B variation (lift or pullback) — prefer ableton_compare_ab_variation when you also want to audition",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {
-			return createSceneEnergyVariation(client, input)
+			return createSceneEnergyVariation(ctx, client, input)
 		},
 	})
 }
 
-func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {
+func createSceneEnergyVariation(ctx context.Context, client *live.Client, input CreateSceneEnergyVariationInput) (CreateSceneEnergyVariationOutput, error) {
 	if input.SourceSceneIndex < 0 {
 		return CreateSceneEnergyVariationOutput{}, errors.New("source_scene_index must be >= 0")
 	}
@@ -64,9 +64,9 @@ func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyV
 		return CreateSceneEnergyVariationOutput{}, errors.New("velocity_delta must be between 1 and 30")
 	}
 
-	numScenes, err := queryNumScenes(client)
+	numScenes, err := client.NumScenes(ctx)
 	if err != nil {
-		return CreateSceneEnergyVariationOutput{}, err
+		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("get scene count: %w", err)
 	}
 	if input.SourceSceneIndex >= numScenes {
 		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("source_scene_index %d is outside %d scenes", input.SourceSceneIndex, numScenes)
@@ -79,7 +79,7 @@ func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyV
 	sourceTracks := make([]sceneVariationTrack, 0, len(trackIndices))
 	skipped := make([]int, 0)
 	for _, trackIndex := range trackIndices {
-		hasClip, err := queryClipHasClip(client, trackIndex, input.SourceSceneIndex)
+		hasClip, err := client.SlotHasClip(ctx, trackIndex, input.SourceSceneIndex)
 		if err != nil {
 			return CreateSceneEnergyVariationOutput{}, fmt.Errorf("track %d source clip: %w", trackIndex, err)
 		}
@@ -87,14 +87,11 @@ func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyV
 			skipped = append(skipped, trackIndex)
 			continue
 		}
-		res, err := client.Query("/live/clip/get/notes", int32(trackIndex), int32(input.SourceSceneIndex))
+		rawNotes, err := client.ClipNotes(ctx, trackIndex, input.SourceSceneIndex)
 		if err != nil {
 			return CreateSceneEnergyVariationOutput{}, fmt.Errorf("track %d must contain a MIDI clip: %w", trackIndex, err)
 		}
-		_, _, notes, err := parseClipNotesResponse(res)
-		if err != nil {
-			return CreateSceneEnergyVariationOutput{}, fmt.Errorf("track %d source notes: %w", trackIndex, err)
-		}
+		notes := midiNotesFromLive(rawNotes)
 		if len(notes) == 0 {
 			skipped = append(skipped, trackIndex)
 			continue
@@ -124,10 +121,10 @@ func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyV
 		return CreateSceneEnergyVariationOutput{}, errors.New("variation would not change any selected MIDI notes")
 	}
 
-	if err := client.Send("/live/song/duplicate_scene", int32(input.SourceSceneIndex)); err != nil {
+	if err := client.DuplicateScene(ctx, input.SourceSceneIndex); err != nil {
 		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("duplicate source scene: %w", err)
 	}
-	afterNumScenes, err := queryNumScenes(client)
+	afterNumScenes, err := client.NumScenes(ctx)
 	if err != nil {
 		return CreateSceneEnergyVariationOutput{}, fmt.Errorf("verify duplicated scene: %w", err)
 	}
@@ -138,25 +135,22 @@ func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyV
 
 	for _, track := range variedTracks {
 		original := sourceNotesForTrack(sourceTracks, track.Index)
-		if err := replaceVariationNotes(client, track.Index, targetSceneIndex, original, track.Notes); err != nil {
+		if err := replaceVariationNotes(ctx, client, track.Index, targetSceneIndex, original, track.Notes); err != nil {
 			return CreateSceneEnergyVariationOutput{}, discardSceneVariation(
+				ctx,
 				client,
 				targetSceneIndex,
 				fmt.Errorf("track %d update failed: %w", track.Index, err),
 			)
 		}
 	}
-	if err := client.Send(
-		"/live/scene/set/name",
-		int32(targetSceneIndex),
-		"Variation: energy "+variation,
-	); err != nil {
-		return CreateSceneEnergyVariationOutput{}, discardSceneVariation(client, targetSceneIndex, fmt.Errorf("set name failed: %w", err))
+	if err := client.SetSceneName(ctx, targetSceneIndex, "Variation: energy "+variation); err != nil {
+		return CreateSceneEnergyVariationOutput{}, discardSceneVariation(ctx, client, targetSceneIndex, fmt.Errorf("set name failed: %w", err))
 	}
 
 	fired := false
 	if input.Fire {
-		if err := client.Send("/live/scene/fire", int32(targetSceneIndex)); err != nil {
+		if err := client.FireScene(ctx, targetSceneIndex); err != nil {
 			// B is already a valid variation; keep it for A/B comparison even if launch fails.
 			return CreateSceneEnergyVariationOutput{}, fmt.Errorf(
 				"fire target scene %d failed: %w (variation scene kept for A/B comparison)",
@@ -183,22 +177,11 @@ func createSceneEnergyVariation(client variationClient, input CreateSceneEnergyV
 	}, nil
 }
 
-func discardSceneVariation(client variationClient, sceneIndex int, cause error) error {
-	if err := client.Send("/live/song/delete_scene", int32(sceneIndex)); err != nil {
+func discardSceneVariation(ctx context.Context, client *live.Client, sceneIndex int, cause error) error {
+	if err := client.DeleteScene(ctx, sceneIndex); err != nil {
 		return fmt.Errorf("scene variation failed: %w; cleanup of scene %d also failed: %v", cause, sceneIndex, err)
 	}
 	return fmt.Errorf("scene variation failed: %w; duplicated scene %d removed", cause, sceneIndex)
-}
-
-func queryNumScenes(client oscQuerier) (int, error) {
-	res, err := client.Query("/live/song/get/num_scenes")
-	if err != nil {
-		return 0, fmt.Errorf("get scene count: %w", err)
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, fmt.Errorf("get scene count: %w", err)
-	}
-	return abletonosc.AsInt(res[0])
 }
 
 func validateSceneVariationTracks(trackIndices []int) ([]int, error) {

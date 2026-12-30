@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -43,24 +42,18 @@ type SetupDrumTrackOutput struct {
 	Fired       bool    `json:"fired"`
 }
 
-type drumSetupClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-	QueryWithTimeout(timeout time.Duration, address string, args ...interface{}) ([]interface{}, error)
-}
-
-func NewAbletonSetupDrumTrack(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetupDrumTrackInput, SetupDrumTrackOutput]{
+func newAbletonSetupDrumTrack(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetupDrumTrackInput, SetupDrumTrackOutput]{
 		Name:        "ableton_setup_drum_track",
 		Description: "Ableton Live: create a MIDI drum track, load a kit, and fill a clip with a preset pattern (requires browser patch)",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input SetupDrumTrackInput) (SetupDrumTrackOutput, error) {
-			return setupDrumTrack(client, input)
+			return setupDrumTrack(ctx, client, input)
 		},
 	})
 }
 
-func setupDrumTrack(client drumSetupClient, input SetupDrumTrackInput) (SetupDrumTrackOutput, error) {
+func setupDrumTrack(ctx context.Context, client *live.Client, input SetupDrumTrackInput) (SetupDrumTrackOutput, error) {
 	kitName := strings.TrimSpace(input.KitName)
 	rootName := strings.TrimSpace(input.RootName)
 	itemName := strings.TrimSpace(input.ItemName)
@@ -107,17 +100,10 @@ func setupDrumTrack(client drumSetupClient, input SetupDrumTrackInput) (SetupDru
 		return SetupDrumTrackOutput{}, err
 	}
 
-	if err := client.Send("/live/song/create_midi_track", int32(-1)); err != nil {
+	if err := client.CreateMidiTrack(ctx, -1); err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("create midi track: %w", err)
 	}
-	numTracksRes, err := client.Query("/live/song/get/num_tracks")
-	if err != nil {
-		return SetupDrumTrackOutput{}, fmt.Errorf("get num tracks: %w", err)
-	}
-	if err := ensureResponseLen(numTracksRes, 1); err != nil {
-		return SetupDrumTrackOutput{}, fmt.Errorf("get num tracks: %w", err)
-	}
-	numTracks, err := abletonosc.AsInt(numTracksRes[0])
+	numTracks, err := client.NumTracks(ctx)
 	if err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("get num tracks: %w", err)
 	}
@@ -128,27 +114,15 @@ func setupDrumTrack(client drumSetupClient, input SetupDrumTrackInput) (SetupDru
 
 	var loaded string
 	if useName {
-		res, err := client.Query("/live/track/load/browser_item", int32(trackIndex), kitName)
+		parsed, err := client.LoadBrowserItem(ctx, trackIndex, kitName)
 		if err != nil {
 			return SetupDrumTrackOutput{}, fmt.Errorf("load kit by name (abletonosc browser patch required): %w", err)
 		}
-		parsed, err := parseLoadBrowserItemResponse(res)
-		if err != nil {
-			return SetupDrumTrackOutput{}, err
-		}
 		loaded = parsed.ItemName
 	} else {
-		res, err := client.QueryWithTimeout(
-			10*time.Second,
-			"/live/browser/load_at_path",
-			loadAtPathArgs(trackIndex, rootName, pathParts, itemName)...,
-		)
+		parsed, err := client.LoadBrowserPath(ctx, trackIndex, rootName, pathParts, itemName)
 		if err != nil {
 			return SetupDrumTrackOutput{}, fmt.Errorf("load kit by path (abletonosc browser patch required): %w", err)
-		}
-		parsed, err := parseLoadAtPathResponse(res)
-		if err != nil {
-			return SetupDrumTrackOutput{}, err
 		}
 		loaded = parsed.Loaded
 	}
@@ -160,25 +134,14 @@ func setupDrumTrack(client drumSetupClient, input SetupDrumTrackInput) (SetupDru
 	if trackName == "" {
 		trackName = "Drums"
 	}
-	if err := client.Send("/live/track/set/name", int32(trackIndex), trackName); err != nil {
+	if err := client.SetTrackName(ctx, trackIndex, trackName); err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("set track name: %w", err)
 	}
 
-	if err := client.Send("/live/clip_slot/create_clip",
-		int32(trackIndex),
-		int32(clipIndex),
-		float32(lengthBeats),
-	); err != nil {
+	if err := client.CreateClip(ctx, trackIndex, clipIndex, lengthBeats); err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("create clip: %w", err)
 	}
-	hasClipRes, err := client.Query("/live/clip_slot/get/has_clip", int32(trackIndex), int32(clipIndex))
-	if err != nil {
-		return SetupDrumTrackOutput{}, fmt.Errorf("verify clip: %w", err)
-	}
-	if err := ensureResponseLen(hasClipRes, 3); err != nil {
-		return SetupDrumTrackOutput{}, fmt.Errorf("verify clip: %w", err)
-	}
-	hasClip, err := abletonosc.AsBool(hasClipRes[2])
+	hasClip, err := client.SlotHasClip(ctx, trackIndex, clipIndex)
 	if err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("verify clip: %w", err)
 	}
@@ -186,27 +149,17 @@ func setupDrumTrack(client drumSetupClient, input SetupDrumTrackInput) (SetupDru
 		return SetupDrumTrackOutput{}, errors.New("clip was not created")
 	}
 
-	if err := client.Send("/live/clip/set/name", int32(trackIndex), int32(clipIndex), pattern); err != nil {
+	if err := client.SetClipName(ctx, trackIndex, clipIndex, pattern); err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("set clip name: %w", err)
 	}
 
-	noteArgs := []interface{}{int32(trackIndex), int32(clipIndex)}
-	for _, n := range notes {
-		noteArgs = append(noteArgs,
-			int32(n.Pitch),
-			float32(n.StartTime),
-			float32(n.Duration),
-			int32(n.Velocity),
-			false,
-		)
-	}
-	if err := client.Send("/live/clip/add/notes", noteArgs...); err != nil {
+	if err := client.AddClipNotes(ctx, trackIndex, clipIndex, liveNotesFromMidi(notes)); err != nil {
 		return SetupDrumTrackOutput{}, fmt.Errorf("add notes: %w", err)
 	}
 
 	fired := false
 	if input.Fire {
-		if err := client.Send("/live/clip_slot/fire", int32(trackIndex), int32(clipIndex)); err != nil {
+		if err := client.FireClipSlot(ctx, trackIndex, clipIndex); err != nil {
 			return SetupDrumTrackOutput{}, fmt.Errorf("fire clip: %w", err)
 		}
 		fired = true

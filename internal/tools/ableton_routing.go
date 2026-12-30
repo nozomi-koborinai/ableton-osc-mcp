@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -22,42 +21,34 @@ type GetReturnTracksOutput struct {
 	Returns []ReturnTrack `json:"returns"`
 }
 
-func parseReturnTracks(res []interface{}) (GetReturnTracksOutput, error) {
-	if err := ensureResponseLen(res, 1); err != nil {
-		return GetReturnTracksOutput{}, err
+func convertReturnTracks(in []live.ReturnTrack) []ReturnTrack {
+	out := make([]ReturnTrack, 0, len(in))
+	for _, r := range in {
+		out = append(out, ReturnTrack{Index: r.Index, Name: r.Name})
 	}
-	n, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return GetReturnTracksOutput{}, fmt.Errorf("parse count: %w", err)
-	}
-	names := toStringSlice(res[1:])
-	if n != len(names) {
-		// Prefer the names we got if Live's count mismatches for any reason.
-		n = len(names)
-	}
-	out := GetReturnTracksOutput{Returns: make([]ReturnTrack, 0, n)}
-	for i := 0; i < n; i++ {
-		name := ""
-		if i < len(names) {
-			name = names[i]
-		}
-		out.Returns = append(out.Returns, ReturnTrack{Index: i, Name: name})
-	}
-	return out, nil
+	return out
 }
 
-func NewAbletonGetReturnTracks(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, GetReturnTracksOutput]{
+func parseReturnTracks(res []any) (GetReturnTracksOutput, error) {
+	parsed, err := live.ParseReturnTracks(res)
+	if err != nil {
+		return GetReturnTracksOutput{}, err
+	}
+	return GetReturnTracksOutput{Returns: convertReturnTracks(parsed)}, nil
+}
+
+func newAbletonGetReturnTracks(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, GetReturnTracksOutput]{
 		Name:        "ableton_get_return_tracks",
 		Description: "Ableton Live: list return tracks (A/B/C…) with indices used as send_index. Requires the browser patch.",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ struct{}) (GetReturnTracksOutput, error) {
-			res, err := client.Query("/live/song/get/return_tracks")
+			rts, err := client.ReturnTracks(ctx)
 			if err != nil {
 				return GetReturnTracksOutput{}, wrapActionable(err, "return_tracks_unavailable",
 					"Install/update the browser patch and restart (or hot-reload) AbletonOSC, then retry.")
 			}
-			return parseReturnTracks(res)
+			return GetReturnTracksOutput{Returns: convertReturnTracks(rts)}, nil
 		},
 	})
 }
@@ -68,31 +59,25 @@ type CreateReturnTrackOutput struct {
 	ReturnsAfter int    `json:"returns_after"`
 }
 
-func NewAbletonCreateReturnTrack(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, CreateReturnTrackOutput]{
+func newAbletonCreateReturnTrack(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, CreateReturnTrackOutput]{
 		Name:        "ableton_create_return_track",
 		Description: "Ableton Live: create a new return track at the end of the return rack. Prefer ableton_get_return_tracks afterward for the name (A/B/…). Requires AbletonOSC.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, _ struct{}) (CreateReturnTrackOutput, error) {
 			before := 0
-			if res, err := client.Query("/live/song/get/return_tracks"); err == nil {
-				if parsed, perr := parseReturnTracks(res); perr == nil {
-					before = len(parsed.Returns)
-				}
+			if rts, err := client.ReturnTracks(ctx); err == nil {
+				before = len(rts)
 			}
-			if err := client.Send("/live/song/create_return_track"); err != nil {
+			if err := client.CreateReturnTrack(ctx); err != nil {
 				return CreateReturnTrackOutput{}, fmt.Errorf("create return track: %w", err)
 			}
-			res, err := client.Query("/live/song/get/return_tracks")
+			rts, err := client.ReturnTracks(ctx)
 			if err != nil {
 				// Stock create may have worked even without the list patch.
 				return CreateReturnTrackOutput{Index: before, ReturnsAfter: before + 1}, nil
 			}
-			parsed, err := parseReturnTracks(res)
-			if err != nil {
-				return CreateReturnTrackOutput{}, err
-			}
-			after := len(parsed.Returns)
+			after := len(rts)
 			if after != before+1 && before > 0 {
 				return CreateReturnTrackOutput{}, fmt.Errorf("create return track count mismatch (before=%d after=%d)", before, after)
 			}
@@ -102,7 +87,7 @@ func NewAbletonCreateReturnTrack(client *abletonosc.Client) mcpserver.Tool {
 			}
 			return CreateReturnTrackOutput{
 				Index:        idx,
-				Name:         parsed.Returns[idx].Name,
+				Name:         rts[idx].Name,
 				ReturnsAfter: after,
 			}, nil
 		},
@@ -127,54 +112,45 @@ type GetTrackSendsOutput struct {
 	Sends      []TrackSend `json:"sends"`
 }
 
-func NewAbletonGetTrackSends(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[GetTrackSendsInput, GetTrackSendsOutput]{
+func newAbletonGetTrackSends(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[GetTrackSendsInput, GetTrackSendsOutput]{
 		Name:        "ableton_get_track_sends",
 		Description: "Ableton Live: get all send amounts on a track, raw (~0..1) and as Live displays them in dB. send_index matches return track order (0=A, 1=B, …).",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, input GetTrackSendsInput) (GetTrackSendsOutput, error) {
-			return getTrackSends(client, input)
+			return getTrackSends(ctx, client, input)
 		},
 	})
 }
 
-func getTrackSends(client mixerDBClient, input GetTrackSendsInput) (GetTrackSendsOutput, error) {
+func getTrackSends(ctx context.Context, client *live.Client, input GetTrackSendsInput) (GetTrackSendsOutput, error) {
 	if input.TrackIndex < 0 {
 		return GetTrackSendsOutput{}, errors.New("track_index must be >= 0")
 	}
-	returns := []ReturnTrack{}
-	if res, err := client.Query("/live/song/get/return_tracks"); err == nil {
-		if parsed, perr := parseReturnTracks(res); perr == nil {
-			returns = parsed.Returns
-		}
+	returns := []live.ReturnTrack{}
+	if rts, err := client.ReturnTracks(ctx); err == nil {
+		returns = rts
 	}
 	n := len(returns)
 	if n == 0 {
 		// Fall back: probe send 0; if it fails, no returns.
-		if _, err := client.Query("/live/track/get/send", int32(input.TrackIndex), int32(0)); err != nil {
+		if _, err := client.TrackSend(ctx, input.TrackIndex, 0); err != nil {
 			return GetTrackSendsOutput{TrackIndex: input.TrackIndex, Sends: []TrackSend{}}, nil
 		}
 		n = 1
 	}
 	sends := make([]TrackSend, 0, n)
 	for i := 0; i < n; i++ {
-		res, err := client.Query("/live/track/get/send", int32(input.TrackIndex), int32(i))
+		val, err := client.TrackSend(ctx, input.TrackIndex, i)
 		if err != nil {
 			break
-		}
-		if err := ensureResponseLen(res, 3); err != nil {
-			return GetTrackSendsOutput{}, err
-		}
-		val, err := abletonosc.AsFloat64(res[2])
-		if err != nil {
-			return GetTrackSendsOutput{}, err
 		}
 		s := TrackSend{SendIndex: i, Value: val}
 		if i < len(returns) {
 			s.ReturnName = returns[i].Name
 		}
 		// The display is a bonus: an old patch just leaves it out.
-		if level, err := queryMixerLevel(client, trackSendTarget(input.TrackIndex, i)); err == nil {
+		if level, err := queryMixerLevel(ctx, client, live.TrackSendTarget(input.TrackIndex, i)); err == nil {
 			s.Display = level.Display
 		}
 		sends = append(sends, s)
@@ -190,22 +166,22 @@ type SetTrackSendInput struct {
 	DeltaDB    *float64 `json:"delta_db,omitempty" jsonschema:"Change from the current send level in dB"`
 }
 
-func NewAbletonSetTrackSend(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetTrackSendInput, MixerLevelOutput]{
+func newAbletonSetTrackSend(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetTrackSendInput, MixerLevelOutput]{
 		Name:        "ableton_set_track_send",
 		Description: "Ableton Live: set a track's send to a return (send_index 0=A, 1=B, …) as dB (`db`), as a change in dB (`delta_db`), or as a raw amount (`value`, 0.0-1.0). Returns the level Live now displays.",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, input SetTrackSendInput) (MixerLevelOutput, error) {
-			return setTrackSend(client, input)
+			return setTrackSend(ctx, client, input)
 		},
 	})
 }
 
-func setTrackSend(c mixerDBClient, input SetTrackSendInput) (MixerLevelOutput, error) {
+func setTrackSend(ctx context.Context, c *live.Client, input SetTrackSendInput) (MixerLevelOutput, error) {
 	if input.TrackIndex < 0 || input.SendIndex < 0 {
 		return MixerLevelOutput{}, errors.New("track_index and send_index must be >= 0")
 	}
-	level, err := applyLevelChange(c, trackSendTarget(input.TrackIndex, input.SendIndex),
+	level, err := applyLevelChange(ctx, c, live.TrackSendTarget(input.TrackIndex, input.SendIndex),
 		levelChange{Raw: input.Value, DB: input.DB, DeltaDB: input.DeltaDB}, "value")
 	if err != nil {
 		return MixerLevelOutput{}, err
@@ -230,101 +206,43 @@ type DeviceSidechainOutput struct {
 	AvailableChannels []string `json:"available_channels,omitempty"`
 }
 
-func parseDeviceRoutingList(res []interface{}) (track, device int, names []string, err error) {
-	if err = ensureResponseLen(res, 3); err != nil {
-		return
+func mapSidechainError(err error) error {
+	var se *live.StatusError
+	if !errors.As(err, &se) {
+		return err
 	}
-	track, err = abletonosc.AsInt(res[0])
-	if err != nil {
-		return
-	}
-	device, err = abletonosc.AsInt(res[1])
-	if err != nil {
-		return
-	}
-	status := fmt.Sprint(res[2])
-	switch status {
-	case "ok":
-		names = toStringSlice(res[3:])
-		return
-	case "unsupported":
-		err = actionable("unsupported_device",
-			"device has no sidechain/input routing (need Compressor or similar)",
+	switch se.Code {
+	case "unsupported_device":
+		return actionable("unsupported_device", se.Message,
 			"Load Ableton Compressor on the track, enable Sidechain, then retry.")
-		return
 	case "invalid_track_index", "invalid_device_index":
-		err = actionable(status, status,
+		return actionable(se.Code, se.Message,
 			"Call ableton_get_track_devices and pick a valid Compressor device_index.")
-		return
+	case "routing_not_found":
+		return actionable("routing_not_found", se.Message,
+			fmt.Sprintf("Pick one of: %s", strings.Join(se.Options, ", ")))
 	default:
-		err = fmt.Errorf("device routing list failed: status=%s reply=%v", status, res)
-		return
+		return err
 	}
 }
 
-func parseDeviceRoutingValue(res []interface{}) (track, device int, value string, err error) {
-	if err = ensureResponseLen(res, 3); err != nil {
-		return
-	}
-	track, err = abletonosc.AsInt(res[0])
-	if err != nil {
-		return
-	}
-	device, err = abletonosc.AsInt(res[1])
-	if err != nil {
-		return
-	}
-	status := fmt.Sprint(res[2])
-	switch status {
-	case "ok":
-		if len(res) < 4 {
-			err = errors.New("missing routing value")
-			return
-		}
-		value = fmt.Sprint(res[3])
-		return
-	case "unsupported":
-		err = actionable("unsupported_device",
-			"device has no sidechain/input routing",
-			"Load Ableton Compressor on the track, enable Sidechain, then retry.")
-		return
-	default:
-		err = fmt.Errorf("device routing get failed: status=%s", status)
-		return
-	}
+func parseDeviceRoutingList(res []any) (track, device int, names []string, err error) {
+	track, device, names, err = live.ParseDeviceRoutingList(res)
+	return track, device, names, mapSidechainError(err)
 }
 
-func parseDeviceRoutingSet(res []interface{}) (string, error) {
-	if err := ensureResponseLen(res, 3); err != nil {
-		return "", err
-	}
-	status := fmt.Sprint(res[2])
-	switch status {
-	case "set":
-		if len(res) >= 4 {
-			return fmt.Sprint(res[3]), nil
-		}
-		return "", nil
-	case "not_found":
-		target := ""
-		if len(res) > 3 {
-			target = fmt.Sprint(res[3])
-		}
-		opts := toStringSlice(res[4:])
-		return "", actionable("routing_not_found",
-			fmt.Sprintf("no routing matched %q", target),
-			fmt.Sprintf("Pick one of: %s", strings.Join(opts, ", ")))
-	case "unsupported":
-		return "", actionable("unsupported_device",
-			"device has no sidechain/input routing",
-			"Load Ableton Compressor on the track, enable Sidechain, then retry.")
-	default:
-		return "", fmt.Errorf("device routing set failed: status=%s reply=%v", status, res)
-	}
+func parseDeviceRoutingValue(res []any) (track, device int, value string, err error) {
+	track, device, value, err = live.ParseDeviceRoutingValue(res)
+	return track, device, value, mapSidechainError(err)
 }
 
-func NewAbletonGetDeviceSidechain(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DeviceSidechainInput, DeviceSidechainOutput]{
+func parseDeviceRoutingSet(res []any) (string, error) {
+	val, err := live.ParseDeviceRoutingSet(res)
+	return val, mapSidechainError(err)
+}
+
+func newAbletonGetDeviceSidechain(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DeviceSidechainInput, DeviceSidechainOutput]{
 		Name:        "ableton_get_device_sidechain",
 		Description: "Ableton Live: get a device's sidechain input routing (Compressor on Live 11+) — current type/channel and available options. Requires the browser patch.",
 		Annotations: mcpserver.ReadOnly(),
@@ -332,41 +250,23 @@ func NewAbletonGetDeviceSidechain(client *abletonosc.Client) mcpserver.Tool {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return DeviceSidechainOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
-			args := []interface{}{int32(input.TrackIndex), int32(input.DeviceIndex)}
-			typesRes, err := client.Query("/live/device/get/available_input_routing_types", args...)
+			sc, err := client.DeviceSidechain(ctx, input.TrackIndex, input.DeviceIndex)
 			if err != nil {
+				var se *live.StatusError
+				if errors.As(err, &se) {
+					return DeviceSidechainOutput{}, mapSidechainError(err)
+				}
 				return DeviceSidechainOutput{}, wrapActionable(err, "sidechain_unavailable",
 					"Install/update the browser patch and restart (or hot-reload) AbletonOSC, then retry.")
 			}
-			_, _, types, err := parseDeviceRoutingList(typesRes)
-			if err != nil {
-				return DeviceSidechainOutput{}, err
-			}
-			typeRes, err := client.Query("/live/device/get/input_routing_type", args...)
-			if err != nil {
-				return DeviceSidechainOutput{}, err
-			}
-			_, _, curType, err := parseDeviceRoutingValue(typeRes)
-			if err != nil {
-				return DeviceSidechainOutput{}, err
-			}
-			out := DeviceSidechainOutput{
-				TrackIndex:     input.TrackIndex,
-				DeviceIndex:    input.DeviceIndex,
-				RoutingType:    curType,
-				AvailableTypes: types,
-			}
-			if chList, err := client.Query("/live/device/get/available_input_routing_channels", args...); err == nil {
-				if _, _, chans, perr := parseDeviceRoutingList(chList); perr == nil {
-					out.AvailableChannels = chans
-				}
-			}
-			if chRes, err := client.Query("/live/device/get/input_routing_channel", args...); err == nil {
-				if _, _, ch, perr := parseDeviceRoutingValue(chRes); perr == nil {
-					out.RoutingChannel = ch
-				}
-			}
-			return out, nil
+			return DeviceSidechainOutput{
+				TrackIndex:        sc.TrackIndex,
+				DeviceIndex:       sc.DeviceIndex,
+				RoutingType:       sc.RoutingType,
+				RoutingChannel:    sc.RoutingChannel,
+				AvailableTypes:    sc.AvailableTypes,
+				AvailableChannels: sc.AvailableChannels,
+			}, nil
 		},
 	})
 }
@@ -385,8 +285,8 @@ type SetDeviceSidechainOutput struct {
 	RoutingChannel string `json:"routing_channel,omitempty"`
 }
 
-func NewAbletonSetDeviceSidechain(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetDeviceSidechainInput, SetDeviceSidechainOutput]{
+func newAbletonSetDeviceSidechain(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetDeviceSidechainInput, SetDeviceSidechainOutput]{
 		Name:        "ableton_set_device_sidechain",
 		Description: "Ableton Live: set a device's sidechain input routing (Compressor). Pass routing_type (source track display name) and optionally routing_channel. Then enable Sidechain on the device via ableton_set_device_parameter_string if needed. Requires the browser patch.",
 		Annotations: mcpserver.Idempotent(),
@@ -401,28 +301,26 @@ func NewAbletonSetDeviceSidechain(client *abletonosc.Client) mcpserver.Tool {
 			}
 			out := SetDeviceSidechainOutput{TrackIndex: input.TrackIndex, DeviceIndex: input.DeviceIndex}
 			if typeName != "" {
-				res, err := client.QueryWithTimeout(3*time.Second, "/live/device/set/input_routing_type",
-					int32(input.TrackIndex), int32(input.DeviceIndex), typeName)
+				set, err := client.SetDeviceSidechainType(ctx, input.TrackIndex, input.DeviceIndex, typeName)
 				if err != nil {
+					var se *live.StatusError
+					if errors.As(err, &se) {
+						return out, mapSidechainError(err)
+					}
 					return out, wrapActionable(err, "sidechain_unavailable",
 						"Install/update the browser patch and restart (or hot-reload) AbletonOSC, then retry.")
-				}
-				set, err := parseDeviceRoutingSet(res)
-				if err != nil {
-					return out, err
 				}
 				out.RoutingType = set
 			}
 			if channelName != "" {
-				res, err := client.QueryWithTimeout(3*time.Second, "/live/device/set/input_routing_channel",
-					int32(input.TrackIndex), int32(input.DeviceIndex), channelName)
+				set, err := client.SetDeviceSidechainChannel(ctx, input.TrackIndex, input.DeviceIndex, channelName)
 				if err != nil {
+					var se *live.StatusError
+					if errors.As(err, &se) {
+						return out, mapSidechainError(err)
+					}
 					return out, wrapActionable(err, "sidechain_unavailable",
 						"Install/update the browser patch and restart (or hot-reload) AbletonOSC, then retry.")
-				}
-				set, err := parseDeviceRoutingSet(res)
-				if err != nil {
-					return out, err
 				}
 				out.RoutingChannel = set
 			}

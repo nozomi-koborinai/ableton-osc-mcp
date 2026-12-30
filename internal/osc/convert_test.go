@@ -1,4 +1,4 @@
-package abletonosc
+package osc
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 func TestAsFloat64(t *testing.T) {
 	tests := []struct {
 		name    string
-		input   interface{}
+		input   any
 		want    float64
 		wantErr bool
 	}{
@@ -37,7 +37,7 @@ func TestAsFloat64(t *testing.T) {
 func TestAsInt(t *testing.T) {
 	tests := []struct {
 		name    string
-		input   interface{}
+		input   any
 		want    int
 		wantErr bool
 	}{
@@ -76,7 +76,7 @@ func TestAsString(t *testing.T) {
 func TestAsBool(t *testing.T) {
 	tests := []struct {
 		name    string
-		input   interface{}
+		input   any
 		want    bool
 		wantErr bool
 	}{
@@ -90,7 +90,11 @@ func TestAsBool(t *testing.T) {
 		{"float32_zero", float32(0), false, false},
 		{"float64_nonzero", float64(1.0), true, false},
 		{"float64_zero", float64(0), false, false},
-		{"string", "true", false, true},
+		{"string_true", "True", true, false},
+		{"string_1", "1", true, false},
+		{"string_false", "false", false, false},
+		{"string_0", " 0 ", false, false},
+		{"string_invalid", "maybe", false, true},
 		{"nil", nil, false, true},
 	}
 	for _, tt := range tests {
@@ -104,5 +108,15 @@ func TestAsBool(t *testing.T) {
 				t.Errorf("AsBool(%v) = %v, want %v", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestBoolInt32AndToStringSlice(t *testing.T) {
+	if BoolInt32(true) != 1 || BoolInt32(false) != 0 {
+		t.Fatalf("BoolInt32 unexpected values")
+	}
+	got := ToStringSlice([]any{"a", int32(2), true})
+	if len(got) != 3 || got[0] != "a" || got[1] != "2" || got[2] != "true" {
+		t.Errorf("ToStringSlice = %v", got)
 	}
 }

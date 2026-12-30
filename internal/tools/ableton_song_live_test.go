@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"path/filepath"
@@ -22,11 +23,12 @@ import (
 // bars long, with three blips and none in the last bar, and it has to end in
 // silence, which is what makes it a file that can be delivered.
 func TestLiveBounceSongWithTail(t *testing.T) {
+	ctx := context.Background()
 	client := liveMeasureClient(t)
 	liveProbeTrack(t, client)
 
 	one := 1
-	got, err := bounceSessionPass(client, realRecordDeps(), BounceSessionPassInput{
+	got, err := bounceSessionPass(ctx, client, realRecordDeps(), BounceSessionPassInput{
 		Sections: []SongSection{{SceneIndex: 0, Bars: 2, Name: "Verse"}, {SceneIndex: 1, Bars: 1}},
 		TailBars: &one,
 	})
@@ -88,20 +90,21 @@ func TestLiveBounceSongWithTail(t *testing.T) {
 // go into the Arrangement, far out at bar 201 where a disposable set has nothing,
 // are read back, refused a second time, rewritten with overwrite, and removed.
 func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
+	ctx := context.Background()
 	client := liveMeasureClient(t)
 	probe := liveProbeTrack(t, client)
 	const startBar = 201
-	from, to := float32((startBar-1)*4), float32((startBar-1)*4+64)
+	from, to := float64((startBar-1)*4), float64((startBar-1)*4+64)
 	t.Cleanup(func() {
-		names, _ := client.Query("/live/song/get/track_names")
-		for track := range toStringSlice(names) {
-			_, _ = client.Query("/live/track/delete_arrangement_clips", int32(track), from, to)
+		names, _ := client.TrackNames(ctx)
+		for track := range names {
+			_, _ = client.DeleteArrangementClips(ctx, track, from, to)
 		}
 		deleteLiveTracksNamed(t, client, arrangementSectionsTrack)
 	})
 
 	song := []SongSection{{SceneIndex: 0, Bars: 2, Name: "Verse"}, {SceneIndex: 1, Bars: 1, Name: "Hook"}}
-	written, err := writeArrangement(client, time.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
+	written, err := writeArrangement(ctx, client, time.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
 	if err != nil {
 		t.Fatalf("writeArrangement() error = %v", err)
 	}
@@ -110,7 +113,7 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 		t.Errorf("written = %+v; want three verified clips on the probe track, bars %d-%d", written, startBar, startBar+2)
 	}
 
-	read, err := getArrangement(client, GetArrangementInput{FromBar: startBar})
+	read, err := getArrangement(ctx, client, GetArrangementInput{FromBar: startBar})
 	if err != nil {
 		t.Fatalf("getArrangement() error = %v", err)
 	}
@@ -124,7 +127,7 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 	}
 
 	// A second write finds the first in the way, and says what.
-	_, err = writeArrangement(client, time.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
+	_, err = writeArrangement(ctx, client, time.Sleep, WriteArrangementInput{Sections: song, StartBar: startBar})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "arrangement_occupied" {
 		t.Fatalf("second write: error = %v, want arrangement_occupied", err)
@@ -132,14 +135,14 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 	t.Logf("refused: %s", actionableErr.Message)
 
 	// With overwrite the song is replaced: one section now, and nothing left of the longer one.
-	rewritten, err := writeArrangement(client, time.Sleep, WriteArrangementInput{Sections: song[:1], StartBar: startBar, Overwrite: true})
+	rewritten, err := writeArrangement(ctx, client, time.Sleep, WriteArrangementInput{Sections: song[:1], StartBar: startBar, Overwrite: true})
 	if err != nil {
 		t.Fatalf("rewrite: error = %v", err)
 	}
 	if !rewritten.Verified || rewritten.ClipsReplaced != 5 {
 		t.Errorf("rewritten = %+v; want it verified, with the three blips and the two markers of the first version replaced", rewritten)
 	}
-	read, err = getArrangement(client, GetArrangementInput{FromBar: startBar})
+	read, err = getArrangement(ctx, client, GetArrangementInput{FromBar: startBar})
 	if err != nil {
 		t.Fatal(err)
 	}

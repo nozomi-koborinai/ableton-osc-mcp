@@ -3,10 +3,8 @@ package tools
 import (
 	"context"
 	"errors"
-	"fmt"
-	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -58,8 +56,8 @@ type LoadOnMasterOutput struct {
 	DevicesAfter  int    `json:"devices_after"`
 }
 
-func NewAbletonGetTrackMeter(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[TrackMeterInput, MeterOutput]{
+func newAbletonGetTrackMeter(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[TrackMeterInput, MeterOutput]{
 		Name:        "ableton_get_track_meter",
 		Description: "Ableton Live: get track output meter levels",
 		Annotations: mcpserver.ReadOnly(),
@@ -67,91 +65,67 @@ func NewAbletonGetTrackMeter(client *abletonosc.Client) mcpserver.Tool {
 			if input.TrackIndex < 0 {
 				return MeterOutput{}, errors.New("track_index must be >= 0")
 			}
-			idx := int32(input.TrackIndex)
-			level, err := queryMeter(client, "/live/track/get/output_meter_level", idx)
-			if err != nil {
-				return MeterOutput{}, err
-			}
-			left, err := queryMeter(client, "/live/track/get/output_meter_left", idx)
-			if err != nil {
-				return MeterOutput{}, err
-			}
-			right, err := queryMeter(client, "/live/track/get/output_meter_right", idx)
+			m, err := client.TrackMeter(ctx, input.TrackIndex)
 			if err != nil {
 				return MeterOutput{}, err
 			}
 			ti := input.TrackIndex
-			return MeterOutput{TrackIndex: &ti, Level: level, Left: left, Right: right}, nil
+			return MeterOutput{TrackIndex: &ti, Level: m.Level, Left: m.Left, Right: m.Right}, nil
 		},
 	})
 }
 
-func NewAbletonGetMasterMeter(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, MeterOutput]{
+func newAbletonGetMasterMeter(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, MeterOutput]{
 		Name:        "ableton_get_master_meter",
 		Description: "Ableton Live: get master output meter levels (requires master patch)",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ struct{}) (MeterOutput, error) {
-			level, err := queryMeter(client, "/live/master/get/output_meter_level")
+			m, err := client.TrackMeter(ctx, live.MasterTrack)
 			if err != nil {
 				return MeterOutput{}, err
 			}
-			left, err := queryMeter(client, "/live/master/get/output_meter_left")
-			if err != nil {
-				return MeterOutput{}, err
-			}
-			right, err := queryMeter(client, "/live/master/get/output_meter_right")
-			if err != nil {
-				return MeterOutput{}, err
-			}
-			return MeterOutput{Level: level, Left: left, Right: right}, nil
+			return MeterOutput{Level: m.Level, Left: m.Left, Right: m.Right}, nil
 		},
 	})
 }
 
-func NewAbletonGetMasterVolume(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, MasterVolumeOutput]{
+func newAbletonGetMasterVolume(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, MasterVolumeOutput]{
 		Name:        "ableton_get_master_volume",
 		Description: "Ableton Live: get master volume, raw and as Live displays it in dB (requires master patch)",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ struct{}) (MasterVolumeOutput, error) {
-			return getMasterVolume(client)
+			return getMasterVolume(ctx, client)
 		},
 	})
 }
 
-func getMasterVolume(client oscQuerier) (MasterVolumeOutput, error) {
-	res, err := client.Query("/live/master/get/volume")
-	if err != nil {
-		return MasterVolumeOutput{}, err
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return MasterVolumeOutput{}, err
-	}
-	v, err := abletonosc.AsFloat64(res[0])
+func getMasterVolume(ctx context.Context, client *live.Client) (MasterVolumeOutput, error) {
+	v, err := client.TrackVolumeRaw(ctx, live.MasterTrack)
 	if err != nil {
 		return MasterVolumeOutput{}, err
 	}
 	out := MasterVolumeOutput{Volume: v}
-	if level, err := queryMixerLevel(client, masterVolumeTarget()); err == nil {
+	if level, err := queryMixerLevel(ctx, client, live.MasterVolumeTarget()); err == nil {
 		out.Display = level.Display
 	}
 	return out, nil
 }
 
-func NewAbletonSetMasterVolume(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetMasterVolumeInput, MixerLevelOutput]{
+func newAbletonSetMasterVolume(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetMasterVolumeInput, MixerLevelOutput]{
 		Name:        "ableton_set_master_volume",
 		Description: "Ableton Live: set master volume as dB (`db`), as a change in dB (`delta_db`), or as a raw position (`volume`). Returns the level Live now displays (requires master patch).",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, input SetMasterVolumeInput) (MixerLevelOutput, error) {
-			return setMasterVolume(client, input)
+			return setMasterVolume(ctx, client, input)
 		},
 	})
 }
 
-func setMasterVolume(c mixerDBClient, input SetMasterVolumeInput) (MixerLevelOutput, error) {
-	level, err := applyLevelChange(c, masterVolumeTarget(),
+func setMasterVolume(ctx context.Context, c *live.Client, input SetMasterVolumeInput) (MixerLevelOutput, error) {
+	level, err := applyLevelChange(ctx, c, live.MasterVolumeTarget(),
 		levelChange{Raw: input.Volume, DB: input.DB, DeltaDB: input.DeltaDB}, "volume")
 	if err != nil {
 		return MixerLevelOutput{}, err
@@ -159,41 +133,22 @@ func setMasterVolume(c mixerDBClient, input SetMasterVolumeInput) (MixerLevelOut
 	return MixerLevelOutput{Value: level.Raw, Display: level.Display}, nil
 }
 
-func NewAbletonGetMasterDevices(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, MasterDevicesOutput]{
+func newAbletonGetMasterDevices(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, MasterDevicesOutput]{
 		Name:        "ableton_get_master_devices",
 		Description: "Ableton Live: list devices on master track (requires master patch)",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ struct{}) (MasterDevicesOutput, error) {
-			namesRes, err := client.Query("/live/master/get/devices/name")
+			raw, err := client.Devices(ctx, live.MasterTrack)
 			if err != nil {
 				return MasterDevicesOutput{}, err
 			}
-			classRes, err := client.Query("/live/master/get/devices/class_name")
-			if err != nil {
-				return MasterDevicesOutput{}, err
-			}
-			typeRes, err := client.Query("/live/master/get/devices/type")
-			if err != nil {
-				return MasterDevicesOutput{}, err
-			}
-			n := len(namesRes)
-			if len(classRes) < n {
-				n = len(classRes)
-			}
-			if len(typeRes) < n {
-				n = len(typeRes)
-			}
-			devices := make([]TrackDevice, 0, n)
-			for i := 0; i < n; i++ {
-				t, err := abletonosc.AsInt(typeRes[i])
-				if err != nil {
-					return MasterDevicesOutput{}, err
-				}
+			devices := make([]TrackDevice, 0, len(raw))
+			for _, d := range raw {
 				devices = append(devices, TrackDevice{
-					Name:      fmt.Sprint(namesRes[i]),
-					ClassName: fmt.Sprint(classRes[i]),
-					Type:      t,
+					Name:      d.Name,
+					ClassName: d.ClassName,
+					Type:      d.Type,
 				})
 			}
 			return MasterDevicesOutput{Devices: devices}, nil
@@ -201,8 +156,8 @@ func NewAbletonGetMasterDevices(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonGetMasterDeviceParameters(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[MasterDeviceParametersInput, DeviceParametersOutput]{
+func newAbletonGetMasterDeviceParameters(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[MasterDeviceParametersInput, DeviceParametersOutput]{
 		Name:        "ableton_get_master_device_parameters",
 		Description: "Ableton Live: get master device parameters (requires master patch)",
 		Annotations: mcpserver.ReadOnly(),
@@ -210,70 +165,21 @@ func NewAbletonGetMasterDeviceParameters(client *abletonosc.Client) mcpserver.To
 			if input.DeviceIndex < 0 {
 				return DeviceParametersOutput{}, errors.New("device_index must be >= 0")
 			}
-			idx := int32(input.DeviceIndex)
-			namesRes, err := client.Query("/live/master/device/get/parameters/name", idx)
+			params, err := client.DeviceParameters(ctx, live.MasterTrack, input.DeviceIndex)
 			if err != nil {
 				return DeviceParametersOutput{}, err
-			}
-			valuesRes, err := client.Query("/live/master/device/get/parameters/value", idx)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			minsRes, err := client.Query("/live/master/device/get/parameters/min", idx)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			maxsRes, err := client.Query("/live/master/device/get/parameters/max", idx)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			names := skipLeadingIndex(namesRes)
-			values := skipLeadingIndex(valuesRes)
-			mins := skipLeadingIndex(minsRes)
-			maxs := skipLeadingIndex(maxsRes)
-			n := len(names)
-			if len(values) < n {
-				n = len(values)
-			}
-			if len(mins) < n {
-				n = len(mins)
-			}
-			if len(maxs) < n {
-				n = len(maxs)
-			}
-			params := make([]DeviceParameter, 0, n)
-			for i := 0; i < n; i++ {
-				v, err := abletonosc.AsFloat64(values[i])
-				if err != nil {
-					return DeviceParametersOutput{}, err
-				}
-				mn, err := abletonosc.AsFloat64(mins[i])
-				if err != nil {
-					return DeviceParametersOutput{}, err
-				}
-				mx, err := abletonosc.AsFloat64(maxs[i])
-				if err != nil {
-					return DeviceParametersOutput{}, err
-				}
-				params = append(params, DeviceParameter{
-					Index: i,
-					Name:  fmt.Sprint(names[i]),
-					Value: v,
-					Min:   mn,
-					Max:   mx,
-				})
 			}
 			return DeviceParametersOutput{
-				TrackIndex:  -1,
+				TrackIndex:  live.MasterTrack,
 				DeviceIndex: input.DeviceIndex,
-				Parameters:  params,
+				Parameters:  deviceParametersFromLive(params),
 			}, nil
 		},
 	})
 }
 
-func NewAbletonSetMasterDeviceParameter(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetMasterDeviceParameterInput, SentOutput]{
+func newAbletonSetMasterDeviceParameter(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetMasterDeviceParameterInput, SentOutput]{
 		Name:        "ableton_set_master_device_parameter",
 		Description: "Ableton Live: set a master device parameter (requires master patch)",
 		Annotations: mcpserver.Idempotent(),
@@ -281,12 +187,7 @@ func NewAbletonSetMasterDeviceParameter(client *abletonosc.Client) mcpserver.Too
 			if input.DeviceIndex < 0 || input.ParameterIndex < 0 {
 				return SentOutput{}, errors.New("device_index and parameter_index must be >= 0")
 			}
-			if _, err := client.Query(
-				"/live/master/device/set/parameter/value",
-				int32(input.DeviceIndex),
-				int32(input.ParameterIndex),
-				float32(input.Value),
-			); err != nil {
+			if err := client.SetDeviceParameter(ctx, live.MasterTrack, input.DeviceIndex, input.ParameterIndex, input.Value); err != nil {
 				return SentOutput{}, err
 			}
 			return SentOutput{Sent: true}, nil
@@ -294,8 +195,8 @@ func NewAbletonSetMasterDeviceParameter(client *abletonosc.Client) mcpserver.Too
 	})
 }
 
-func NewAbletonLoadOnMaster(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[LoadOnMasterInput, LoadOnMasterOutput]{
+func newAbletonLoadOnMaster(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[LoadOnMasterInput, LoadOnMasterOutput]{
 		Name:        "ableton_load_on_master",
 		Description: "Ableton Live: load a Browser item onto the master track (requires browser+master patch)",
 		Annotations: mcpserver.Mutation(),
@@ -303,15 +204,7 @@ func NewAbletonLoadOnMaster(client *abletonosc.Client) mcpserver.Tool {
 			if input.RootName == "" || input.ItemName == "" {
 				return LoadOnMasterOutput{}, errors.New("root_name and item_name are required")
 			}
-			res, err := client.QueryWithTimeout(
-				10*time.Second,
-				"/live/browser/load_at_path",
-				loadAtPathArgs(-1, input.RootName, input.PathParts, input.ItemName)...,
-			)
-			if err != nil {
-				return LoadOnMasterOutput{}, err
-			}
-			parsed, err := parseLoadAtPathResponse(res)
+			parsed, err := client.LoadBrowserPath(ctx, live.MasterTrack, input.RootName, input.PathParts, input.ItemName)
 			if err != nil {
 				return LoadOnMasterOutput{}, err
 			}
@@ -322,26 +215,4 @@ func NewAbletonLoadOnMaster(client *abletonosc.Client) mcpserver.Tool {
 			}, nil
 		},
 	})
-}
-
-func queryMeter(client *abletonosc.Client, address string, args ...interface{}) (float64, error) {
-	res, err := client.Query(address, args...)
-	if err != nil {
-		return 0, err
-	}
-	// track meter: [track_index, value]; master meter: [value]
-	if len(res) >= 2 {
-		return abletonosc.AsFloat64(res[1])
-	}
-	if len(res) >= 1 {
-		return abletonosc.AsFloat64(res[0])
-	}
-	return 0, errors.New("empty meter response")
-}
-
-func skipLeadingIndex(res []interface{}) []interface{} {
-	if len(res) == 0 {
-		return res
-	}
-	return res[1:]
 }

@@ -21,22 +21,20 @@ func (t Tool) Name() string {
 	return t.Definition.Name
 }
 
-// Spec describes a typed MCP tool to construct or register.
+// Spec describes a typed MCP tool to construct.
 type Spec[In, Out any] struct {
 	Name        string
 	Description string
 	Annotations Annotations
-	Schema      []SchemaOption
 	Handler     func(ctx context.Context, input In) (Out, error)
 }
 
 // NewTool constructs a typed MCP Tool from spec using google/jsonschema-go
 // input schema generation and mcp.NewTypedToolHandler argument binding.
-// It panics if the compile-time input schema cannot be built.
-func NewTool[In, Out any](spec Spec[In, Out]) Tool {
-	rawSchema, err := BuildInputSchema[In](spec.Schema...)
+func NewTool[In, Out any](spec Spec[In, Out]) (Tool, error) {
+	rawSchema, err := BuildInputSchema[In]()
 	if err != nil {
-		panic(fmt.Sprintf("mcpserver: build input schema for tool %q: %v", spec.Name, err))
+		return Tool{}, fmt.Errorf("mcpserver: build input schema for tool %q: %w", spec.Name, err)
 	}
 
 	tool := mcp.NewTool(spec.Name,
@@ -57,13 +55,16 @@ func NewTool[In, Out any](spec Spec[In, Out]) Tool {
 		Definition:  tool,
 		Handler:     handler,
 		Annotations: spec.Annotations,
-	}
+	}, nil
 }
 
-// Register builds a typed MCP Tool from spec and adds it directly to s.
-func Register[In, Out any](s *server.MCPServer, spec Spec[In, Out]) Tool {
-	t := NewTool(spec)
-	s.AddTool(t.Definition, t.Handler)
+// MustNewTool constructs a typed MCP Tool from spec and panics if the
+// compile-time input schema cannot be built.
+func MustNewTool[In, Out any](spec Spec[In, Out]) Tool {
+	t, err := NewTool(spec)
+	if err != nil {
+		panic(err.Error())
+	}
 	return t
 }
 

@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
 type RawOscSendInput struct {
@@ -24,8 +25,8 @@ type RawOscSendOutput struct {
 	Reply   []string `json:"reply,omitempty"`
 }
 
-func NewAbletonOscSend(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[RawOscSendInput, RawOscSendOutput]{
+func newAbletonOscSend(transport osc.Transport) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[RawOscSendInput, RawOscSendOutput]{
 		Name:        "ableton_osc_send",
 		Description: "AbletonOSC: send raw OSC message",
 		Annotations: mcpserver.DestructiveIdempotent(),
@@ -43,13 +44,13 @@ func NewAbletonOscSend(client *abletonosc.Client) mcpserver.Tool {
 			inputArgs := input.Args
 			if len(inputArgs) == 0 && input.ArgsJson != "" {
 				if err := json.Unmarshal([]byte(input.ArgsJson), &inputArgs); err != nil {
-					return RawOscSendOutput{}, errors.New("failed to parse args_json: " + err.Error())
+					return RawOscSendOutput{}, fmt.Errorf("parse args_json: %w", err)
 				}
 			}
 
-			args := make([]interface{}, 0, len(inputArgs))
+			args := make([]any, 0, len(inputArgs))
 			for _, s := range inputArgs {
-				args = append(args, abletonosc.ParseArg(s))
+				args = append(args, osc.ParseArg(s))
 			}
 
 			await := false
@@ -57,13 +58,13 @@ func NewAbletonOscSend(client *abletonosc.Client) mcpserver.Tool {
 				await = *input.AwaitReply
 			}
 			if await {
-				res, err := client.QueryWithTimeout(timeout, input.Address, args...)
+				res, err := osc.QueryWithTimeout(ctx, transport, timeout, input.Address, args...)
 				if err != nil {
 					return RawOscSendOutput{}, err
 				}
-				return RawOscSendOutput{Address: input.Address, Reply: toStringSlice(res)}, nil
+				return RawOscSendOutput{Address: input.Address, Reply: osc.ToStringSlice(res)}, nil
 			}
-			if err := client.Send(input.Address, args...); err != nil {
+			if err := transport.Send(ctx, input.Address, args...); err != nil {
 				return RawOscSendOutput{}, err
 			}
 			return RawOscSendOutput{Address: input.Address}, nil

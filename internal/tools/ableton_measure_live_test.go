@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -9,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
 
@@ -29,17 +31,18 @@ import (
 //	ABLETON_LIVE_TEST=1 go test ./internal/tools/ -run 'TestLiveMixer|TestLiveRecord|TestLiveMeasure' -v -count=1
 //
 // As with the clip notation test, no other ableton-osc-mcp may hold UDP 11001.
-func liveMeasureClient(t *testing.T) *abletonosc.Client {
+func liveMeasureClient(t *testing.T) *live.Client {
 	t.Helper()
 	if os.Getenv("ABLETON_LIVE_TEST") == "" {
 		t.Skip("set ABLETON_LIVE_TEST=1 with Ableton Live running (use a disposable set)")
 	}
-	client, err := abletonosc.NewClient("127.0.0.1", 11000, 11001, 2*time.Second)
+	oscClient, err := osc.NewClient("127.0.0.1", 11000, 11001, 2*time.Second)
 	if err != nil {
 		t.Fatalf("connect to AbletonOSC: %v", err)
 	}
-	t.Cleanup(func() { _ = client.Close() })
-	if _, err := client.Query("/live/test"); err != nil {
+	t.Cleanup(func() { _ = oscClient.Close() })
+	client := live.New(oscClient)
+	if _, err := client.Test(context.Background()); err != nil {
 		t.Fatalf("AbletonOSC does not answer: %v", err)
 	}
 	return client
@@ -48,58 +51,58 @@ func liveMeasureClient(t *testing.T) *abletonosc.Client {
 // liveProbeTrack adds a MIDI track with Operator and a one-bar clip whose only
 // note is a short blip on the downbeat, in scenes 0 and 1. The blip makes bar
 // starts visible in a recording.
-func liveProbeTrack(t *testing.T, client *abletonosc.Client) int {
+func liveProbeTrack(t *testing.T, client *live.Client) int {
 	t.Helper()
-	if err := client.Send("/live/song/create_midi_track", int32(-1)); err != nil {
+	ctx := context.Background()
+	if err := client.CreateMidiTrack(ctx, -1); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
-	n, err := queryNumTracks(client)
+	n, err := client.NumTracks(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	track := n - 1
 	t.Cleanup(func() {
-		_ = client.Send("/live/song/stop_playing")
-		_ = client.Send("/live/song/stop_all_clips")
+		_ = client.StopPlaying(ctx)
+		_ = client.StopAllClips(ctx)
 		deleteLiveTracksNamed(t, client, "Probe", measureTrackName, "Bounce")
 	})
-	if err := client.Send("/live/track/set/name", int32(track), "Probe"); err != nil {
+	if err := client.SetTrackName(ctx, track, "Probe"); err != nil {
 		t.Fatal(err)
 	}
 	// By path: the by-name search does not list top-level devices such as Operator.
-	res, err := client.QueryWithTimeout(10*time.Second, "/live/browser/load_at_path", int32(track), int32(-1), "Instruments", "Operator")
-	if err != nil || len(res) < 2 || res[1] != "loaded" {
-		t.Fatalf("load Operator: %v %v", res, err)
+	if _, err := client.LoadBrowserPath(ctx, track, "Instruments", nil, "Operator"); err != nil {
+		t.Fatalf("load Operator: %v", err)
 	}
 	time.Sleep(time.Second)
 
-	written, err := writeClipNotation(client, ClipWriteInput{
+	written, err := writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: track, ClipIndex: 0,
 		Notation: "clip \"Blip\" bars=1 sig=4/4\n\n  1:1 C3 1/16 v127\n",
 	})
 	if err != nil || !written.Verified {
 		t.Fatalf("write probe clip: %v (%+v)", err, written)
 	}
-	if err := client.Send("/live/clip_slot/duplicate_clip_to", int32(track), int32(0), int32(track), int32(1)); err != nil {
+	if err := client.DuplicateClipTo(ctx, track, 0, track, 1); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
 	return track
 }
 
-func deleteLiveTracksNamed(t *testing.T, client *abletonosc.Client, names ...string) {
+func deleteLiveTracksNamed(t *testing.T, client *live.Client, names ...string) {
 	t.Helper()
-	res, err := client.Query("/live/song/get/track_names")
+	ctx := context.Background()
+	current, err := client.TrackNames(ctx)
 	if err != nil {
 		t.Logf("WARN could not list tracks for cleanup: %v", err)
 		return
 	}
-	current := toStringSlice(res)
 	for i := len(current) - 1; i >= 0; i-- { // from the end, so indices stay valid
 		for _, name := range names {
 			if current[i] == name {
-				if err := client.Send("/live/song/delete_track", int32(i)); err != nil {
+				if err := client.DeleteTrack(ctx, i); err != nil {
 					t.Logf("WARN could not delete track %d (%s): %v", i, name, err)
 				}
 				time.Sleep(200 * time.Millisecond)
@@ -122,15 +125,16 @@ func realRecordDeps() recordDeps {
 }
 
 func TestLiveMixerDB(t *testing.T) {
+	ctx := context.Background()
 	client := liveMeasureClient(t)
 	track := liveProbeTrack(t, client)
 
 	for _, want := range []float64{-6, -24, -40, 0, 6} {
-		got, err := setTrackVolume(client, SetTrackVolumeInput{TrackIndex: track, DB: &want})
+		got, err := setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &want})
 		if err != nil {
 			t.Fatalf("set %v dB: %v", want, err)
 		}
-		shown, silent, err := parseDBDisplay(got.Display)
+		shown, silent, err := live.ParseDBDisplay(got.Display)
 		t.Logf("asked %6.1f dB -> Live shows %q (raw %.4f)", want, got.Display, got.Value)
 		if err != nil || silent || math.Abs(shown-want) > 0.01 {
 			t.Errorf("asked %v dB, Live shows %q", want, got.Display)
@@ -138,73 +142,74 @@ func TestLiveMixerDB(t *testing.T) {
 	}
 
 	minus24 := -24.0
-	if _, err := setTrackVolume(client, SetTrackVolumeInput{TrackIndex: track, DB: &minus24}); err != nil {
+	if _, err := setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &minus24}); err != nil {
 		t.Fatal(err)
 	}
 	delta := -2.0
-	got, err := setTrackVolume(client, SetTrackVolumeInput{TrackIndex: track, DeltaDB: &delta})
+	got, err := setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DeltaDB: &delta})
 	if err != nil {
 		t.Fatalf("delta: %v", err)
 	}
 	t.Logf("-24 dB then delta -2 -> %q", got.Display)
-	if shown, _, _ := parseDBDisplay(got.Display); math.Abs(shown-(-26)) > 0.02 {
+	if shown, _, _ := live.ParseDBDisplay(got.Display); math.Abs(shown-(-26)) > 0.02 {
 		t.Errorf("delta_db -2 from -24 dB shows %q, want -26.0 dB", got.Display)
 	}
 
 	tooHigh := 10.0
-	before, _ := queryMixerLevel(client, trackVolumeTarget(track))
-	_, err = setTrackVolume(client, SetTrackVolumeInput{TrackIndex: track, DB: &tooHigh})
+	before, _ := queryMixerLevel(ctx, client, live.TrackVolumeTarget(track))
+	_, err = setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &tooHigh})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "level_out_of_range" {
 		t.Errorf("+10 dB on a track fader: error = %v, want level_out_of_range", err)
 	} else {
 		t.Logf("+10 dB -> %s", actionableErr.Message)
 	}
-	after, _ := queryMixerLevel(client, trackVolumeTarget(track))
+	after, _ := queryMixerLevel(ctx, client, live.TrackVolumeTarget(track))
 	if before.Raw != after.Raw {
 		t.Errorf("a refused level still moved the fader: %v -> %v", before.Raw, after.Raw)
 	}
 
 	// Sends and master, if the set has a return track.
 	minus12 := -12.0
-	send, err := setTrackSend(client, SetTrackSendInput{TrackIndex: track, SendIndex: 0, DB: &minus12})
+	send, err := setTrackSend(ctx, client, SetTrackSendInput{TrackIndex: track, SendIndex: 0, DB: &minus12})
 	if err != nil {
 		t.Logf("send check skipped or failed: %v", err)
 	} else {
 		t.Logf("send A -12 dB -> %q", send.Display)
-		if shown, _, _ := parseDBDisplay(send.Display); math.Abs(shown-(-12)) > 0.01 {
+		if shown, _, _ := live.ParseDBDisplay(send.Display); math.Abs(shown-(-12)) > 0.01 {
 			t.Errorf("send shows %q, want -12.0 dB", send.Display)
 		}
 		off := -70.0
-		if _, err := setTrackSend(client, SetTrackSendInput{TrackIndex: track, SendIndex: 0, DB: &off}); err != nil {
+		if _, err := setTrackSend(ctx, client, SetTrackSendInput{TrackIndex: track, SendIndex: 0, DB: &off}); err != nil {
 			t.Errorf("turn the send off again: %v", err)
 		}
 	}
-	master, err := queryMixerLevel(client, masterVolumeTarget())
+	master, err := queryMixerLevel(ctx, client, live.MasterVolumeTarget())
 	if err != nil {
 		t.Fatalf("read master: %v", err)
 	}
 	minus3 := -3.0
-	moved, err := setMasterVolume(client, SetMasterVolumeInput{DeltaDB: &minus3})
+	moved, err := setMasterVolume(ctx, client, SetMasterVolumeInput{DeltaDB: &minus3})
 	if err != nil {
 		t.Fatalf("master delta: %v", err)
 	}
 	t.Logf("master %q, delta -3 -> %q", master.Display, moved.Display)
-	if _, err := setMasterVolume(client, SetMasterVolumeInput{Volume: &master.Raw}); err != nil {
+	if _, err := setMasterVolume(ctx, client, SetMasterVolumeInput{Volume: &master.Raw}); err != nil {
 		t.Errorf("restore master volume: %v", err)
 	}
 
-	snapshot, err := captureMixSnapshot(client, []int{track})
+	snapshot, err := captureMixSnapshot(ctx, client, []int{track})
 	if err != nil || len(snapshot.Tracks) != 1 || snapshot.Tracks[0].VolumeDB == "" {
 		t.Errorf("snapshot = %+v, %v; want volume_db filled in", snapshot, err)
 	}
 }
 
 func TestLiveRecordPassStaysInOneFileAcrossScenes(t *testing.T) {
+	ctx := context.Background()
 	client := liveMeasureClient(t)
 	liveProbeTrack(t, client)
 
-	got, err := bounceSessionPass(client, realRecordDeps(), BounceSessionPassInput{SceneIndices: []int{0, 1}, BarsPerScene: 2})
+	got, err := bounceSessionPass(ctx, client, realRecordDeps(), BounceSessionPassInput{SceneIndices: []int{0, 1}, BarsPerScene: 2})
 	if err != nil {
 		t.Fatalf("bounceSessionPass() error = %v", err)
 	}
@@ -223,23 +228,28 @@ func TestLiveRecordPassStaysInOneFileAcrossScenes(t *testing.T) {
 
 	// The pass takes stop buttons off the Bounce track's other rows; afterwards
 	// they must be back, or the kept take would play on through scene launches.
-	buttons, err := client.Query("/live/song/get/track_data", int32(got.TrackIndex), int32(got.TrackIndex+1), "clip_slot.has_stop_button")
+	numScenes, err := client.NumScenes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for slot, v := range buttons {
-		if on, err := asBoolish(v); err != nil || !on {
-			t.Errorf("Bounce track slot %d has no stop button after the pass (%v)", slot, v)
+	buttons, err := client.TrackClipSlotStopButtons(ctx, got.TrackIndex, numScenes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for slot, on := range buttons {
+		if !on {
+			t.Errorf("Bounce track slot %d has no stop button after the pass", slot)
 		}
 	}
 }
 
 func TestLiveRecordWindowLinesUpWithTheBar(t *testing.T) {
+	ctx := context.Background()
 	client := liveMeasureClient(t)
 	liveProbeTrack(t, client)
 
 	scene0 := 0
-	take, err := recordResampledPass(client, realRecordDeps(), recordPlan{
+	take, err := recordResampledPass(ctx, client, realRecordDeps(), recordPlan{
 		TrackName: measureTrackName,
 		Spans:     []recordSpan{{SceneIndex: &scene0, Bars: 2}},
 	})
@@ -281,6 +291,7 @@ func TestLiveRecordWindowLinesUpWithTheBar(t *testing.T) {
 }
 
 func TestLiveMeasureMix(t *testing.T) {
+	ctx := context.Background()
 	client := liveMeasureClient(t)
 	track := liveProbeTrack(t, client)
 
@@ -291,13 +302,13 @@ func TestLiveMeasureMix(t *testing.T) {
 	deps := measureDeps{record: realRecordDeps(), analyze: audioanalyze.AnalyzeFile, duration: audioanalyze.ProbeDuration, store: store}
 
 	scene0 := 0
-	first, err := measureMixTool(client, deps, MeasureMixInput{SceneIndex: &scene0, Bars: 2})
+	first, err := measureMixTool(ctx, client, deps, MeasureMixInput{SceneIndex: &scene0, Bars: 2})
 	if err != nil {
 		t.Fatalf("measureMixTool() error = %v", err)
 	}
 	t.Logf("mix: LUFS %.2f, TP %.2f, crest %.2f, analyzed %.2f s, took %.1f s", first.Mix.LUFSIntegrated, first.Mix.TruePeakDBTP, first.Mix.CrestDB, first.Mix.AnalyzedSec, first.DurationSec)
 	t.Logf("files: %v", first.RecordedFiles)
-	tempo, _ := queryAuditionTempo(client)
+	tempo, _ := queryAuditionTempo(ctx, client)
 	if want := 2 * 4 * 60 / tempo; math.Abs(first.Mix.AnalyzedSec-want) > 0.06 {
 		t.Errorf("analyzed %.3f s, want two bars = %.3f s", first.Mix.AnalyzedSec, want)
 	}
@@ -306,14 +317,14 @@ func TestLiveMeasureMix(t *testing.T) {
 		t.Fatal(err)
 	}
 	logLiveState := func(label string) {
-		playing, _ := client.Query("/live/song/get/is_playing")
-		slot, _ := client.Query("/live/track/get/playing_slot_index", int32(track))
-		states, _ := client.Query("/live/song/get/track_data", int32(0), int32(-1), "track.name", "track.mute", "track.solo", "track.arm")
+		playing, _ := client.IsPlaying(ctx)
+		slot, _ := client.PlayingSlotIndex(ctx, track)
+		states, _ := client.TrackData(ctx, 0, -1, "track.name", "track.mute", "track.solo", "track.arm")
 		t.Logf("%s: is_playing=%v probe playing slot=%v tracks(name,mute,solo,arm)=%v", label, playing, slot, states)
 	}
 	logLiveState("between the passes")
 	// Second pass without a scene: measure what is already playing, against the first.
-	second, err := measureMixTool(client, deps, MeasureMixInput{Bars: 2, References: []reference.Weight{{Name: "self"}},
+	second, err := measureMixTool(ctx, client, deps, MeasureMixInput{Bars: 2, References: []reference.Weight{{Name: "self"}},
 		Groups: []MeasureGroup{{Name: "probe", TrackIndices: []int{track}}}})
 	if err != nil {
 		t.Fatalf("second measureMixTool() error = %v", err)
@@ -327,12 +338,12 @@ func TestLiveMeasureMix(t *testing.T) {
 	}
 
 	// The tool tidies up after itself.
-	names, _ := client.Query("/live/song/get/track_names")
-	for i, name := range toStringSlice(names) {
+	names, _ := client.TrackNames(ctx)
+	for i, name := range names {
 		if name != measureTrackName {
 			continue
 		}
-		slots, err := occupiedSlots(client, i)
+		slots, err := client.TrackClipSlotHasClip(ctx, i)
 		if err != nil {
 			t.Fatal(err)
 		}

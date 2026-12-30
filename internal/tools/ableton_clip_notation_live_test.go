@@ -1,14 +1,16 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/notation"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
 // This is the acceptance test for clip notation against a running Ableton Live.
@@ -28,6 +30,7 @@ import (
 // it) before running these, or the connection fails with "address already in
 // use".
 func TestLiveClipNotationRoundTrip(t *testing.T) {
+	ctx := context.Background()
 	client, track, slot := liveTestTarget(t)
 
 	input := ClipWriteInput{
@@ -43,12 +46,12 @@ func TestLiveClipNotationRoundTrip(t *testing.T) {
 		Rev: "",
 	}
 
-	created, err := writeClipNotation(client, input)
+	created, err := writeClipNotation(ctx, client, input)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	defer func() {
-		if err := client.Send("/live/clip_slot/delete_clip", int32(track), int32(slot)); err != nil {
+		if err := client.DeleteClip(ctx, track, slot); err != nil {
 			t.Logf("WARN could not remove the probe clip at [%d,%d]: %v", track, slot, err)
 		}
 	}()
@@ -62,7 +65,7 @@ func TestLiveClipNotationRoundTrip(t *testing.T) {
 	// Reading it back has to produce the same notation that was written, not just
 	// notes that compare equal. If the text differs, the rev would drift and every
 	// later write would be refused.
-	read, err := readClipNotation(client, ClipReadInput{TrackIndex: track, ClipIndex: slot})
+	read, err := readClipNotation(ctx, client, ClipReadInput{TrackIndex: track, ClipIndex: slot})
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -75,7 +78,7 @@ func TestLiveClipNotationRoundTrip(t *testing.T) {
 
 	// An edit on top of the current rev has to go through and verify.
 	edited := strings.TrimSuffix(read.Notation, "\n") + "\n  4:3 G4 1/8 v80\n"
-	after, err := writeClipNotation(client, ClipWriteInput{
+	after, err := writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: track, ClipIndex: slot, Notation: edited, Rev: read.Rev,
 	})
 	if err != nil {
@@ -90,7 +93,7 @@ func TestLiveClipNotationRoundTrip(t *testing.T) {
 
 	// Writing again with the rev from before the edit stands in for someone having
 	// moved notes in Live. This is the safety net the whole design rests on.
-	_, err = writeClipNotation(client, ClipWriteInput{
+	_, err = writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: track, ClipIndex: slot, Notation: edited, Rev: read.Rev,
 	})
 	assertActionable(t, err, "rev_mismatch")
@@ -102,6 +105,7 @@ func TestLiveClipNotationRoundTrip(t *testing.T) {
 // applies Live's rule first, so what gets asked for is what gets stored and the
 // verification comes back clean with the shortening reported.
 func TestLiveClipNotationHumanizedHatsVerify(t *testing.T) {
+	ctx := context.Background()
 	client, track, slot := liveTestTarget(t)
 
 	text := "clip \"Drill Hats\" bars=1 sig=4/4\n\n" +
@@ -127,14 +131,14 @@ func TestLiveClipNotationHumanizedHatsVerify(t *testing.T) {
 		"  1:4.666667 F#1 0.166667 v82\n" +
 		"  1:4.833333 F#1 0.166667 v70\n"
 
-	out, err := writeClipNotation(client, ClipWriteInput{
+	out, err := writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: track, ClipIndex: slot, Notation: text, Rev: "",
 	})
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	defer func() {
-		if err := client.Send("/live/clip_slot/delete_clip", int32(track), int32(slot)); err != nil {
+		if err := client.DeleteClip(ctx, track, slot); err != nil {
 			t.Logf("WARN could not remove the probe clip at [%d,%d]: %v", track, slot, err)
 		}
 	}()
@@ -155,6 +159,7 @@ func TestLiveClipNotationHumanizedHatsVerify(t *testing.T) {
 // TestLiveClipNotationToleranceHolds writes positions far into a long clip, where
 // float32 rounding is largest, and checks the tolerance still calls them equal.
 func TestLiveClipNotationToleranceHolds(t *testing.T) {
+	ctx := context.Background()
 	client, track, slot := liveTestTarget(t)
 
 	text := "clip \"Far Probe\" bars=128 sig=4/4\n\n" +
@@ -163,14 +168,14 @@ func TestLiveClipNotationToleranceHolds(t *testing.T) {
 		"  64:1.0625 E3 1/8 v100\n" +
 		"  128:3.7519 F3 1.9377 v100\n"
 
-	out, err := writeClipNotation(client, ClipWriteInput{
+	out, err := writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: track, ClipIndex: slot, Notation: text, Rev: "",
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	defer func() {
-		if err := client.Send("/live/clip_slot/delete_clip", int32(track), int32(slot)); err != nil {
+		if err := client.DeleteClip(ctx, track, slot); err != nil {
 			t.Logf("WARN could not remove the probe clip at [%d,%d]: %v", track, slot, err)
 		}
 	}()
@@ -180,7 +185,7 @@ func TestLiveClipNotationToleranceHolds(t *testing.T) {
 }
 
 // liveTestTarget connects to Live and returns an empty slot to work in.
-func liveTestTarget(t *testing.T) (*abletonosc.Client, int, int) {
+func liveTestTarget(t *testing.T) (*live.Client, int, int) {
 	t.Helper()
 	if os.Getenv("ABLETON_LIVE_TEST") == "" {
 		t.Skip("set ABLETON_LIVE_TEST=1 with Ableton Live running to exercise the real round trip")
@@ -189,7 +194,7 @@ func liveTestTarget(t *testing.T) (*abletonosc.Client, int, int) {
 	track := liveTestEnvInt(t, "ABLETON_LIVE_TEST_TRACK", 0)
 	slot := liveTestEnvInt(t, "ABLETON_LIVE_TEST_SLOT", 7)
 
-	client, err := abletonosc.NewClient("127.0.0.1", 11000, 11001, 2*time.Second)
+	oscClient, err := osc.NewClient("127.0.0.1", 11000, 11001, 2*time.Second)
 	if err != nil {
 		if strings.Contains(err.Error(), "address already in use") {
 			t.Fatalf("cannot bind the reply port 11001: %v\n"+
@@ -199,9 +204,10 @@ func liveTestTarget(t *testing.T) (*abletonosc.Client, int, int) {
 		}
 		t.Fatalf("connect to AbletonOSC: %v", err)
 	}
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = oscClient.Close() })
+	client := live.New(oscClient)
 
-	has, err := queryBool(client, "/live/clip_slot/get/has_clip", int32(track), int32(slot))
+	has, err := client.SlotHasClip(context.Background(), track, slot)
 	if err != nil {
 		t.Fatalf("check slot [%d,%d]: %v", track, slot, err)
 	}

@@ -58,8 +58,8 @@ func initServer(t *testing.T, s *server.MCPServer) {
 	}
 }
 
-func TestNewToolHandlerReturnsJSON(t *testing.T) {
-	tl := NewTool(Spec[probeInput, probeOutput]{
+func TestMustNewToolHandlerReturnsJSON(t *testing.T) {
+	tl := MustNewTool(Spec[probeInput, probeOutput]{
 		Name:        "probe_double",
 		Description: "double a value",
 		Annotations: ReadOnly(),
@@ -89,11 +89,25 @@ func TestNewToolHandlerReturnsJSON(t *testing.T) {
 	}
 }
 
-func TestNewToolHandlerPropagatesContext(t *testing.T) {
+func TestNewToolReturnsErrorOnInvalidSchema(t *testing.T) {
+	type badInput struct {
+		X int `json:"x" schema:"bogus=1"`
+	}
+	if _, err := NewTool(Spec[badInput, probeOutput]{
+		Name:        "bad_tool",
+		Description: "invalid schema tag",
+		Annotations: ReadOnly(),
+		Handler:     func(context.Context, badInput) (probeOutput, error) { return probeOutput{}, nil },
+	}); err == nil {
+		t.Fatal("expected error from NewTool on invalid schema tag")
+	}
+}
+
+func TestMustNewToolHandlerPropagatesContext(t *testing.T) {
 	type ctxKey struct{}
 	var seen string
 
-	tl := NewTool(Spec[struct{}, probeOutput]{
+	tl := MustNewTool(Spec[struct{}, probeOutput]{
 		Name:        "probe_ctx",
 		Description: "reads context value",
 		Annotations: ReadOnly(),
@@ -119,8 +133,8 @@ func TestNewToolHandlerPropagatesContext(t *testing.T) {
 	}
 }
 
-func TestNewToolHandlerReportsPlainErrors(t *testing.T) {
-	tl := NewTool(Spec[probeInput, probeOutput]{
+func TestMustNewToolHandlerReportsPlainErrors(t *testing.T) {
+	tl := MustNewTool(Spec[probeInput, probeOutput]{
 		Name:        "probe_fail",
 		Description: "always fails",
 		Annotations: ReadOnly(),
@@ -145,7 +159,7 @@ func TestNewToolHandlerReportsPlainErrors(t *testing.T) {
 	}
 }
 
-func TestNewToolHandlerMapsStructuredErrorViaErrorsAs(t *testing.T) {
+func TestMustNewToolHandlerMapsStructuredErrorViaErrorsAs(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
@@ -170,7 +184,7 @@ func TestNewToolHandlerMapsStructuredErrorViaErrorsAs(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tl := NewTool(Spec[probeInput, probeOutput]{
+			tl := MustNewTool(Spec[probeInput, probeOutput]{
 				Name:        "probe_actionable",
 				Description: "returns actionable error",
 				Annotations: ReadOnly(),
@@ -205,7 +219,7 @@ func TestNewToolHandlerMapsStructuredErrorViaErrorsAs(t *testing.T) {
 func TestToolCallRunsInsideCallScopeMiddleware(t *testing.T) {
 	var scopeOpen, ranInsideScope, scopeClosed bool
 
-	tl := NewTool(Spec[probeInput, probeOutput]{
+	tl := MustNewTool(Spec[probeInput, probeOutput]{
 		Name:        "probe_scope",
 		Description: "reports whether the call scope is open",
 		Annotations: ReadOnly(),
@@ -242,7 +256,7 @@ func TestToolCallRunsInsideCallScopeMiddleware(t *testing.T) {
 func TestCallScopeClosesOnErrorAndMiddlewareChains(t *testing.T) {
 	var order []string
 
-	tl := NewTool(Spec[probeInput, probeOutput]{
+	tl := MustNewTool(Spec[probeInput, probeOutput]{
 		Name:        "probe_order",
 		Description: "fails after recording order",
 		Annotations: ReadOnly(),
@@ -288,43 +302,21 @@ func TestCallScopeClosesOnErrorAndMiddlewareChains(t *testing.T) {
 	}
 }
 
-func TestRegisterDirectlyAndSkipsDuplicates(t *testing.T) {
-	s := server.NewMCPServer("test", "0.0.1", server.WithToolCapabilities(false))
-	Register(s, Spec[probeInput, probeOutput]{
-		Name:        "direct_tool",
-		Description: "registered directly",
-		Annotations: Idempotent().WithTitle("Direct Tool"),
-		Handler: func(ctx context.Context, in probeInput) (probeOutput, error) {
-			return probeOutput{Doubled: in.Value * 2}, nil
-		},
-	})
-	initServer(t, s)
-
+func TestNewSkipsDuplicateTools(t *testing.T) {
 	listBody := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
-	raw, err := json.Marshal(s.HandleMessage(context.Background(), listBody))
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
 	var env struct {
 		Result struct {
 			Tools []map[string]any `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if len(env.Result.Tools) != 1 || env.Result.Tools[0]["name"] != "direct_tool" {
-		t.Fatalf("unexpected tools/list: %s", string(raw))
-	}
 
-	// Duplicate tools passed to New are skipped cleanly.
-	dupA := NewTool(Spec[struct{}, probeOutput]{
+	dupA := MustNewTool(Spec[struct{}, probeOutput]{
 		Name:        "dup_tool",
 		Description: "first",
 		Annotations: ReadOnly(),
 		Handler:     func(ctx context.Context, _ struct{}) (probeOutput, error) { return probeOutput{Label: "first"}, nil },
 	})
-	dupB := NewTool(Spec[struct{}, probeOutput]{
+	dupB := MustNewTool(Spec[struct{}, probeOutput]{
 		Name:        "dup_tool",
 		Description: "second",
 		Annotations: ReadOnly(),

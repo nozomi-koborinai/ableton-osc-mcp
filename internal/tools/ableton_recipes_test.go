@@ -1,43 +1,43 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type recipeCall struct {
-	method  string
-	address string
-	args    []interface{}
+	method      string
+	address     string
+	args        []any
+	hasDeadline bool
 }
 
 type recipeClientStub struct {
 	calls   []recipeCall
-	queries map[string][]interface{}
+	queries map[string][]any
 	sendErr map[string]error
 }
 
-func (s *recipeClientStub) Send(address string, args ...interface{}) error {
-	s.calls = append(s.calls, recipeCall{method: "Send", address: address, args: append([]interface{}{}, args...)})
+func (s *recipeClientStub) Send(_ context.Context, address string, args ...any) error {
+	s.calls = append(s.calls, recipeCall{method: "Send", address: address, args: append([]any{}, args...)})
 	if err, ok := s.sendErr[address]; ok {
 		return err
 	}
 	return nil
 }
 
-func (s *recipeClientStub) Query(address string, args ...interface{}) ([]interface{}, error) {
-	s.calls = append(s.calls, recipeCall{method: "Query", address: address, args: append([]interface{}{}, args...)})
-	res, ok := s.queries[address]
-	if !ok {
-		return nil, errors.New("unexpected query: " + address)
-	}
-	return res, nil
-}
-
-func (s *recipeClientStub) QueryWithTimeout(_ time.Duration, address string, args ...interface{}) ([]interface{}, error) {
-	s.calls = append(s.calls, recipeCall{method: "QueryWithTimeout", address: address, args: append([]interface{}{}, args...)})
+func (s *recipeClientStub) Query(ctx context.Context, address string, args ...any) ([]any, error) {
+	_, hasDeadline := ctx.Deadline()
+	s.calls = append(s.calls, recipeCall{
+		method:      "Query",
+		address:     address,
+		args:        append([]any{}, args...),
+		hasDeadline: hasDeadline,
+	})
 	res, ok := s.queries[address]
 	if !ok {
 		return nil, errors.New("unexpected query: " + address)
@@ -102,15 +102,15 @@ func TestBuildDrumPattern(t *testing.T) {
 func TestSetupDrumTrackByKitName(t *testing.T) {
 	t.Parallel()
 
-	client := &recipeClientStub{
-		queries: map[string][]interface{}{
+	stub := &recipeClientStub{
+		queries: map[string][]any{
 			"/live/song/get/num_tracks":     {int32(3)},
 			"/live/track/load/browser_item": {int32(2), "loaded", "Street Kit", int32(0), int32(1)},
 			"/live/clip_slot/get/has_clip":  {int32(2), int32(0), int32(1)},
 		},
 	}
 
-	got, err := setupDrumTrack(client, SetupDrumTrackInput{
+	got, err := setupDrumTrack(context.Background(), live.New(stub), SetupDrumTrackInput{
 		KitName: "Street Kit",
 		Pattern: "kick_only",
 		Fire:    true,
@@ -134,16 +134,16 @@ func TestSetupDrumTrackByKitName(t *testing.T) {
 		t.Error("Fired = false, want true")
 	}
 
-	if !hasCall(client.calls, "Send", "/live/song/create_midi_track") {
+	if !hasCall(stub.calls, "Send", "/live/song/create_midi_track") {
 		t.Error("expected create_midi_track")
 	}
-	if !hasCall(client.calls, "Query", "/live/track/load/browser_item") {
+	if !hasCall(stub.calls, "Query", "/live/track/load/browser_item") {
 		t.Error("expected load/browser_item")
 	}
-	if !hasCall(client.calls, "Send", "/live/clip/add/notes") {
+	if !hasCall(stub.calls, "Send", "/live/clip/add/notes") {
 		t.Error("expected add/notes")
 	}
-	if !hasCall(client.calls, "Send", "/live/clip_slot/fire") {
+	if !hasCall(stub.calls, "Send", "/live/clip_slot/fire") {
 		t.Error("expected fire")
 	}
 }
@@ -151,15 +151,15 @@ func TestSetupDrumTrackByKitName(t *testing.T) {
 func TestSetupDrumTrackByPath(t *testing.T) {
 	t.Parallel()
 
-	client := &recipeClientStub{
-		queries: map[string][]interface{}{
+	stub := &recipeClientStub{
+		queries: map[string][]any{
 			"/live/song/get/num_tracks":    {int32(1)},
 			"/live/browser/load_at_path":   {int32(0), "loaded", "Core Kit", int32(0), int32(1)},
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), int32(1)},
 		},
 	}
 	clipIndex := 1
-	got, err := setupDrumTrack(client, SetupDrumTrackInput{
+	got, err := setupDrumTrack(context.Background(), live.New(stub), SetupDrumTrackInput{
 		RootName:    "Drums",
 		PathParts:   []string{"Kits"},
 		ItemName:    "Core Kit",
@@ -177,10 +177,16 @@ func TestSetupDrumTrackByPath(t *testing.T) {
 	if got.ClipIndex != 1 {
 		t.Errorf("ClipIndex = %d, want 1", got.ClipIndex)
 	}
-	if !hasCall(client.calls, "QueryWithTimeout", "/live/browser/load_at_path") {
-		t.Error("expected load_at_path")
+	foundLoadAtPath := false
+	for _, c := range stub.calls {
+		if c.method == "Query" && c.address == "/live/browser/load_at_path" && c.hasDeadline {
+			foundLoadAtPath = true
+		}
 	}
-	if hasCall(client.calls, "Send", "/live/clip_slot/fire") {
+	if !foundLoadAtPath {
+		t.Error("expected load_at_path query with timeout deadline")
+	}
+	if hasCall(stub.calls, "Send", "/live/clip_slot/fire") {
 		t.Error("did not expect fire")
 	}
 }
@@ -188,12 +194,12 @@ func TestSetupDrumTrackByPath(t *testing.T) {
 func TestSetupDrumTrackValidation(t *testing.T) {
 	t.Parallel()
 
-	_, err := setupDrumTrack(&recipeClientStub{}, SetupDrumTrackInput{})
+	_, err := setupDrumTrack(context.Background(), live.New(&recipeClientStub{}), SetupDrumTrackInput{})
 	if err == nil || !strings.Contains(err.Error(), "either kit_name or root_name") {
 		t.Fatalf("setupDrumTrack() error = %v, want mutual exclusion error", err)
 	}
 
-	_, err = setupDrumTrack(&recipeClientStub{}, SetupDrumTrackInput{
+	_, err = setupDrumTrack(context.Background(), live.New(&recipeClientStub{}), SetupDrumTrackInput{
 		KitName:  "Street Kit",
 		RootName: "Drums",
 		ItemName: "Street Kit",

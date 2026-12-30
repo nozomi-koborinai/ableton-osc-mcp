@@ -1,14 +1,17 @@
 package tools
 
 import (
+	"context"
 	"reflect"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestParseTrackDataBlock(t *testing.T) {
 	// 2 tracks, 2 scenes:
 	// per track: name, mute, solo, playing, has0, has1
-	values := []interface{}{
+	values := []any{
 		"Drums", true, false, int32(0), true, false,
 		"Bass", false, true, int32(-1), true, true,
 	}
@@ -31,25 +34,25 @@ func TestParseTrackDataBlock(t *testing.T) {
 }
 
 func TestParseTrackDataBlockTooShort(t *testing.T) {
-	if _, err := parseTrackDataBlock([]interface{}{"Drums"}, 2, 2); err == nil {
+	if _, err := parseTrackDataBlock([]any{"Drums"}, 2, 2); err == nil {
 		t.Fatal("expected error for short payload")
 	}
 }
 
 func TestGetSoundingSnapshot(t *testing.T) {
-	client := snapshotQuerierStub{results: map[string]snapshotQueryResult{
-		"/live/song/get/tempo":       {values: []interface{}{float32(90)}},
-		"/live/song/get/is_playing":  {values: []interface{}{false}},
-		"/live/song/get/num_tracks":  {values: []interface{}{int32(1)}},
-		"/live/song/get/num_scenes":  {values: []interface{}{int32(1)}},
-		"/live/song/get/scenes/name": {values: []interface{}{"Intro"}},
-		"/live/song/get/track_data": {values: []interface{}{
+	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
+		"/live/song/get/tempo":       {values: []any{float32(90)}},
+		"/live/song/get/is_playing":  {values: []any{false}},
+		"/live/song/get/num_tracks":  {values: []any{int32(1)}},
+		"/live/song/get/num_scenes":  {values: []any{int32(1)}},
+		"/live/song/get/scenes/name": {values: []any{"Intro"}},
+		"/live/song/get/track_data": {values: []any{
 			"Drums", false, false, int32(-1), true,
 		}},
-		"/live/track/get/devices/name":       {values: []interface{}{int32(0), "Boom Bap Kit"}},
-		"/live/track/get/devices/class_name": {values: []interface{}{int32(0), "DrumGroupDevice"}},
+		"/live/track/get/devices/name":       {values: []any{int32(0), "Boom Bap Kit"}},
+		"/live/track/get/devices/class_name": {values: []any{int32(0), "DrumGroupDevice"}},
 	}}
-	got, err := getSoundingSnapshot(client)
+	got, err := getSoundingSnapshot(context.Background(), live.New(stub))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

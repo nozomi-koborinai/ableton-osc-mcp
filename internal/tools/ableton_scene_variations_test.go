@@ -1,26 +1,29 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type sceneVariationCall struct {
 	address string
-	args    []interface{}
+	args    []any
 }
 
 type sceneVariationStub struct {
-	queries map[string][][]interface{}
+	queries map[string][][]any
 	queryAt map[string]int
 	calls   []sceneVariationCall
 	sendErr map[string]error
 }
 
-func (s *sceneVariationStub) Query(address string, args ...interface{}) ([]interface{}, error) {
-	s.calls = append(s.calls, sceneVariationCall{address: "Query:" + address, args: append([]interface{}{}, args...)})
+func (s *sceneVariationStub) Query(_ context.Context, address string, args ...any) ([]any, error) {
+	s.calls = append(s.calls, sceneVariationCall{address: "Query:" + address, args: append([]any{}, args...)})
 	sequence, ok := s.queries[address]
 	if !ok {
 		return nil, errors.New("unexpected query: " + address)
@@ -33,8 +36,8 @@ func (s *sceneVariationStub) Query(address string, args ...interface{}) ([]inter
 	return sequence[index], nil
 }
 
-func (s *sceneVariationStub) Send(address string, args ...interface{}) error {
-	s.calls = append(s.calls, sceneVariationCall{address: "Send:" + address, args: append([]interface{}{}, args...)})
+func (s *sceneVariationStub) Send(_ context.Context, address string, args ...any) error {
+	s.calls = append(s.calls, sceneVariationCall{address: "Send:" + address, args: append([]any{}, args...)})
 	return s.sendErr[address]
 }
 
@@ -61,8 +64,8 @@ func TestShiftNoteVelocities(t *testing.T) {
 func TestCreateSceneEnergyVariation(t *testing.T) {
 	t.Parallel()
 
-	client := &sceneVariationStub{
-		queries: map[string][][]interface{}{
+	stub := &sceneVariationStub{
+		queries: map[string][][]any{
 			"/live/song/get/num_scenes": {
 				{int32(3)},
 				{int32(4)},
@@ -80,7 +83,7 @@ func TestCreateSceneEnergyVariation(t *testing.T) {
 		queryAt: map[string]int{},
 	}
 
-	got, err := createSceneEnergyVariation(client, CreateSceneEnergyVariationInput{
+	got, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
 		SourceSceneIndex: 1,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
@@ -92,13 +95,13 @@ func TestCreateSceneEnergyVariation(t *testing.T) {
 	if got.TargetSceneIndex != 2 || got.NotesChanged != 1 || !got.Fired {
 		t.Errorf("result = %#v", got)
 	}
-	if !hasSceneVariationSend(client.calls, "/live/song/duplicate_scene") {
+	if !hasSceneVariationSend(stub.calls, "/live/song/duplicate_scene") {
 		t.Error("expected scene duplication")
 	}
-	if !hasSceneVariationSend(client.calls, "/live/scene/set/name") {
+	if !hasSceneVariationSend(stub.calls, "/live/scene/set/name") {
 		t.Error("expected scene name")
 	}
-	if !hasSceneVariationSend(client.calls, "/live/scene/fire") {
+	if !hasSceneVariationSend(stub.calls, "/live/scene/fire") {
 		t.Error("expected target scene fire")
 	}
 }
@@ -106,8 +109,8 @@ func TestCreateSceneEnergyVariation(t *testing.T) {
 func TestCreateSceneEnergyVariationSkipsEmptyTrack(t *testing.T) {
 	t.Parallel()
 
-	client := &sceneVariationStub{
-		queries: map[string][][]interface{}{
+	stub := &sceneVariationStub{
+		queries: map[string][][]any{
 			"/live/song/get/num_scenes": {
 				{int32(3)},
 			},
@@ -117,7 +120,7 @@ func TestCreateSceneEnergyVariationSkipsEmptyTrack(t *testing.T) {
 		},
 		queryAt: map[string]int{},
 	}
-	_, err := createSceneEnergyVariation(client, CreateSceneEnergyVariationInput{
+	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
 		SourceSceneIndex: 1,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
@@ -125,7 +128,7 @@ func TestCreateSceneEnergyVariationSkipsEmptyTrack(t *testing.T) {
 	if err == nil {
 		t.Fatal("createSceneEnergyVariation() error = nil, want no-MIDI error")
 	}
-	if hasSceneVariationSend(client.calls, "/live/song/duplicate_scene") {
+	if hasSceneVariationSend(stub.calls, "/live/song/duplicate_scene") {
 		t.Error("must not duplicate a scene when no MIDI notes can change")
 	}
 }
@@ -133,8 +136,8 @@ func TestCreateSceneEnergyVariationSkipsEmptyTrack(t *testing.T) {
 func TestCreateSceneEnergyVariationRemovesDuplicateOnFailure(t *testing.T) {
 	t.Parallel()
 
-	client := &sceneVariationStub{
-		queries: map[string][][]interface{}{
+	stub := &sceneVariationStub{
+		queries: map[string][][]any{
 			"/live/song/get/num_scenes": {
 				{int32(2)},
 				{int32(3)},
@@ -154,7 +157,7 @@ func TestCreateSceneEnergyVariationRemovesDuplicateOnFailure(t *testing.T) {
 			"/live/scene/set/name": errors.New("set name failed"),
 		},
 	}
-	_, err := createSceneEnergyVariation(client, CreateSceneEnergyVariationInput{
+	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
 		SourceSceneIndex: 0,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
@@ -162,7 +165,7 @@ func TestCreateSceneEnergyVariationRemovesDuplicateOnFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("createSceneEnergyVariation() error = nil, want error")
 	}
-	if !hasSceneVariationSend(client.calls, "/live/song/delete_scene") {
+	if !hasSceneVariationSend(stub.calls, "/live/song/delete_scene") {
 		t.Error("expected duplicated scene cleanup")
 	}
 }
@@ -170,8 +173,8 @@ func TestCreateSceneEnergyVariationRemovesDuplicateOnFailure(t *testing.T) {
 func TestCreateSceneEnergyVariationKeepsSceneWhenFireFails(t *testing.T) {
 	t.Parallel()
 
-	client := &sceneVariationStub{
-		queries: map[string][][]interface{}{
+	stub := &sceneVariationStub{
+		queries: map[string][][]any{
 			"/live/song/get/num_scenes": {
 				{int32(2)},
 				{int32(3)},
@@ -191,7 +194,7 @@ func TestCreateSceneEnergyVariationKeepsSceneWhenFireFails(t *testing.T) {
 			"/live/scene/fire": errors.New("fire failed"),
 		},
 	}
-	_, err := createSceneEnergyVariation(client, CreateSceneEnergyVariationInput{
+	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
 		SourceSceneIndex: 0,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
@@ -200,10 +203,10 @@ func TestCreateSceneEnergyVariationKeepsSceneWhenFireFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("createSceneEnergyVariation() error = nil, want fire error")
 	}
-	if !hasSceneVariationSend(client.calls, "/live/song/duplicate_scene") {
+	if !hasSceneVariationSend(stub.calls, "/live/song/duplicate_scene") {
 		t.Error("expected scene duplication before fire")
 	}
-	if hasSceneVariationSend(client.calls, "/live/song/delete_scene") {
+	if hasSceneVariationSend(stub.calls, "/live/song/delete_scene") {
 		t.Error("fire failure must not delete a completed variation scene")
 	}
 	if !strings.Contains(err.Error(), "fire target scene 1 failed") || !strings.Contains(err.Error(), "variation scene kept") {

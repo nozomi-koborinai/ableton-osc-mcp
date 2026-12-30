@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -27,42 +27,37 @@ type RestoreMixSnapshotInput struct {
 	Tracks []MixTrackLevel `json:"tracks" jsonschema:"Snapshot tracks returned by ableton_capture_mix_snapshot"`
 }
 
-type mixABClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-func NewAbletonCaptureMixSnapshot(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[MixSnapshotInput, MixSnapshotOutput]{
+func newAbletonCaptureMixSnapshot(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[MixSnapshotInput, MixSnapshotOutput]{
 		Name:        "ableton_capture_mix_snapshot",
 		Description: "Ableton Live: capture current track volumes (raw, and in dB as Live displays them) as a snapshot to come back to with ableton_restore_mix_snapshot. Not needed around ableton_audition, which puts faders back by itself",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, input MixSnapshotInput) (MixSnapshotOutput, error) {
-			return captureMixSnapshot(client, input.TrackIndices)
+			return captureMixSnapshot(ctx, client, input.TrackIndices)
 		},
 	})
 }
 
-func NewAbletonRestoreMixSnapshot(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[RestoreMixSnapshotInput, MixSnapshotOutput]{
+func newAbletonRestoreMixSnapshot(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[RestoreMixSnapshotInput, MixSnapshotOutput]{
 		Name:        "ableton_restore_mix_snapshot",
 		Description: "Ableton Live: restore track volumes from a snapshot taken with ableton_capture_mix_snapshot",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, input RestoreMixSnapshotInput) (MixSnapshotOutput, error) {
-			return restoreMixSnapshot(client, input.Tracks)
+			return restoreMixSnapshot(ctx, client, input.Tracks)
 		},
 	})
 }
 
-func captureMixSnapshot(client mixABClient, requested []int) (MixSnapshotOutput, error) {
-	indices, err := resolveMixTracks(client, requested)
+func captureMixSnapshot(ctx context.Context, client *live.Client, requested []int) (MixSnapshotOutput, error) {
+	indices, err := resolveMixTracks(ctx, client, requested)
 	if err != nil {
 		return MixSnapshotOutput{}, err
 	}
-	return captureMixTracks(client, indices)
+	return captureMixTracks(ctx, client, indices)
 }
 
-func restoreMixSnapshot(client mixABClient, tracks []MixTrackLevel) (MixSnapshotOutput, error) {
+func restoreMixSnapshot(ctx context.Context, client *live.Client, tracks []MixTrackLevel) (MixSnapshotOutput, error) {
 	if err := validateMixTracks(tracks); err != nil {
 		return MixSnapshotOutput{}, err
 	}
@@ -70,17 +65,17 @@ func restoreMixSnapshot(client mixABClient, tracks []MixTrackLevel) (MixSnapshot
 	for _, track := range tracks {
 		indices = append(indices, track.TrackIndex)
 	}
-	before, err := captureMixTracks(client, indices)
+	before, err := captureMixTracks(ctx, client, indices)
 	if err != nil {
 		return MixSnapshotOutput{}, err
 	}
-	if err := setMixTracksTransactionally(client, before.Tracks, tracks); err != nil {
+	if err := setMixTracksTransactionally(ctx, client, before.Tracks, tracks); err != nil {
 		return MixSnapshotOutput{}, err
 	}
 	return MixSnapshotOutput{Tracks: copyMixTracks(tracks)}, nil
 }
 
-func resolveMixTracks(client mixABClient, requested []int) ([]int, error) {
+func resolveMixTracks(ctx context.Context, client *live.Client, requested []int) ([]int, error) {
 	if len(requested) > 0 {
 		seen := make(map[int]bool, len(requested))
 		indices := make([]int, 0, len(requested))
@@ -97,37 +92,37 @@ func resolveMixTracks(client mixABClient, requested []int) ([]int, error) {
 		return indices, nil
 	}
 
-	namesRes, err := client.Query("/live/song/get/track_names")
+	names, err := client.TrackNames(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list tracks: %w", err)
 	}
-	if len(namesRes) == 0 {
+	if len(names) == 0 {
 		return nil, errors.New("no tracks available")
 	}
-	indices := make([]int, len(namesRes))
-	for i := range namesRes {
+	indices := make([]int, len(names))
+	for i := range names {
 		indices[i] = i
 	}
 	return indices, nil
 }
 
-func captureMixTracks(client mixABClient, indices []int) (MixSnapshotOutput, error) {
+func captureMixTracks(ctx context.Context, client *live.Client, indices []int) (MixSnapshotOutput, error) {
 	tracks := make([]MixTrackLevel, 0, len(indices))
 	for _, index := range indices {
-		volume, err := queryMixTrackVolume(client, index)
+		volume, err := client.TrackVolumeRaw(ctx, index)
 		if err != nil {
-			return MixSnapshotOutput{}, fmt.Errorf("track %d: %w", index, err)
+			return MixSnapshotOutput{}, fmt.Errorf("track %d: get volume: %w", index, err)
 		}
 		tracks = append(tracks, MixTrackLevel{TrackIndex: index, Volume: volume})
 	}
-	fillVolumeDB(client, tracks)
+	fillVolumeDB(ctx, client, tracks)
 	return MixSnapshotOutput{Tracks: tracks}, nil
 }
 
 // fillVolumeDB adds the displayed level to each track. It is a bonus: on an
 // old patch, or if the reply is odd, the snapshot simply goes without it.
-func fillVolumeDB(client oscQuerier, tracks []MixTrackLevel) {
-	levels, err := queryTrackVolumesDB(client)
+func fillVolumeDB(ctx context.Context, client *live.Client, tracks []MixTrackLevel) {
+	levels, err := queryTrackVolumesDB(ctx, client)
 	if err != nil {
 		return
 	}
@@ -138,18 +133,7 @@ func fillVolumeDB(client oscQuerier, tracks []MixTrackLevel) {
 	}
 }
 
-func queryMixTrackVolume(client mixABClient, trackIndex int) (float64, error) {
-	res, err := client.Query("/live/track/get/volume", int32(trackIndex))
-	if err != nil {
-		return 0, fmt.Errorf("get volume: %w", err)
-	}
-	if err := ensureResponseLen(res, 2); err != nil {
-		return 0, fmt.Errorf("get volume: %w", err)
-	}
-	return abletonosc.AsFloat64(res[1])
-}
-
-func setMixTracksTransactionally(client mixABClient, before, target []MixTrackLevel) error {
+func setMixTracksTransactionally(ctx context.Context, client *live.Client, before, target []MixTrackLevel) error {
 	if len(before) != len(target) {
 		return errors.New("mix snapshot lengths differ")
 	}
@@ -158,10 +142,10 @@ func setMixTracksTransactionally(client mixABClient, before, target []MixTrackLe
 		if before[i].TrackIndex != track.TrackIndex {
 			return errors.New("mix snapshot track indices differ")
 		}
-		if err := client.Send("/live/track/set/volume", int32(track.TrackIndex), float32(track.Volume)); err != nil {
+		if err := client.SetTrackVolumeRaw(ctx, track.TrackIndex, track.Volume); err != nil {
 			for j := len(changed) - 1; j >= 0; j-- {
 				original := before[j]
-				_ = client.Send("/live/track/set/volume", int32(original.TrackIndex), float32(original.Volume))
+				_ = client.SetTrackVolumeRaw(ctx, original.TrackIndex, original.Volume)
 			}
 			return fmt.Errorf("set track %d volume: %w", track.TrackIndex, err)
 		}

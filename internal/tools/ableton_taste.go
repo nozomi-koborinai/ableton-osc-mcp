@@ -68,7 +68,7 @@ type AuditionChoiceOutput struct {
 
 const recentAuditionChoices = 10
 
-type tasteStore interface {
+type TasteStore interface {
 	Record(preference taste.Preference) (taste.Profile, error)
 	RecordAuditionChoice(choice taste.AuditionChoice) (taste.Profile, error)
 	Load() (taste.Profile, error)
@@ -77,8 +77,8 @@ type tasteStore interface {
 
 var tasteInstrumentOrder = []string{"bass", "drum", "fx", "mix", "scene"}
 
-func NewAbletonRecordVariationPreference(store tasteStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[RecordVariationPreferenceInput, TasteProfileOutput]{
+func newAbletonRecordVariationPreference(store TasteStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[RecordVariationPreferenceInput, TasteProfileOutput]{
 		Name:        "ableton_record_variation_preference",
 		Description: "Ableton Live: record which side won (drum, bass, scene, mix, or fx), after the listener has actually heard an A/B comparison and said which they prefer. Never call this on your own — it writes to the taste profile on disk. Nothing to record until a preference has been stated.",
 		Annotations: mcpserver.Idempotent(),
@@ -103,8 +103,8 @@ func NewAbletonRecordVariationPreference(store tasteStore) mcpserver.Tool {
 	})
 }
 
-func NewAbletonRecordAuditionChoice(store tasteStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[RecordAuditionChoiceInput, TasteProfileOutput]{
+func newAbletonRecordAuditionChoice(store TasteStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[RecordAuditionChoiceInput, TasteProfileOutput]{
 		Name:        "ableton_record_audition_choice",
 		Description: "Ableton Live: keep what the listener picked in an ableton_audition — the topic, every variant they heard, the label they chose and their own words. Never call this on your own: it writes to the taste profile on disk, and there is nothing to record until the listener has named a choice. Not for ableton_compare_ab_variation (ableton_record_variation_preference keeps those).",
 		Annotations: mcpserver.Mutation(),
@@ -114,7 +114,7 @@ func NewAbletonRecordAuditionChoice(store tasteStore) mcpserver.Tool {
 	})
 }
 
-func recordAuditionChoice(store tasteStore, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
+func recordAuditionChoice(store TasteStore, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
 	choice, err := validateAuditionChoice(input)
 	if err != nil {
 		return TasteProfileOutput{}, err
@@ -187,8 +187,8 @@ func auditionChoiceOutput(choice taste.AuditionChoice) AuditionChoiceOutput {
 	return out
 }
 
-func NewAbletonGetTasteProfile(store tasteStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, TasteProfileOutput]{
+func newAbletonGetTasteProfile(store TasteStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, TasteProfileOutput]{
 		Name:        "ableton_get_taste_profile",
 		Description: "Ableton Live: summarize saved A/B preferences, list the last audition choices, and suggest the next comparison. Use when the listener asks what to try next; not needed when they have already said what to compare.",
 		Annotations: mcpserver.ReadOnly(),

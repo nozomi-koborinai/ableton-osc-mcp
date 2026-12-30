@@ -62,8 +62,8 @@ type AnalyzeLocalAudioOutput struct {
 	NextStep          string                         `json:"next_step"`
 }
 
-func NewAbletonAnalyzeLocalAudio(store referenceStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[AnalyzeLocalAudioInput, AnalyzeLocalAudioOutput]{
+func newAbletonAnalyzeLocalAudio(store ReferenceStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[AnalyzeLocalAudioInput, AnalyzeLocalAudioOutput]{
 		Name:        "ableton_analyze_local_audio",
 		Description: "Analyze a local .wav/.aif for sampling placement and mix comparison: duration/levels, BPM (+ half/double alternatives), key/scale (+ alternative), chords, section map, onset grid {beat,sec,strength}, rhythm_density, rms_per_beat, band_balance, match_axes, texture, and mix_profile (integrated LUFS, true peak, crest, 9-band spectrum in dB, per-band stereo width). `references` compares mix_profile with saved reference profiles and returns per-band deltas. `save_reference_as` writes the numbers (never audio) to the reference profile file on disk — set it only when the person asked to keep this track as a reference. Key and chords are corrected for the track's tuning (`tuning`: cents away from A=440), which pitched-down references need. `deep` adds what one takes from a reference: a beat and bar `grid`, `harmony` (extended chords with bass, degree against the key, and the loop they make) and a `drum_grid` (kick/808, snare/clap, hats on sixteenths over two bars) — statistics folded over the track, from the full mix without stem separation, each with a confidence or a note on what blurs it; not a transcription. No URLs, no melody/note extraction.",
 		Annotations: mcpserver.Idempotent(),
@@ -73,7 +73,7 @@ func NewAbletonAnalyzeLocalAudio(store referenceStore) mcpserver.Tool {
 	})
 }
 
-func analyzeLocalAudio(input AnalyzeLocalAudioInput, store referenceStore) (AnalyzeLocalAudioOutput, error) {
+func analyzeLocalAudio(input AnalyzeLocalAudioInput, store ReferenceStore) (AnalyzeLocalAudioOutput, error) {
 	saveAs, err := checkReferenceName(store, input.SaveReferenceAs)
 	if err != nil {
 		return AnalyzeLocalAudioOutput{}, err

@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 // fakeCompareLive is the audition fake plus what creating a variation needs:
@@ -14,22 +17,22 @@ type fakeCompareLive struct {
 }
 
 func newFakeCompareLive() *fakeCompareLive {
-	live := newFakeAuditionLive()
-	live.hasClip = map[int][]bool{0: {true, false, false}, 1: {true, false, false}, 2: {false, false, false}}
-	return &fakeCompareLive{live}
+	f := newFakeAuditionLive()
+	f.hasClip = map[int][]bool{0: {true, false, false}, 1: {true, false, false}, 2: {false, false, false}}
+	return &fakeCompareLive{f}
 }
 
-func (f *fakeCompareLive) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (f *fakeCompareLive) Query(ctx context.Context, address string, args ...any) ([]any, error) {
 	switch address {
 	case "/live/clip/get/notes":
-		return []interface{}{args[0], args[1], int32(36), float32(0), float32(0.25), int32(100), false}, nil
+		return []any{args[0], args[1], int32(36), float32(0), float32(0.25), int32(100), false}, nil
 	case "/live/clip/get/length":
-		return []interface{}{args[0], args[1], float32(2)}, nil
+		return []any{args[0], args[1], float32(2)}, nil
 	}
-	return f.fakeAuditionLive.Query(address, args...)
+	return f.fakeAuditionLive.Query(ctx, address, args...)
 }
 
-func (f *fakeCompareLive) Send(address string, args ...interface{}) error {
+func (f *fakeCompareLive) Send(ctx context.Context, address string, args ...any) error {
 	intArg := func(i int) int { v, _ := asTestInt(args[i]); return v }
 	switch address {
 	case "/live/clip_slot/duplicate_clip_to":
@@ -41,7 +44,7 @@ func (f *fakeCompareLive) Send(address string, args ...interface{}) error {
 			f.hasClip[t] = append(append(grown, slots[row]), slots[row+1:]...)
 		}
 	}
-	return f.fakeAuditionLive.Send(address, args...)
+	return f.fakeAuditionLive.Send(ctx, address, args...)
 }
 
 func (f *fakeCompareLive) fired() [][2]int {
@@ -57,13 +60,13 @@ func (f *fakeCompareLive) fired() [][2]int {
 func TestCompareABVariationDrumAuditionsSourceThenVariationAndPutsTheTrackBack(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeCompareLive()
+	f := newFakeCompareLive()
 	strength, seed := 1.0, int64(1)
-	got, err := compareABVariation(live, CompareABVariationInput{
+	got, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{
 		Kind: "drum", Variation: "density",
 		TrackIndex: intPtr(0), SourceClipIndex: intPtr(0), TargetClipIndex: intPtr(1),
 		Strength: &strength, Seed: &seed, BarsPerVersion: intPtr(1), Cycles: intPtr(2),
-	}, live.sleeper())
+	}, f.sleeper())
 	if err != nil {
 		t.Fatalf("compareABVariation() error = %v", err)
 	}
@@ -82,15 +85,15 @@ func TestCompareABVariationDrumAuditionsSourceThenVariationAndPutsTheTrackBack(t
 		t.Errorf("audition = %+v, want A B A B of one bar each, restored", got.Audition)
 	}
 	// The source was already playing, so A needs no launch. B, A, B, and the source again at the end.
-	if want := [][2]int{{0, 1}, {0, 0}, {0, 1}, {0, 0}}; !reflect.DeepEqual(live.fired(), want) {
-		t.Errorf("fired = %v, want %v", live.fired(), want)
+	if want := [][2]int{{0, 1}, {0, 0}, {0, 1}, {0, 0}}; !reflect.DeepEqual(f.fired(), want) {
+		t.Errorf("fired = %v, want %v", f.fired(), want)
 	}
-	if live.playing[0] != 0 {
-		t.Errorf("track 0 plays slot %d afterwards, want the source clip it played before", live.playing[0])
+	if f.playing[0] != 0 {
+		t.Errorf("track 0 plays slot %d afterwards, want the source clip it played before", f.playing[0])
 	}
 	// The variation has to exist before anything is launched.
 	var order []string
-	for _, e := range live.timeline {
+	for _, e := range f.timeline {
 		if e.address == "/live/clip_slot/duplicate_clip_to" || e.address == "/live/clip_slot/fire" {
 			order = append(order, e.address)
 		}
@@ -106,31 +109,31 @@ func TestCompareABVariationDrumAuditionsSourceThenVariationAndPutsTheTrackBack(t
 func TestCompareABVariationLeavesASilentTrackSilent(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeCompareLive()
-	live.playing[0] = -1
+	f := newFakeCompareLive()
+	f.playing[0] = -1
 	strength, seed := 1.0, int64(1)
-	if _, err := compareABVariation(live, CompareABVariationInput{
+	if _, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{
 		Kind: "drum", Variation: "density",
 		TrackIndex: intPtr(0), SourceClipIndex: intPtr(0), TargetClipIndex: intPtr(1),
 		Strength: &strength, Seed: &seed, BarsPerVersion: intPtr(1),
-	}, live.sleeper()); err != nil {
+	}, f.sleeper()); err != nil {
 		t.Fatalf("compareABVariation() error = %v", err)
 	}
-	if want := [][2]int{{0, 0}, {0, 1}}; !reflect.DeepEqual(live.fired(), want) {
-		t.Errorf("fired = %v, want A then B", live.fired())
+	if want := [][2]int{{0, 0}, {0, 1}}; !reflect.DeepEqual(f.fired(), want) {
+		t.Errorf("fired = %v, want A then B", f.fired())
 	}
-	if live.playing[0] != -1 {
-		t.Errorf("track 0 plays slot %d afterwards; it played nothing before", live.playing[0])
+	if f.playing[0] != -1 {
+		t.Errorf("track 0 plays slot %d afterwards; it played nothing before", f.playing[0])
 	}
 }
 
 func TestCompareABVariationSceneSwitchesEveryClipOfTheRowWithoutLaunchingScenes(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeCompareLive()
-	got, err := compareABVariation(live, CompareABVariationInput{
+	f := newFakeCompareLive()
+	got, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{
 		Kind: "scene", Variation: "lift", SourceSceneIndex: intPtr(0), TrackIndices: []int{0}, BarsPerVersion: intPtr(1),
-	}, live.sleeper())
+	}, f.sleeper())
 	if err != nil {
 		t.Fatalf("compareABVariation() error = %v", err)
 	}
@@ -138,10 +141,10 @@ func TestCompareABVariationSceneSwitchesEveryClipOfTheRowWithoutLaunchingScenes(
 		t.Errorf("result = %#v", got)
 	}
 	// Both tracks with a clip in the row switch, the varied one and the one that only came along.
-	if want := [][2]int{{0, 1}, {1, 1}, {0, 0}, {1, 0}}; !reflect.DeepEqual(live.fired(), want) {
-		t.Errorf("fired = %v, want %v", live.fired(), want)
+	if want := [][2]int{{0, 1}, {1, 1}, {0, 0}, {1, 0}}; !reflect.DeepEqual(f.fired(), want) {
+		t.Errorf("fired = %v, want %v", f.fired(), want)
 	}
-	if n := len(live.events("/live/scene/fire")); n != 0 {
+	if n := len(f.events("/live/scene/fire")); n != 0 {
 		t.Errorf("scene launches = %d; a scene launch would also stop the tracks the row leaves empty", n)
 	}
 	if !strings.Contains(got.PreferencePrompt, "instrument=scene variation=lift") {
@@ -156,12 +159,12 @@ func TestCompareABVariationChecksTheAuditionBeforeCreatingAnything(t *testing.T)
 		"too many bars":   {Kind: "drum", Variation: "density", TrackIndex: intPtr(0), SourceClipIndex: intPtr(0), TargetClipIndex: intPtr(1), BarsPerVersion: intPtr(9)},
 		"too many cycles": {Kind: "drum", Variation: "density", TrackIndex: intPtr(0), SourceClipIndex: intPtr(0), TargetClipIndex: intPtr(1), Cycles: intPtr(5)},
 	} {
-		live := newFakeCompareLive()
-		if _, err := compareABVariation(live, input, live.sleeper()); err == nil {
+		f := newFakeCompareLive()
+		if _, err := compareABVariation(context.Background(), live.New(f), input, f.sleeper()); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
-		if len(live.timeline) != 0 {
-			t.Errorf("%s: Live was touched: %v", name, live.timeline)
+		if len(f.timeline) != 0 {
+			t.Errorf("%s: Live was touched: %v", name, f.timeline)
 		}
 	}
 }
@@ -169,8 +172,8 @@ func TestCompareABVariationChecksTheAuditionBeforeCreatingAnything(t *testing.T)
 func TestCompareABVariationRejectsClipFieldsForScene(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeCompareLive()
-	_, err := compareABVariation(live, CompareABVariationInput{
+	f := newFakeCompareLive()
+	_, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{
 		Kind: "scene", Variation: "lift", TrackIndex: intPtr(0), SourceSceneIndex: intPtr(1), TrackIndices: []int{0},
 	}, time.Sleep)
 	if err == nil {
@@ -181,8 +184,8 @@ func TestCompareABVariationRejectsClipFieldsForScene(t *testing.T) {
 func TestCompareABVariationRequiresClipSlots(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeCompareLive()
-	if _, err := compareABVariation(live, CompareABVariationInput{Kind: "bass", Variation: "octave_up"}, time.Sleep); err == nil {
+	f := newFakeCompareLive()
+	if _, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{Kind: "bass", Variation: "octave_up"}, time.Sleep); err == nil {
 		t.Fatal("expected missing clip slot error")
 	}
 }

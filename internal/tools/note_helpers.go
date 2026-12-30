@@ -1,10 +1,11 @@
 package tools
 
 import (
+	"context"
 	"math"
 	"math/rand"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type humanizeOptions struct {
@@ -13,11 +14,6 @@ type humanizeOptions struct {
 	Swing          float64
 	Strength       float64
 	Seed           int64
-}
-
-type humanizeClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
 }
 
 func humanizeNotes(notes []MidiNote, opts humanizeOptions, rng *rand.Rand, clipLength float64) []MidiNote {
@@ -77,32 +73,9 @@ func humanizeNotes(notes []MidiNote, opts humanizeOptions, rng *rand.Rand, clipL
 	return out
 }
 
-func addNotesArgs(trackIndex, clipIndex int, notes []MidiNote) []interface{} {
-	args := []interface{}{int32(trackIndex), int32(clipIndex)}
-	for _, n := range notes {
-		mute := false
-		if n.Mute != nil {
-			mute = *n.Mute
-		}
-		args = append(args,
-			int32(n.Pitch),
-			float32(n.StartTime),
-			float32(n.Duration),
-			int32(n.Velocity),
-			mute,
-		)
-	}
-	return args
-}
-
 // queryClipLength returns the clip loop length in beats, or 0 when unavailable.
-func queryClipLength(client humanizeClient, trackIndex, clipIndex int) float64 {
-	res, err := client.Query("/live/clip/get/length", int32(trackIndex), int32(clipIndex))
-	if err != nil || len(res) == 0 {
-		return 0
-	}
-	// Reply is (track_index, clip_index, length); fall back to the last value otherwise.
-	length, err := abletonosc.AsFloat64(res[len(res)-1])
+func queryClipLength(ctx context.Context, client *live.Client, trackIndex, clipIndex int) float64 {
+	length, err := client.ClipLength(ctx, trackIndex, clipIndex)
 	if err != nil || length <= 0 {
 		return 0
 	}

@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -18,21 +19,18 @@ import (
 	"os"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
 // printSessionGrid reports which clip slots already hold something, so the
 // destructive run can be aimed at an empty one instead of guessing.
-func printSessionGrid(client *abletonosc.Client) error {
-	names, err := client.Query("/live/song/get/track_names")
+func printSessionGrid(ctx context.Context, client *live.Client) error {
+	names, err := client.TrackNames(ctx)
 	if err != nil {
 		return fmt.Errorf("track names: %w", err)
 	}
-	scenesRes, err := client.Query("/live/song/get/num_scenes")
-	if err != nil {
-		return fmt.Errorf("num scenes: %w", err)
-	}
-	numScenes, err := abletonosc.AsInt(scenesRes[0])
+	numScenes, err := client.NumScenes(ctx)
 	if err != nil {
 		return fmt.Errorf("num scenes: %w", err)
 	}
@@ -41,19 +39,18 @@ func printSessionGrid(client *abletonosc.Client) error {
 	for t, name := range names {
 		row := make([]byte, 0, numScenes)
 		for s := 0; s < numScenes; s++ {
-			res, err := client.Query("/live/clip_slot/get/has_clip", int32(t), int32(s))
+			has, err := client.SlotHasClip(ctx, t, s)
 			if err != nil {
 				row = append(row, '?')
 				continue
 			}
-			has, err := abletonosc.AsBool(res[2])
-			if err != nil || !has {
+			if !has {
 				row = append(row, '.')
 				continue
 			}
 			row = append(row, 'X')
 		}
-		fmt.Printf("track %2d  %-24v %s\n", t, name, row)
+		fmt.Printf("track %2d  %-24s %s\n", t, name, row)
 	}
 	return nil
 }
@@ -78,84 +75,70 @@ func main() {
 	inspect := flag.Bool("inspect", false, "only print the session grid and exit; writes nothing")
 	flag.Parse()
 
-	client, err := abletonosc.NewClient(*host, *port, *localPort, 2*time.Second)
+	ctx := context.Background()
+	transport, err := osc.NewClient(*host, *port, *localPort, 2*time.Second)
 	if err != nil {
 		log.Fatalf("connect: %v", err)
 	}
-	defer func() { _ = client.Close() }()
+	defer func() { _ = transport.Close() }()
+	client := live.New(transport)
 
 	if *inspect {
-		if err := printSessionGrid(client); err != nil {
+		if err := printSessionGrid(ctx, client); err != nil {
 			log.Fatalf("inspect: %v", err)
 		}
 		return
 	}
 
-	for _, addr := range []string{"/live/song/get/signature_numerator", "/live/song/get/signature_denominator"} {
-		res, err := client.Query(addr)
-		if err != nil {
-			log.Printf("WARN %s is not reachable: %v", addr, err)
-			continue
-		}
-		fmt.Printf("%s = %v\n", addr, res)
+	if num, den, err := client.TimeSignature(ctx); err != nil {
+		log.Printf("WARN time signature is not reachable: %v", err)
+	} else {
+		fmt.Printf("time signature = %d/%d\n", num, den)
 	}
 
-	res, err := client.Query("/live/clip_slot/get/has_clip", int32(*track), int32(*slot))
+	has, err := client.SlotHasClip(ctx, *track, *slot)
 	if err != nil {
 		log.Fatalf("check slot: %v", err)
 	}
-	if has, _ := abletonosc.AsBool(res[2]); has {
+	if has {
 		log.Fatalf("slot [%d,%d] already holds a clip; pick an empty one (run with -inspect to see the grid)", *track, *slot)
 	}
 
-	if err := client.Send("/live/clip_slot/create_clip", int32(*track), int32(*slot), float32(probeClipBeats)); err != nil {
+	if err := client.CreateClip(ctx, *track, *slot, probeClipBeats); err != nil {
 		log.Fatalf("create clip: %v", err)
 	}
 	// The probe clip is scratch, so remove it on the way out and leave the set as
 	// it was found.
 	defer func() {
-		if err := client.Send("/live/clip_slot/delete_clip", int32(*track), int32(*slot)); err != nil {
+		if err := client.DeleteClip(ctx, *track, *slot); err != nil {
 			log.Printf("WARN could not remove the probe clip at [%d,%d]: %v", *track, *slot, err)
 		}
 	}()
 	time.Sleep(200 * time.Millisecond)
 
-	args := []interface{}{int32(*track), int32(*slot)}
+	notes := make([]live.Note, len(probeStarts))
 	for i, start := range probeStarts {
-		args = append(args, int32(60+i), float32(start), float32(probeDurations[i]), int32(100), false)
+		notes[i] = live.Note{Pitch: 60 + i, StartTime: start, Duration: probeDurations[i], Velocity: 100}
 	}
-	if err := client.Send("/live/clip/add/notes", args...); err != nil {
+	if err := client.AddClipNotes(ctx, *track, *slot, notes); err != nil {
 		log.Fatalf("add notes: %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
 
-	res, err = client.Query("/live/clip/get/notes", int32(*track), int32(*slot))
+	got, err := client.ClipNotes(ctx, *track, *slot)
 	if err != nil {
 		log.Fatalf("get notes: %v", err)
 	}
-	if len(res) < 2 {
-		log.Fatalf("unexpected reply: %v", res)
-	}
-	payload := res[2:]
-	if len(payload) != len(probeStarts)*5 {
-		log.Fatalf("expected %d notes, got %d values back", len(probeStarts), len(payload))
+	if len(got) != len(probeStarts) {
+		log.Fatalf("expected %d notes, got %d back", len(probeStarts), len(got))
 	}
 
 	var worst float64
-	for i := 0; i < len(payload); i += 5 {
-		gotStart, err := abletonosc.AsFloat64(payload[i+1])
-		if err != nil {
-			log.Fatalf("start time: %v", err)
-		}
-		gotDur, err := abletonosc.AsFloat64(payload[i+2])
-		if err != nil {
-			log.Fatalf("duration: %v", err)
-		}
-		n := i / 5
-		ds := math.Abs(gotStart - probeStarts[n])
-		dd := math.Abs(gotDur - probeDurations[n])
+	for n, note := range got {
+		ds := math.Abs(note.StartTime - probeStarts[n])
+		dd := math.Abs(note.Duration - probeDurations[n])
 		fmt.Printf("note %d: start %.9f -> %.9f (d=%.9f)  dur %.9f -> %.9f (d=%.9f)\n",
-			n, probeStarts[n], gotStart, ds, probeDurations[n], gotDur, dd)
+			n, probeStarts[n], note.StartTime, ds, probeDurations[n], note.Duration, dd)
 		worst = math.Max(worst, math.Max(ds, dd))
 	}
 

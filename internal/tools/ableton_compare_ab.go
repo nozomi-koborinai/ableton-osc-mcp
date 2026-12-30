@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -42,11 +42,6 @@ type CompareABVariationOutput struct {
 	PreferencePrompt string         `json:"preference_prompt"`
 }
 
-type compareABClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
 const (
 	defaultCompareBars   = 2
 	maxCompareBars       = 8
@@ -54,18 +49,18 @@ const (
 	maxCompareCycles     = 4
 )
 
-func NewAbletonCompareABVariation(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[CompareABVariationInput, CompareABVariationOutput]{
+func newAbletonCompareABVariation(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[CompareABVariationInput, CompareABVariationOutput]{
 		Name:        "ableton_compare_ab_variation",
 		Description: "Ableton Live: preferred entry for drum/bass/scene A/B — create one variation into an empty target, play A then B on bar lines, and return a preference prompt. Blocks in real time (cycles × 2 × bars_per_version bars), shows A or B in the name of an 'Audition' track it adds at the end of the set, and afterwards every track plays what it played before. Stop here and wait: the choice is the listener's to make, and nothing is recorded until they state one.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input CompareABVariationInput) (CompareABVariationOutput, error) {
-			return compareABVariation(client, input, time.Sleep)
+			return compareABVariation(ctx, client, input, time.Sleep)
 		},
 	})
 }
 
-func compareABVariation(client compareABClient, input CompareABVariationInput, sleep auditionSleeper) (CompareABVariationOutput, error) {
+func compareABVariation(ctx context.Context, client *live.Client, input CompareABVariationInput, sleep auditionSleeper) (CompareABVariationOutput, error) {
 	kind := strings.ToLower(strings.TrimSpace(input.Kind))
 	variation := strings.ToLower(strings.TrimSpace(input.Variation))
 	if variation == "" {
@@ -94,12 +89,12 @@ func compareABVariation(client compareABClient, input CompareABVariationInput, s
 	)
 	switch kind {
 	case "drum":
-		out, a, b, err = createDrumCompare(client, input, variation)
+		out, a, b, err = createDrumCompare(ctx, client, input, variation)
 	case "bass":
-		out, a, b, err = createBassCompare(client, input, variation)
+		out, a, b, err = createBassCompare(ctx, client, input, variation)
 	case "scene":
 		targetType = "scene"
-		out, a, b, err = createSceneCompare(client, input, variation)
+		out, a, b, err = createSceneCompare(ctx, client, input, variation)
 	default:
 		return CompareABVariationOutput{}, errors.New("kind must be drum, bass, or scene")
 	}
@@ -111,7 +106,7 @@ func compareABVariation(client compareABClient, input CompareABVariationInput, s
 	for i := 0; i < cycles; i++ {
 		play = append(play, "A", "B")
 	}
-	audition, err := runAudition(client, sleep, AuditionInput{
+	audition, err := runAudition(ctx, client, sleep, AuditionInput{
 		Variants: []AuditionVariant{
 			{Label: "A", Description: fmt.Sprintf("source (%s %d)", targetType, out.SourceIndex), Clips: a},
 			{Label: "B", Description: fmt.Sprintf("%s variation (%s %d)", variation, targetType, out.VariationIndex), Clips: b},
@@ -129,7 +124,7 @@ func compareABVariation(client compareABClient, input CompareABVariationInput, s
 	return out, nil
 }
 
-func createDrumCompare(client compareABClient, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
+func createDrumCompare(ctx context.Context, client *live.Client, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
 	trackIndex, sourceClip, targetClip, err := requireClipCompareSlots(input)
 	if err != nil {
 		return CompareABVariationOutput{}, nil, nil, err
@@ -137,7 +132,7 @@ func createDrumCompare(client compareABClient, input CompareABVariationInput, va
 	if input.SourceSceneIndex != nil || len(input.TrackIndices) > 0 || input.VelocityDelta != nil {
 		return CompareABVariationOutput{}, nil, nil, errors.New("scene fields must be omitted for drum comparisons")
 	}
-	created, err := createDrumVariation(client, CreateDrumVariationInput{
+	created, err := createDrumVariation(ctx, client, CreateDrumVariationInput{
 		TrackIndex:      trackIndex,
 		SourceClipIndex: sourceClip,
 		TargetClipIndex: targetClip,
@@ -165,7 +160,7 @@ func createDrumCompare(client compareABClient, input CompareABVariationInput, va
 		nil
 }
 
-func createBassCompare(client compareABClient, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
+func createBassCompare(ctx context.Context, client *live.Client, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
 	trackIndex, sourceClip, targetClip, err := requireClipCompareSlots(input)
 	if err != nil {
 		return CompareABVariationOutput{}, nil, nil, err
@@ -173,7 +168,7 @@ func createBassCompare(client compareABClient, input CompareABVariationInput, va
 	if input.SourceSceneIndex != nil || len(input.TrackIndices) > 0 || input.VelocityDelta != nil {
 		return CompareABVariationOutput{}, nil, nil, errors.New("scene fields must be omitted for bass comparisons")
 	}
-	created, err := createBassVariation(client, CreateBassVariationInput{
+	created, err := createBassVariation(ctx, client, CreateBassVariationInput{
 		TrackIndex:      trackIndex,
 		SourceClipIndex: sourceClip,
 		TargetClipIndex: targetClip,
@@ -201,7 +196,7 @@ func createBassCompare(client compareABClient, input CompareABVariationInput, va
 		nil
 }
 
-func createSceneCompare(client compareABClient, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
+func createSceneCompare(ctx context.Context, client *live.Client, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
 	if input.SourceSceneIndex == nil {
 		return CompareABVariationOutput{}, nil, nil, errors.New("source_scene_index is required for scene comparisons")
 	}
@@ -211,7 +206,7 @@ func createSceneCompare(client compareABClient, input CompareABVariationInput, v
 	if input.Strength != nil || input.Seed != nil {
 		return CompareABVariationOutput{}, nil, nil, errors.New("strength and seed must be omitted for scene comparisons")
 	}
-	created, err := createSceneEnergyVariation(client, CreateSceneEnergyVariationInput{
+	created, err := createSceneEnergyVariation(ctx, client, CreateSceneEnergyVariationInput{
 		SourceSceneIndex: *input.SourceSceneIndex,
 		TrackIndices:     input.TrackIndices,
 		Variation:        variation,
@@ -224,7 +219,15 @@ func createSceneCompare(client compareABClient, input CompareABVariationInput, v
 	// A scene is heard as the clips of its row. Launching them one by one, and
 	// not the scene, leaves alone the tracks the row has nothing for, and lets
 	// the audition put every track back afterwards.
-	tracks, err := tracksWithClipInScene(client, created.TargetSceneIndex)
+	numTracks, err := client.NumTracks(ctx)
+	if err != nil {
+		return CompareABVariationOutput{}, nil, nil, fmt.Errorf("list the clips of scene %d: %w", created.TargetSceneIndex, err)
+	}
+	numScenes, err := client.NumScenes(ctx)
+	if err != nil {
+		return CompareABVariationOutput{}, nil, nil, fmt.Errorf("list the clips of scene %d: %w", created.TargetSceneIndex, err)
+	}
+	tracks, err := client.TracksWithClipInScene(ctx, numTracks, numScenes, created.TargetSceneIndex)
 	if err != nil {
 		return CompareABVariationOutput{}, nil, nil, fmt.Errorf("list the clips of scene %d: %w", created.TargetSceneIndex, err)
 	}
@@ -241,37 +244,6 @@ func createSceneCompare(client compareABClient, input CompareABVariationInput, v
 		NotesChanged:   created.NotesChanged,
 		TracksChanged:  created.TracksChanged,
 	}, a, b, nil
-}
-
-// tracksWithClipInScene lists the tracks that have a clip in one scene row,
-// from a single reply that covers every slot of the set.
-func tracksWithClipInScene(client oscQuerier, scene int) ([]int, error) {
-	numTracks, err := queryNumTracks(client)
-	if err != nil {
-		return nil, err
-	}
-	numScenes, err := queryNumScenes(client)
-	if err != nil {
-		return nil, err
-	}
-	res, err := client.Query("/live/song/get/track_data", int32(0), int32(numTracks), "clip_slot.has_clip")
-	if err != nil {
-		return nil, err
-	}
-	if scene >= numScenes || len(res) != numTracks*numScenes {
-		return nil, fmt.Errorf("unexpected clip slot listing: %d values for %d tracks of %d scenes", len(res), numTracks, numScenes)
-	}
-	var tracks []int
-	for track := 0; track < numTracks; track++ {
-		has, err := asBoolish(res[track*numScenes+scene])
-		if err != nil {
-			return nil, err
-		}
-		if has {
-			tracks = append(tracks, track)
-		}
-	}
-	return tracks, nil
 }
 
 func requireClipCompareSlots(input CompareABVariationInput) (trackIndex, sourceClip, targetClip int, err error) {

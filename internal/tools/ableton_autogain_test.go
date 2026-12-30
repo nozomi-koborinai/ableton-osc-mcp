@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"testing"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type autogainStub struct {
@@ -14,18 +17,18 @@ type autogainStub struct {
 	calls   []string
 }
 
-func (s *autogainStub) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (s *autogainStub) Query(_ context.Context, address string, args ...any) ([]any, error) {
 	s.calls = append(s.calls, "Query:"+address)
 	switch address {
 	case "/live/song/get/track_names":
-		return []interface{}{"Drums", "Bass"}, nil
+		return []any{"Drums", "Bass"}, nil
 	case "/live/track/get/volume":
 		idx := int(args[0].(int32))
 		v, ok := s.volumes[idx]
 		if !ok {
 			return nil, errors.New("missing volume")
 		}
-		return []interface{}{int32(idx), float32(v)}, nil
+		return []any{int32(idx), float32(v)}, nil
 	case "/live/track/get/output_meter_level":
 		idx := int(args[0].(int32))
 		seq, ok := s.meters[idx]
@@ -37,13 +40,13 @@ func (s *autogainStub) Query(address string, args ...interface{}) ([]interface{}
 			i = len(seq) - 1
 		}
 		s.meterAt[idx] = i + 1
-		return []interface{}{int32(idx), float32(seq[i])}, nil
+		return []any{int32(idx), float32(seq[i])}, nil
 	default:
 		return nil, errors.New("unexpected query: " + address)
 	}
 }
 
-func (s *autogainStub) Send(address string, args ...interface{}) error {
+func (s *autogainStub) Send(_ context.Context, address string, args ...any) error {
 	s.calls = append(s.calls, "Send:"+address)
 	if address == "/live/track/set/volume" {
 		idx := int(args[0].(int32))
@@ -76,7 +79,7 @@ func TestNextAutogainVolume(t *testing.T) {
 func TestAutogainTracksRaisesQuietTrack(t *testing.T) {
 	t.Parallel()
 
-	client := &autogainStub{
+	stub := &autogainStub{
 		volumes: map[int]float64{0: 0.4},
 		meters: map[int][]float64{
 			// sampleTrackMeter takes 3 samples per call
@@ -89,7 +92,7 @@ func TestAutogainTracksRaisesQuietTrack(t *testing.T) {
 		meterAt: map[int]int{},
 	}
 	settle := 0
-	got, err := autogainTracks(client, AutogainTracksInput{
+	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{
 		TrackIndices: []int{0},
 		SettleMs:     &settle,
 	}, func(time.Duration) {})
@@ -114,7 +117,7 @@ func TestAutogainTracksRaisesQuietTrack(t *testing.T) {
 func TestAutogainTracksSkipsSilent(t *testing.T) {
 	t.Parallel()
 
-	client := &autogainStub{
+	stub := &autogainStub{
 		volumes: map[int]float64{1: 0.7},
 		meters: map[int][]float64{
 			1: {0.0, 0.0, 0.0},
@@ -122,7 +125,7 @@ func TestAutogainTracksSkipsSilent(t *testing.T) {
 		meterAt: map[int]int{},
 	}
 	settle := 0
-	got, err := autogainTracks(client, AutogainTracksInput{
+	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{
 		TrackIndices: []int{1},
 		SettleMs:     &settle,
 	}, func(time.Duration) {})
@@ -141,7 +144,7 @@ func TestAutogainTracksSkipsSilent(t *testing.T) {
 func TestAutogainTracksResolvesAllTracks(t *testing.T) {
 	t.Parallel()
 
-	client := &autogainStub{
+	stub := &autogainStub{
 		volumes: map[int]float64{0: 0.5, 1: 0.5},
 		meters: map[int][]float64{
 			0: {0.45, 0.45, 0.45},
@@ -150,7 +153,7 @@ func TestAutogainTracksResolvesAllTracks(t *testing.T) {
 		meterAt: map[int]int{},
 	}
 	settle := 0
-	got, err := autogainTracks(client, AutogainTracksInput{SettleMs: &settle}, func(time.Duration) {})
+	got, err := autogainTracks(context.Background(), live.New(stub), AutogainTracksInput{SettleMs: &settle}, func(time.Duration) {})
 	if err != nil {
 		t.Fatalf("autogainTracks() error = %v", err)
 	}
@@ -166,7 +169,7 @@ func TestAutogainTracksValidation(t *testing.T) {
 	t.Parallel()
 
 	bad := 0.01
-	_, err := autogainTracks(&autogainStub{}, AutogainTracksInput{TargetLevel: &bad}, func(time.Duration) {})
+	_, err := autogainTracks(context.Background(), live.New(&autogainStub{}), AutogainTracksInput{TargetLevel: &bad}, func(time.Duration) {})
 	if err == nil {
 		t.Fatal("expected target_level validation error")
 	}

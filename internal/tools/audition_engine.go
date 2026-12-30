@@ -1,14 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
-	"reflect"
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 const (
@@ -26,15 +26,15 @@ const (
 	auditionSettleSeconds = 0.15
 )
 
-func auditionTargetMissing(format string, args ...interface{}) error {
+func auditionTargetMissing(format string, args ...any) error {
 	return actionable("audition_target_missing", fmt.Sprintf(format, args...),
 		"Call ableton_get_sounding_snapshot to see the tracks, clips and devices that exist. Variant clips have to be written before they can be auditioned. Nothing in Live was touched.")
 }
 
 // checkAuditionTargets makes sure every track, clip and device a variant names
 // exists. It only reads.
-func checkAuditionTargets(c auditionClient, variants []AuditionVariant) error {
-	numTracks, err := queryNumTracks(c)
+func checkAuditionTargets(ctx context.Context, c *live.Client, variants []AuditionVariant) error {
+	numTracks, err := c.NumTracks(ctx)
 	if err != nil {
 		return fmt.Errorf("get track count: %w", err)
 	}
@@ -47,14 +47,14 @@ func checkAuditionTargets(c auditionClient, variants []AuditionVariant) error {
 				return auditionTargetMissing("variant %s: there is no track %d (the set has %d)", label, clip.TrackIndex, numTracks)
 			}
 			if numScenes < 0 {
-				if numScenes, err = queryNumScenes(c); err != nil {
+				if numScenes, err = c.NumScenes(ctx); err != nil {
 					return err
 				}
 			}
 			if clip.ClipIndex >= numScenes {
 				return auditionTargetMissing("variant %s: there is no clip slot %d (the set has %d scenes)", label, clip.ClipIndex, numScenes)
 			}
-			has, err := queryBool(c, "/live/clip_slot/get/has_clip", int32(clip.TrackIndex), int32(clip.ClipIndex))
+			has, err := c.SlotHasClip(ctx, clip.TrackIndex, clip.ClipIndex)
 			if err != nil {
 				return fmt.Errorf("look for the clip of variant %s: %w", label, err)
 			}
@@ -73,14 +73,8 @@ func checkAuditionTargets(c auditionClient, variants []AuditionVariant) error {
 			}
 			count, known := deviceCounts[d.TrackIndex]
 			if !known {
-				res, err := c.Query("/live/track/get/num_devices", int32(d.TrackIndex))
+				count, err = c.NumDevices(ctx, d.TrackIndex)
 				if err != nil {
-					return fmt.Errorf("count the devices of track %d: %w", d.TrackIndex, err)
-				}
-				if err := ensureResponseLen(res, 2); err != nil {
-					return fmt.Errorf("count the devices of track %d: %w", d.TrackIndex, err)
-				}
-				if count, err = abletonosc.AsInt(res[1]); err != nil {
 					return fmt.Errorf("count the devices of track %d: %w", d.TrackIndex, err)
 				}
 				deviceCounts[d.TrackIndex] = count
@@ -95,22 +89,15 @@ func checkAuditionTargets(c auditionClient, variants []AuditionVariant) error {
 
 // captureAuditionBaseline reads the current value of everything any variant
 // touches, and nothing else. The levels come along for resolving dB deltas.
-func captureAuditionBaseline(c auditionClient, variants []AuditionVariant) (auditionState, map[int]mixerLevel, error) {
+func captureAuditionBaseline(ctx context.Context, c *live.Client, variants []AuditionVariant) (auditionState, map[int]live.MixerLevel, error) {
 	baseline := auditionState{clips: map[int]int{}, volumes: map[int]float64{}, devices: map[[2]int]bool{}}
-	levels := map[int]mixerLevel{}
+	levels := map[int]live.MixerLevel{}
 	for _, v := range variants {
 		for _, clip := range v.Clips {
 			if _, done := baseline.clips[clip.TrackIndex]; done {
 				continue
 			}
-			res, err := c.Query("/live/track/get/playing_slot_index", int32(clip.TrackIndex))
-			if err != nil {
-				return baseline, nil, fmt.Errorf("get the playing clip of track %d: %w", clip.TrackIndex, err)
-			}
-			if err := ensureResponseLen(res, 2); err != nil {
-				return baseline, nil, fmt.Errorf("get the playing clip of track %d: %w", clip.TrackIndex, err)
-			}
-			slot, err := abletonosc.AsInt(res[1])
+			slot, err := c.PlayingSlotIndex(ctx, clip.TrackIndex)
 			if err != nil {
 				return baseline, nil, fmt.Errorf("get the playing clip of track %d: %w", clip.TrackIndex, err)
 			}
@@ -123,7 +110,7 @@ func captureAuditionBaseline(c auditionClient, variants []AuditionVariant) (audi
 			if _, done := levels[m.TrackIndex]; done {
 				continue
 			}
-			level, err := queryMixerLevel(c, trackVolumeTarget(m.TrackIndex))
+			level, err := queryMixerLevel(ctx, c, live.TrackVolumeTarget(m.TrackIndex))
 			if err != nil {
 				return baseline, nil, err
 			}
@@ -135,9 +122,9 @@ func captureAuditionBaseline(c auditionClient, variants []AuditionVariant) (audi
 			if _, done := baseline.devices[key]; done {
 				continue
 			}
-			active, err := queryDeviceOn(c, d.TrackIndex, d.DeviceIndex)
+			active, err := c.DeviceOn(ctx, d.TrackIndex, d.DeviceIndex)
 			if err != nil {
-				return baseline, nil, err
+				return baseline, nil, fmt.Errorf("read the on/off switch of device %d on track %d: %w", d.DeviceIndex, d.TrackIndex, err)
 			}
 			baseline.devices[key] = active
 		}
@@ -147,7 +134,7 @@ func captureAuditionBaseline(c auditionClient, variants []AuditionVariant) (audi
 
 // resolveAuditionVariants turns every dB delta into the fader position Live
 // itself names for it. A level no fader reaches fails here, before anything moves.
-func resolveAuditionVariants(c auditionClient, variants []AuditionVariant, levels map[int]mixerLevel) ([]auditionVariantState, error) {
+func resolveAuditionVariants(ctx context.Context, c *live.Client, variants []AuditionVariant, levels map[int]live.MixerLevel) ([]auditionVariantState, error) {
 	out := make([]auditionVariantState, 0, len(variants))
 	for _, v := range variants {
 		state := auditionVariantState{
@@ -168,9 +155,9 @@ func resolveAuditionVariants(c auditionClient, variants []AuditionVariant, level
 					fmt.Sprintf("variant %s: track %d is at -inf dB, so a dB change has nothing to start from", state.Label, m.TrackIndex),
 					"Set an absolute level first with ableton_set_track_volume (db), then audition changes from there.")
 			}
-			raw, err := resolveRawForDB(c, trackVolumeTarget(m.TrackIndex), level.DB+m.DeltaDB)
+			raw, err := c.ResolveRawForDB(ctx, live.TrackVolumeTarget(m.TrackIndex), level.DB+m.DeltaDB)
 			if err != nil {
-				return nil, err
+				return nil, mapMixerError(err)
 			}
 			state.volumes[m.TrackIndex] = raw
 		}
@@ -191,7 +178,7 @@ func restoreCommands(baseline auditionState, states ...auditionState) []audition
 		for _, cmd := range commandsBetween(state, baseline) {
 			known := false
 			for _, have := range out {
-				if reflect.DeepEqual(have, cmd) {
+				if have == cmd {
 					known = true
 					break
 				}
@@ -206,7 +193,8 @@ func restoreCommands(baseline auditionState, states ...auditionState) []audition
 
 // auditionRun is one audition in progress.
 type auditionRun struct {
-	client      auditionClient
+	ctx         context.Context
+	client      *live.Client
 	sleep       auditionSleeper
 	tempo       float64
 	beatsPerBar int
@@ -227,7 +215,7 @@ func (r *auditionRun) switchTo(next auditionState, line float64) error {
 		{line - auditionSettleSeconds*r.tempo/60, false},
 	}
 	for _, step := range steps {
-		if err := waitUntilSongTime(r.client, r.sleep, step.at, r.tempo); err != nil {
+		if err := waitUntilSongTime(r.ctx, r.client, r.sleep, step.at, r.tempo); err != nil {
 			return err
 		}
 		launching := false
@@ -235,7 +223,7 @@ func (r *auditionRun) switchTo(next auditionState, line float64) error {
 			launching = launching || (cmd.quantized && step.quantized)
 		}
 		if launching {
-			if err := ensureStillPlaying(r.client); err != nil {
+			if err := ensureStillPlaying(r.ctx, r.client); err != nil {
 				return err
 			}
 		}
@@ -244,12 +232,12 @@ func (r *auditionRun) switchTo(next auditionState, line float64) error {
 				continue
 			}
 			r.pending = &next // from here on the switch may be half done
-			if err := r.client.Send(cmd.address, cmd.args...); err != nil {
-				return fmt.Errorf("%s: %w", cmd.address, err)
+			if err := cmd.send(r.ctx, r.client); err != nil {
+				return err
 			}
 		}
 	}
-	if err := waitUntilSongTime(r.client, r.sleep, line, r.tempo); err != nil {
+	if err := waitUntilSongTime(r.ctx, r.client, r.sleep, line, r.tempo); err != nil {
 		return err
 	}
 	r.current, r.pending = next, nil
@@ -262,18 +250,19 @@ func (r *auditionRun) switchTo(next auditionState, line float64) error {
 // line they are sure to have landed on: the caller is told "everything is
 // back", and the next audition reads its baseline from what is playing.
 func (r *auditionRun) putBack() {
+	cleanupCtx := context.WithoutCancel(r.ctx)
 	states := []auditionState{r.current}
 	if r.pending != nil {
 		states = append(states, *r.pending)
 	}
-	playing, err := queryAuditionIsPlaying(r.client)
+	playing, err := queryAuditionIsPlaying(cleanupCtx, r.client)
 	stopped := err == nil && !playing
 
 	// Worked out before anything is sent: a launch sent closer to the line than
 	// the lead may land on it or a bar later, so the later one is waited for.
 	landed := math.NaN()
 	if err == nil && playing {
-		if now, err := queryCurrentSongTime(r.client); err == nil {
+		if now, err := queryCurrentSongTime(cleanupCtx, r.client); err == nil {
 			landed = ceilBarBeat(now, r.beatsPerBar)
 			if landed-now < barLeadBeats(r.tempo, r.beatsPerBar) {
 				landed += float64(r.beatsPerBar)
@@ -283,16 +272,16 @@ func (r *auditionRun) putBack() {
 
 	launched, quantized := false, false
 	for _, cmd := range restoreCommands(r.baseline, states...) {
-		_ = r.client.Send(cmd.address, cmd.args...)
-		launched = launched || cmd.address == "/live/clip_slot/fire"
+		_ = cmd.send(cleanupCtx, r.client)
+		launched = launched || cmd.kind == auditionCmdFireClip
 		quantized = quantized || cmd.quantized
 	}
 	switch {
 	case stopped && launched:
 		// Launching a clip starts a stopped transport. Whoever stopped it wants it stopped.
-		_ = r.client.Send("/live/song/stop_playing")
+		_ = r.client.StopPlaying(cleanupCtx)
 	case quantized && !math.IsNaN(landed):
-		_ = waitUntilSongTime(r.client, r.sleep, landed, r.tempo)
+		_ = waitUntilSongTime(cleanupCtx, r.client, r.sleep, landed, r.tempo)
 	}
 	r.current, r.pending = r.baseline, nil
 }
@@ -312,7 +301,7 @@ func (r *auditionRun) failure(sounding, target string, err error) error {
 		"Call ableton_diagnose to see whether Live still answers, then run the audition again.")
 }
 
-func runAudition(client auditionClient, sleep auditionSleeper, input AuditionInput) (AuditionOutput, error) {
+func runAudition(ctx context.Context, client *live.Client, sleep auditionSleeper, input AuditionInput) (AuditionOutput, error) {
 	order, err := validateAuditionShape(input)
 	if err != nil {
 		return AuditionOutput{}, err
@@ -320,26 +309,26 @@ func runAudition(client auditionClient, sleep auditionSleeper, input AuditionInp
 	if sleep == nil {
 		sleep = time.Sleep
 	}
-	if err := checkAuditionTargets(client, input.Variants); err != nil {
+	if err := checkAuditionTargets(ctx, client, input.Variants); err != nil {
 		return AuditionOutput{}, err
 	}
-	baseline, levels, err := captureAuditionBaseline(client, input.Variants)
+	baseline, levels, err := captureAuditionBaseline(ctx, client, input.Variants)
 	if err != nil {
 		return AuditionOutput{}, err
 	}
-	variants, err := resolveAuditionVariants(client, input.Variants, levels)
+	variants, err := resolveAuditionVariants(ctx, client, input.Variants, levels)
 	if err != nil {
 		return AuditionOutput{}, err
 	}
-	tempo, err := queryAuditionTempo(client)
+	tempo, err := queryAuditionTempo(ctx, client)
 	if err != nil {
 		return AuditionOutput{}, err
 	}
-	beatsPerBar, err := queryAuditionBeatsPerBar(client)
+	beatsPerBar, err := queryAuditionBeatsPerBar(ctx, client)
 	if err != nil {
 		return AuditionOutput{}, err
 	}
-	run := &auditionRun{client: client, sleep: sleep, tempo: tempo, beatsPerBar: beatsPerBar, baseline: baseline, current: baseline}
+	run := &auditionRun{ctx: ctx, client: client, sleep: sleep, tempo: tempo, beatsPerBar: beatsPerBar, baseline: baseline, current: baseline}
 	out := AuditionOutput{Played: []AuditionPlayed{}, BarsPerVariant: order.bars, TempoBPM: tempo}
 
 	if order.commit >= 0 {
@@ -350,15 +339,16 @@ func runAudition(client auditionClient, sleep auditionSleeper, input AuditionInp
 
 // onBarGrid sets Live up for switching on bar lines and returns what undoes it.
 func (r *auditionRun) onBarGrid() (started bool, undo func(), err error) {
-	previous, err := queryClipTriggerQuantization(r.client)
+	previous, err := queryClipTriggerQuantization(r.ctx, r.client)
 	if err != nil {
 		return false, nil, err
 	}
-	if err := r.client.Send("/live/song/set/clip_trigger_quantization", int32(auditionBarQuantization)); err != nil {
+	if err := r.client.SetClipTriggerQuantization(r.ctx, auditionBarQuantization); err != nil {
 		return false, nil, fmt.Errorf("set clip trigger quantization: %w", err)
 	}
-	undo = func() { _ = r.client.Send("/live/song/set/clip_trigger_quantization", int32(previous)) }
-	if started, err = ensureAuditionPlayback(r.client, false); err != nil {
+	cleanupCtx := context.WithoutCancel(r.ctx)
+	undo = func() { _ = r.client.SetClipTriggerQuantization(cleanupCtx, previous) }
+	if started, err = ensureAuditionPlayback(r.ctx, r.client, false); err != nil {
 		undo()
 		return false, nil, err
 	}
@@ -366,12 +356,13 @@ func (r *auditionRun) onBarGrid() (started bool, undo func(), err error) {
 }
 
 func (r *auditionRun) play(out AuditionOutput, input AuditionInput, order auditionOrder, variants []auditionVariantState) (AuditionOutput, error) {
-	indicator, shown, err := ensureAuditionIndicator(r.client, r.sleep)
+	indicator, shown, err := ensureAuditionIndicator(r.ctx, r.client, r.sleep)
 	if err != nil {
 		return AuditionOutput{}, err
 	}
+	cleanupCtx := context.WithoutCancel(r.ctx)
 	show := func(name string) {
-		if name != shown && r.client.Send("/live/track/set/name", int32(indicator), name) == nil {
+		if name != shown && r.client.SetTrackName(cleanupCtx, indicator, name) == nil {
 			shown = name
 		}
 	}
@@ -389,7 +380,7 @@ func (r *auditionRun) play(out AuditionOutput, input AuditionInput, order auditi
 	}
 
 	sounding := ""
-	_, line, err := nextSafeBarLine(r.client, r.sleep, r.tempo, r.beatsPerBar)
+	_, line, err := nextSafeBarLine(r.ctx, r.client, r.sleep, r.tempo, r.beatsPerBar)
 	if err != nil {
 		return fail(sounding, "the first variant", err)
 	}
@@ -414,7 +405,7 @@ func (r *auditionRun) play(out AuditionOutput, input AuditionInput, order auditi
 	show(auditionIndicatorName)
 	undoGrid()
 	if input.StopAfter {
-		if err := r.client.Send("/live/song/stop_playing"); err != nil {
+		if err := r.client.StopPlaying(r.ctx); err != nil {
 			return AuditionOutput{}, fmt.Errorf("stop playback: %w", err)
 		}
 	}
@@ -440,7 +431,7 @@ func (r *auditionRun) commit(out AuditionOutput, input AuditionInput, v audition
 			return AuditionOutput{}, err
 		}
 		out.PlaybackStarted = started
-		_, line, err := nextSafeBarLine(r.client, r.sleep, r.tempo, r.beatsPerBar)
+		_, line, err := nextSafeBarLine(r.ctx, r.client, r.sleep, r.tempo, r.beatsPerBar)
 		if err == nil {
 			err = r.switchTo(target, line)
 		}
@@ -453,7 +444,7 @@ func (r *auditionRun) commit(out AuditionOutput, input AuditionInput, v audition
 	}
 	// Asked for whether or not the variant had anything to write.
 	if input.StopAfter {
-		if err := r.client.Send("/live/song/stop_playing"); err != nil {
+		if err := r.client.StopPlaying(r.ctx); err != nil {
 			return AuditionOutput{}, fmt.Errorf("stop playback: %w", err)
 		}
 	}
@@ -465,7 +456,7 @@ func (r *auditionRun) commit(out AuditionOutput, input AuditionInput, v audition
 		}
 		committed.Clips, committed.Devices = variant.Clips, variant.Devices
 		for _, m := range variant.Mix {
-			level, err := queryMixerLevel(r.client, trackVolumeTarget(m.TrackIndex))
+			level, err := queryMixerLevel(r.ctx, r.client, live.TrackVolumeTarget(m.TrackIndex))
 			if err != nil {
 				return AuditionOutput{}, err
 			}
@@ -489,60 +480,18 @@ func indicatorNameFor(v auditionVariantState) string {
 // ensureAuditionIndicator finds the indicator track or adds one at the end of
 // the set, where it shifts nobody's track index. It returns the track and the
 // name it has now.
-func ensureAuditionIndicator(c auditionClient, sleep auditionSleeper) (int, string, error) {
-	res, err := c.Query("/live/song/get/track_names")
+func ensureAuditionIndicator(ctx context.Context, c *live.Client, sleep auditionSleeper) (int, string, error) {
+	index, name, _, err := c.EnsureNamedTrack(
+		ctx,
+		live.TrackKindAudio,
+		auditionIndicatorName,
+		func(candidate string) bool {
+			return candidate == auditionIndicatorName || strings.HasPrefix(candidate, auditionIndicatorPrefix)
+		},
+		live.SleepFunc(sleep),
+	)
 	if err != nil {
-		return 0, "", fmt.Errorf("get track names: %w", err)
+		return 0, "", fmt.Errorf("ensure the indicator track: %w", err)
 	}
-	names := toStringSlice(res)
-	for i := len(names) - 1; i >= 0; i-- {
-		if names[i] == auditionIndicatorName || strings.HasPrefix(names[i], auditionIndicatorPrefix) {
-			return i, names[i], nil
-		}
-	}
-
-	// Live selects a track it has just created. The listener's selection comes
-	// back afterwards: the indicator is for reading, not for working on.
-	selected, selectedErr := c.Query("/live/view/get/selected_track")
-	if err := c.Send("/live/song/create_audio_track", int32(-1)); err != nil {
-		return 0, "", fmt.Errorf("create the indicator track: %w", err)
-	}
-	count := len(names)
-	for i := 0; i < 50 && count <= len(names); i++ {
-		if count, err = queryNumTracks(c); err != nil {
-			return 0, "", fmt.Errorf("create the indicator track: %w", err)
-		}
-		if count <= len(names) {
-			sleep(auditionPollInterval)
-		}
-	}
-	if count <= len(names) {
-		return 0, "", errors.New("create the indicator track: Live did not add a track")
-	}
-	index := count - 1
-	if err := c.Send("/live/track/set/name", int32(index), auditionIndicatorName); err != nil {
-		return 0, "", fmt.Errorf("name the indicator track: %w", err)
-	}
-	if selectedErr == nil && len(selected) > 0 {
-		if previous, err := abletonosc.AsInt(selected[0]); err == nil {
-			_ = c.Send("/live/view/set/selected_track", int32(previous))
-		}
-	}
-	return index, auditionIndicatorName, nil
-}
-
-// queryDeviceOn reads a device's own on/off switch, its "Device On" parameter.
-func queryDeviceOn(client oscQuerier, trackIndex, deviceIndex int) (bool, error) {
-	res, err := client.Query("/live/device/get/parameter/value", int32(trackIndex), int32(deviceIndex), int32(deviceOnParameter))
-	if err != nil {
-		return false, fmt.Errorf("read the on/off switch of device %d on track %d: %w", deviceIndex, trackIndex, err)
-	}
-	if err := ensureResponseLen(res, 4); err != nil {
-		return false, fmt.Errorf("read the on/off switch of device %d on track %d: %w", deviceIndex, trackIndex, err)
-	}
-	value, err := abletonosc.AsFloat64(res[3])
-	if err != nil {
-		return false, fmt.Errorf("read the on/off switch of device %d on track %d: %w", deviceIndex, trackIndex, err)
-	}
-	return value >= 0.5, nil
+	return index, name, nil
 }

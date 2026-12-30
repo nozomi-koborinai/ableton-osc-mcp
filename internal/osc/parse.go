@@ -1,11 +1,13 @@
-package abletonosc
+package osc
 
 import (
 	"strconv"
 	"strings"
 )
 
-func ParseArg(s string) interface{} {
+// ParseArg converts a raw string argument from the raw OSC tool into a typed
+// OSC value (bool, int32, float32, or string).
+func ParseArg(s string) any {
 	ss := strings.TrimSpace(s)
 	if ss == "" {
 		return ""

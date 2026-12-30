@@ -1,24 +1,28 @@
 package tools
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+)
 
 func TestIndexForName(t *testing.T) {
-	if idx, ok := indexForName(simplerPlaybackModes, "slicing"); !ok || idx != 2 {
+	if idx, ok := live.IndexForName(live.SimplerPlaybackModes, "slicing"); !ok || idx != 2 {
 		t.Errorf("slicing = (%d,%v), want (2,true)", idx, ok)
 	}
-	if idx, ok := indexForName(simplerPlaybackModes, "SLICING"); !ok || idx != 2 {
+	if idx, ok := live.IndexForName(live.SimplerPlaybackModes, "SLICING"); !ok || idx != 2 {
 		t.Errorf("case-insensitive SLICING = (%d,%v), want (2,true)", idx, ok)
 	}
-	if idx, ok := indexForName(simplerPlaybackModes, "1"); !ok || idx != 1 {
+	if idx, ok := live.IndexForName(live.SimplerPlaybackModes, "1"); !ok || idx != 1 {
 		t.Errorf("numeric '1' = (%d,%v), want (1,true)", idx, ok)
 	}
-	if _, ok := indexForName(simplerPlaybackModes, "nope"); ok {
+	if _, ok := live.IndexForName(live.SimplerPlaybackModes, "nope"); ok {
 		t.Error("unknown name should not resolve")
 	}
-	if _, ok := indexForName(simplerPlaybackModes, "9"); ok {
+	if _, ok := live.IndexForName(live.SimplerPlaybackModes, "9"); ok {
 		t.Error("out-of-range numeric should not resolve")
 	}
-	if idx, ok := indexForName(simplerBeatDivisions, "1 Bar"); !ok || idx != 8 {
+	if idx, ok := live.IndexForName(live.SimplerBeatDivisions, "1 Bar"); !ok || idx != 8 {
 		t.Errorf("'1 Bar' = (%d,%v), want (8,true)", idx, ok)
 	}
 }
@@ -26,7 +30,7 @@ func TestIndexForName(t *testing.T) {
 func TestParseSimplerStateOK(t *testing.T) {
 	// track, device, ok, playback=2(slicing), slicing_playback=1(poly),
 	// slicing_style=1(beat), beat_division=4(1/4), num_slices=8, has_sample=1
-	res := []interface{}{int32(6), int32(0), "ok", int32(2), int32(1), int32(1), int32(4), int32(8), int32(1)}
+	res := []any{int32(6), int32(0), "ok", int32(2), int32(1), int32(1), int32(4), int32(8), int32(1)}
 	st, err := parseSimplerState(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -50,7 +54,7 @@ func TestParseSimplerStateOK(t *testing.T) {
 
 func TestParseSimplerStateNoSample(t *testing.T) {
 	// has_sample=0, slicing_style/beat_division = -1 (should be omitted → nil)
-	res := []interface{}{int32(6), int32(0), "ok", int32(0), int32(0), int32(-1), int32(-1), int32(0), int32(0)}
+	res := []any{int32(6), int32(0), "ok", int32(0), int32(0), int32(-1), int32(-1), int32(0), int32(0)}
 	st, err := parseSimplerState(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -70,7 +74,7 @@ func TestParseSimplerStateNoSample(t *testing.T) {
 }
 
 func TestParseSimplerStateNotSimpler(t *testing.T) {
-	res := []interface{}{int32(3), int32(1), "not_simpler"}
+	res := []any{int32(3), int32(1), "not_simpler"}
 	_, err := parseSimplerState(res)
 	if err == nil {
 		t.Fatal("expected error for not_simpler, got nil")
@@ -79,7 +83,7 @@ func TestParseSimplerStateNotSimpler(t *testing.T) {
 
 func TestParseSimplerSlices(t *testing.T) {
 	// track, device, ok, sample_rate=44100, sample_length=88200, slices at 0, 22050, 44100
-	res := []interface{}{int32(6), int32(0), "ok", int32(44100), int32(88200), int32(0), int32(22050), int32(44100)}
+	res := []any{int32(6), int32(0), "ok", int32(44100), int32(88200), int32(0), int32(22050), int32(44100)}
 	out, err := parseSimplerSlices(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -102,7 +106,7 @@ func TestParseSimplerSlices(t *testing.T) {
 }
 
 func TestParseSimplerSlicesNoSample(t *testing.T) {
-	res := []interface{}{int32(6), int32(0), "no_sample"}
+	res := []any{int32(6), int32(0), "no_sample"}
 	_, err := parseSimplerSlices(res)
 	if err == nil {
 		t.Fatal("expected error for no_sample, got nil")

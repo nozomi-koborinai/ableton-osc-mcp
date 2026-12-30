@@ -5,17 +5,10 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/notation"
 )
-
-// clipNotationClient is the slice of the OSC client these tools need, kept narrow
-// so tests can stand in for Live.
-type clipNotationClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
 
 type ClipReadInput struct {
 	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
@@ -29,24 +22,23 @@ type ClipReadOutput struct {
 	Rev        string `json:"rev"`
 }
 
-func NewAbletonClipRead(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[ClipReadInput, ClipReadOutput]{
+func newAbletonClipRead(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ClipReadInput, ClipReadOutput]{
 		Name:        "ableton_clip_read",
 		Description: "Ableton Live: read a MIDI clip as clip notation text plus a rev fingerprint. The notation carries every note in the clip (position, pitch, length, velocity, mute) and is the only way to inspect or change note content. What it returns is exactly the format ableton_clip_write accepts, so edit the text and send it back with the same rev. See ableton_clip_write for the format itself.",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, input ClipReadInput) (ClipReadOutput, error) {
-			return readClipNotation(client, input)
+			return readClipNotation(ctx, client, input)
 		},
 	})
 }
 
-func readClipNotation(client clipNotationClient, input ClipReadInput) (ClipReadOutput, error) {
+func readClipNotation(ctx context.Context, client *live.Client, input ClipReadInput) (ClipReadOutput, error) {
 	if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 		return ClipReadOutput{}, err
 	}
-	track, clip := int32(input.TrackIndex), int32(input.ClipIndex)
 
-	hasClip, err := queryBool(client, "/live/clip_slot/get/has_clip", track, clip)
+	hasClip, err := client.SlotHasClip(ctx, input.TrackIndex, input.ClipIndex)
 	if err != nil {
 		return ClipReadOutput{}, err
 	}
@@ -56,7 +48,7 @@ func readClipNotation(client clipNotationClient, input ClipReadInput) (ClipReadO
 			"Pick a slot that holds a clip, or create one with ableton_clip_write using an empty rev.")
 	}
 
-	isAudio, err := queryBool(client, "/live/clip/get/is_audio_clip", track, clip)
+	isAudio, err := client.ClipIsAudio(ctx, input.TrackIndex, input.ClipIndex)
 	if err != nil {
 		return ClipReadOutput{}, err
 	}
@@ -66,7 +58,7 @@ func readClipNotation(client clipNotationClient, input ClipReadInput) (ClipReadO
 			"Clip notation covers MIDI notes only. Use the audio clip tools for pitch, warp and region.")
 	}
 
-	clipData, err := loadClipForNotation(client, input.TrackIndex, input.ClipIndex)
+	clipData, err := loadClipForNotation(ctx, client, input.TrackIndex, input.ClipIndex)
 	if err != nil {
 		return ClipReadOutput{}, err
 	}
@@ -102,8 +94,8 @@ type ClipWriteOutput struct {
 	Normalized []notation.Adjustment `json:"normalized,omitempty"`
 }
 
-func NewAbletonClipWrite(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[ClipWriteInput, ClipWriteOutput]{
+func newAbletonClipWrite(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ClipWriteInput, ClipWriteOutput]{
 		Name: "ableton_clip_write",
 		Description: "Ableton Live: replace every note in a MIDI clip from clip notation text.\n" +
 			"\n" +
@@ -127,12 +119,12 @@ func NewAbletonClipWrite(client *abletonosc.Client) mcpserver.Tool {
 			"sig must match the song's time signature and bars must match the clip's real length, or the write is refused. Two notes of the same pitch may not overlap; the earlier one is shortened to end where the next begins, and every such change is reported back. Ending exactly where the next one begins is not an overlap and is left alone, so a run of repeated notes needs no gap.",
 		Annotations: mcpserver.DestructiveIdempotent(),
 		Handler: func(ctx context.Context, input ClipWriteInput) (ClipWriteOutput, error) {
-			return writeClipNotation(client, input)
+			return writeClipNotation(ctx, client, input)
 		},
 	})
 }
 
-func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWriteOutput, error) {
+func writeClipNotation(ctx context.Context, client *live.Client, input ClipWriteInput) (ClipWriteOutput, error) {
 	if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 		return ClipWriteOutput{}, err
 	}
@@ -160,11 +152,7 @@ func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWri
 	// in bars and beats, so notation written against another signature puts every
 	// note somewhere else — and the note comparison at the end would still pass,
 	// because it compares notes rather than the text that described them.
-	sigNum, err := querySignaturePart(client, "/live/song/get/signature_numerator")
-	if err != nil {
-		return ClipWriteOutput{}, err
-	}
-	sigDen, err := querySignaturePart(client, "/live/song/get/signature_denominator")
+	sigNum, sigDen, err := client.TimeSignature(ctx)
 	if err != nil {
 		return ClipWriteOutput{}, err
 	}
@@ -175,8 +163,7 @@ func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWri
 			"Read the clip with ableton_clip_read and keep the sig it reports.")
 	}
 
-	track, clip := int32(input.TrackIndex), int32(input.ClipIndex)
-	hasClip, err := queryBool(client, "/live/clip_slot/get/has_clip", track, clip)
+	hasClip, err := client.SlotHasClip(ctx, input.TrackIndex, input.ClipIndex)
 	if err != nil {
 		return ClipWriteOutput{}, err
 	}
@@ -195,7 +182,7 @@ func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWri
 				"bars must be at least 1 when creating a clip",
 				"Set bars= in the header to the length you want.")
 		}
-		if err := client.Send("/live/clip_slot/create_clip", track, clip, float32(length)); err != nil {
+		if err := client.CreateClip(ctx, input.TrackIndex, input.ClipIndex, length); err != nil {
 			return ClipWriteOutput{}, err
 		}
 	} else {
@@ -205,7 +192,7 @@ func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWri
 				"Send rev as an empty string to create the clip.")
 		}
 		// Stage three: refuse if the clip moved under us.
-		current, err := loadClipForNotation(client, input.TrackIndex, input.ClipIndex)
+		current, err := loadClipForNotation(ctx, client, input.TrackIndex, input.ClipIndex)
 		if err != nil {
 			return ClipWriteOutput{}, err
 		}
@@ -228,25 +215,31 @@ func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWri
 	}
 
 	// Stage five: replace the notes wholesale, then the name.
-	if err := client.Send("/live/clip/remove/notes", track, clip); err != nil {
+	if err := client.RemoveClipNotes(ctx, input.TrackIndex, input.ClipIndex); err != nil {
 		return ClipWriteOutput{}, err
 	}
 	if len(wanted.Notes) > 0 {
-		args := []interface{}{track, clip}
+		notes := make([]live.Note, 0, len(wanted.Notes))
 		for _, n := range wanted.Notes {
-			args = append(args, int32(n.Pitch), float32(n.StartTime), float32(n.Duration), int32(n.Velocity), n.Mute)
+			notes = append(notes, live.Note{
+				Pitch:     n.Pitch,
+				StartTime: n.StartTime,
+				Duration:  n.Duration,
+				Velocity:  n.Velocity,
+				Mute:      n.Mute,
+			})
 		}
-		if err := client.Send("/live/clip/add/notes", args...); err != nil {
+		if err := client.AddClipNotes(ctx, input.TrackIndex, input.ClipIndex, notes); err != nil {
 			return ClipWriteOutput{}, err
 		}
 	}
-	if err := client.Send("/live/clip/set/name", track, clip, wanted.Name); err != nil {
+	if err := client.SetClipName(ctx, input.TrackIndex, input.ClipIndex, wanted.Name); err != nil {
 		return ClipWriteOutput{}, err
 	}
 
 	// Read it back and check. This is what makes "the round trip closes" a claim
 	// that gets tested on every single write rather than once at design time.
-	after, err := loadClipForNotation(client, input.TrackIndex, input.ClipIndex)
+	after, err := loadClipForNotation(ctx, client, input.TrackIndex, input.ClipIndex)
 	if err != nil {
 		return ClipWriteOutput{}, err
 	}
@@ -268,35 +261,16 @@ func writeClipNotation(client clipNotationClient, input ClipWriteInput) (ClipWri
 }
 
 // loadClipForNotation gathers everything the notation header and note lines need.
-func loadClipForNotation(client clipNotationClient, trackIndex, clipIndex int) (notation.Clip, error) {
-	track, clip := int32(trackIndex), int32(clipIndex)
-
-	nameRes, err := client.Query("/live/clip/get/name", track, clip)
+func loadClipForNotation(ctx context.Context, client *live.Client, trackIndex, clipIndex int) (notation.Clip, error) {
+	name, err := client.ClipName(ctx, trackIndex, clipIndex)
 	if err != nil {
 		return notation.Clip{}, err
 	}
-	if err := ensureResponseLen(nameRes, 3); err != nil {
-		return notation.Clip{}, err
-	}
-	name := fmt.Sprint(nameRes[2])
-
-	lengthRes, err := client.Query("/live/clip/get/length", track, clip)
+	length, err := client.ClipLength(ctx, trackIndex, clipIndex)
 	if err != nil {
 		return notation.Clip{}, err
 	}
-	if err := ensureResponseLen(lengthRes, 3); err != nil {
-		return notation.Clip{}, err
-	}
-	length, err := abletonosc.AsFloat64(lengthRes[2])
-	if err != nil {
-		return notation.Clip{}, err
-	}
-
-	sigNum, err := querySignaturePart(client, "/live/song/get/signature_numerator")
-	if err != nil {
-		return notation.Clip{}, err
-	}
-	sigDen, err := querySignaturePart(client, "/live/song/get/signature_denominator")
+	sigNum, sigDen, err := client.TimeSignature(ctx)
 	if err != nil {
 		return notation.Clip{}, err
 	}
@@ -304,24 +278,18 @@ func loadClipForNotation(client clipNotationClient, trackIndex, clipIndex int) (
 	if err != nil {
 		return notation.Clip{}, err
 	}
-
-	notesRes, err := client.Query("/live/clip/get/notes", track, clip)
+	rawNotes, err := client.ClipNotes(ctx, trackIndex, clipIndex)
 	if err != nil {
 		return notation.Clip{}, err
 	}
-	_, _, midiNotes, err := parseClipNotesResponse(notesRes)
-	if err != nil {
-		return notation.Clip{}, err
-	}
-
-	notes := make([]notation.Note, 0, len(midiNotes))
-	for _, n := range midiNotes {
+	notes := make([]notation.Note, 0, len(rawNotes))
+	for _, n := range rawNotes {
 		notes = append(notes, notation.Note{
 			Pitch:     n.Pitch,
 			StartTime: n.StartTime,
 			Duration:  n.Duration,
 			Velocity:  n.Velocity,
-			Mute:      n.Mute != nil && *n.Mute,
+			Mute:      n.Mute,
 		})
 	}
 
@@ -332,26 +300,4 @@ func loadClipForNotation(client clipNotationClient, trackIndex, clipIndex int) (
 		SigDen: sigDen,
 		Notes:  notes,
 	}, nil
-}
-
-func queryBool(client clipNotationClient, address string, args ...interface{}) (bool, error) {
-	res, err := client.Query(address, args...)
-	if err != nil {
-		return false, err
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, err
-	}
-	return abletonosc.AsBool(res[2])
-}
-
-func querySignaturePart(client clipNotationClient, address string) (int, error) {
-	res, err := client.Query(address)
-	if err != nil {
-		return 0, err
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, err
-	}
-	return abletonosc.AsInt(res[0])
 }

@@ -9,7 +9,7 @@ import (
 
 func TestLoadDefaults(t *testing.T) {
 	// Clear any env vars that might be set.
-	for _, key := range []string{"ABLETON_OSC_HOST", "ABLETON_OSC_PORT", "ABLETON_OSC_CLIENT_PORT", "ABLETON_OSC_TIMEOUT_MS", "ABLETON_OSC_TASTE_PROFILE_PATH", "ABLETON_OSC_SPLICE_PATH"} {
+	for _, key := range []string{"ABLETON_OSC_HOST", "ABLETON_OSC_PORT", "ABLETON_OSC_CLIENT_HOST", "ABLETON_OSC_CLIENT_PORT", "ABLETON_OSC_TIMEOUT_MS", "ABLETON_OSC_TASTE_PROFILE_PATH", "ABLETON_OSC_SPLICE_PATH"} {
 		t.Setenv(key, "")
 	}
 
@@ -20,6 +20,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.AbletonPort != 11000 {
 		t.Errorf("AbletonPort = %d, want %d", cfg.AbletonPort, 11000)
+	}
+	if cfg.AbletonClientHost != "" {
+		t.Errorf("AbletonClientHost = %q, want empty", cfg.AbletonClientHost)
 	}
 	if cfg.AbletonClientPort != 11001 {
 		t.Errorf("AbletonClientPort = %d, want %d", cfg.AbletonClientPort, 11001)
@@ -38,6 +41,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("ABLETON_OSC_HOST", "192.168.1.100")
 	t.Setenv("ABLETON_OSC_PORT", "12000")
+	t.Setenv("ABLETON_OSC_CLIENT_HOST", "0.0.0.0")
 	t.Setenv("ABLETON_OSC_CLIENT_PORT", "12001")
 	t.Setenv("ABLETON_OSC_TIMEOUT_MS", "1000")
 	t.Setenv("ABLETON_OSC_TASTE_PROFILE_PATH", "/tmp/taste-profile.json")
@@ -50,6 +54,9 @@ func TestLoadFromEnv(t *testing.T) {
 	}
 	if cfg.AbletonPort != 12000 {
 		t.Errorf("AbletonPort = %d, want %d", cfg.AbletonPort, 12000)
+	}
+	if cfg.AbletonClientHost != "0.0.0.0" {
+		t.Errorf("AbletonClientHost = %q, want %q", cfg.AbletonClientHost, "0.0.0.0")
 	}
 	if cfg.AbletonClientPort != 12001 {
 		t.Errorf("AbletonClientPort = %d, want %d", cfg.AbletonClientPort, 12001)

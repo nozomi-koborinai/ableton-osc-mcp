@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -45,25 +45,20 @@ type AutogainTracksOutput struct {
 	Results     []AutogainTrackResult `json:"results"`
 }
 
-type autogainClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
 type sleeperFunc func(time.Duration)
 
-func NewAbletonAutogainTracks(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[AutogainTracksInput, AutogainTracksOutput]{
+func newAbletonAutogainTracks(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[AutogainTracksInput, AutogainTracksOutput]{
 		Name:        "ableton_autogain_tracks",
 		Description: "Ableton Live: iteratively adjust track volumes toward a target meter level while audio is playing",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, input AutogainTracksInput) (AutogainTracksOutput, error) {
-			return autogainTracks(client, input, time.Sleep)
+			return autogainTracks(ctx, client, input, time.Sleep)
 		},
 	})
 }
 
-func autogainTracks(client autogainClient, input AutogainTracksInput, sleep sleeperFunc) (AutogainTracksOutput, error) {
+func autogainTracks(ctx context.Context, client *live.Client, input AutogainTracksInput, sleep sleeperFunc) (AutogainTracksOutput, error) {
 	target := defaultAutogainTargetLevel
 	if input.TargetLevel != nil {
 		target = *input.TargetLevel
@@ -97,14 +92,14 @@ func autogainTracks(client autogainClient, input AutogainTracksInput, sleep slee
 		sleep = time.Sleep
 	}
 
-	indices, err := resolveAutogainTracks(client, input.TrackIndices)
+	indices, err := resolveMixTracks(ctx, client, input.TrackIndices)
 	if err != nil {
 		return AutogainTracksOutput{}, err
 	}
 
 	results := make([]AutogainTrackResult, 0, len(indices))
 	for _, trackIndex := range indices {
-		result, err := autogainOneTrack(client, trackIndex, target, tolerance, maxIters, settleMs, sleep)
+		result, err := autogainOneTrack(ctx, client, trackIndex, target, tolerance, maxIters, settleMs, sleep)
 		if err != nil {
 			return AutogainTracksOutput{}, fmt.Errorf("track %d: %w", trackIndex, err)
 		}
@@ -118,50 +113,19 @@ func autogainTracks(client autogainClient, input AutogainTracksInput, sleep slee
 	}, nil
 }
 
-func resolveAutogainTracks(client autogainClient, requested []int) ([]int, error) {
-	if len(requested) > 0 {
-		out := make([]int, 0, len(requested))
-		seen := make(map[int]bool, len(requested))
-		for _, idx := range requested {
-			if idx < 0 {
-				return nil, errors.New("track_indices must be >= 0")
-			}
-			if seen[idx] {
-				continue
-			}
-			seen[idx] = true
-			out = append(out, idx)
-		}
-		return out, nil
-	}
-
-	namesRes, err := client.Query("/live/song/get/track_names")
-	if err != nil {
-		return nil, fmt.Errorf("list tracks: %w", err)
-	}
-	n := len(namesRes)
-	if n == 0 {
-		return nil, errors.New("no tracks available")
-	}
-	out := make([]int, n)
-	for i := 0; i < n; i++ {
-		out[i] = i
-	}
-	return out, nil
-}
-
 func autogainOneTrack(
-	client autogainClient,
+	ctx context.Context,
+	client *live.Client,
 	trackIndex int,
 	target, tolerance float64,
 	maxIters, settleMs int,
 	sleep sleeperFunc,
 ) (AutogainTrackResult, error) {
-	volume, err := queryTrackVolume(client, trackIndex)
+	volume, err := client.TrackVolumeRaw(ctx, trackIndex)
 	if err != nil {
-		return AutogainTrackResult{}, err
+		return AutogainTrackResult{}, fmt.Errorf("get volume: %w", err)
 	}
-	meterBefore, err := sampleTrackMeter(client, trackIndex, defaultAutogainMeterSamples)
+	meterBefore, err := sampleTrackMeter(ctx, client, trackIndex, defaultAutogainMeterSamples)
 	if err != nil {
 		return AutogainTrackResult{}, err
 	}
@@ -192,7 +156,7 @@ func autogainOneTrack(
 		if math.Abs(nextVol-currentVol) < 1e-4 {
 			break
 		}
-		if err := client.Send("/live/track/set/volume", int32(trackIndex), float32(nextVol)); err != nil {
+		if err := client.SetTrackVolumeRaw(ctx, trackIndex, nextVol); err != nil {
 			return AutogainTrackResult{}, fmt.Errorf("set volume: %w", err)
 		}
 		currentVol = nextVol
@@ -200,7 +164,7 @@ func autogainOneTrack(
 		if settleMs > 0 {
 			sleep(time.Duration(settleMs) * time.Millisecond)
 		}
-		currentMeter, err = sampleTrackMeter(client, trackIndex, defaultAutogainMeterSamples)
+		currentMeter, err = sampleTrackMeter(ctx, client, trackIndex, defaultAutogainMeterSamples)
 		if err != nil {
 			return AutogainTrackResult{}, err
 		}
@@ -225,24 +189,13 @@ func autogainOneTrack(
 	return result, nil
 }
 
-func queryTrackVolume(client autogainClient, trackIndex int) (float64, error) {
-	res, err := client.Query("/live/track/get/volume", int32(trackIndex))
-	if err != nil {
-		return 0, fmt.Errorf("get volume: %w", err)
-	}
-	if err := ensureResponseLen(res, 2); err != nil {
-		return 0, fmt.Errorf("get volume: %w", err)
-	}
-	return abletonosc.AsFloat64(res[1])
-}
-
-func sampleTrackMeter(client autogainClient, trackIndex, samples int) (float64, error) {
+func sampleTrackMeter(ctx context.Context, client *live.Client, trackIndex, samples int) (float64, error) {
 	if samples < 1 {
 		samples = 1
 	}
 	peak := 0.0
 	for i := 0; i < samples; i++ {
-		level, err := queryMeterInterface(client, "/live/track/get/output_meter_level", int32(trackIndex))
+		level, err := client.TrackMeterLevel(ctx, trackIndex)
 		if err != nil {
 			return 0, fmt.Errorf("get meter: %w", err)
 		}
@@ -251,20 +204,6 @@ func sampleTrackMeter(client autogainClient, trackIndex, samples int) (float64, 
 		}
 	}
 	return peak, nil
-}
-
-func queryMeterInterface(client autogainClient, address string, args ...interface{}) (float64, error) {
-	res, err := client.Query(address, args...)
-	if err != nil {
-		return 0, err
-	}
-	if len(res) >= 2 {
-		return abletonosc.AsFloat64(res[1])
-	}
-	if len(res) >= 1 {
-		return abletonosc.AsFloat64(res[0])
-	}
-	return 0, errors.New("empty meter response")
 }
 
 // nextAutogainVolume scales volume toward the target meter reading, limiting one-step change.

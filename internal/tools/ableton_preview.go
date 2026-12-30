@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -27,7 +27,7 @@ type PreviewDestructiveOutput struct {
 	Hint        string   `json:"hint" jsonschema:"How to execute after reviewing the preview"`
 }
 
-func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (PreviewDestructiveOutput, error) {
+func previewDestructive(ctx context.Context, client *live.Client, input PreviewDestructiveInput) (PreviewDestructiveOutput, error) {
 	action := strings.TrimSpace(strings.ToLower(input.Action))
 	out := PreviewDestructiveOutput{
 		Action:      action,
@@ -41,11 +41,11 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 			return out, actionable("missing_args", "track_index is required for delete_track", "Pass track_index of the track to preview.")
 		}
 		idx := *input.TrackIndex
-		name, err := queryTrackName(client, idx)
+		name, err := client.TrackName(ctx, idx)
 		if err != nil {
 			return out, wrapActionable(err, "query_failed", "Check that AbletonOSC is connected, then retry.")
 		}
-		devs := previewDeviceNames(client, idx)
+		devs := previewDeviceNames(ctx, client, idx)
 		out.Summary = fmt.Sprintf("delete track %d %q (%d devices)", idx, name, len(devs))
 		out.Details = append(out.Details, fmt.Sprintf("track: [%d] %s", idx, name))
 		if len(devs) == 0 {
@@ -60,14 +60,14 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 			return out, actionable("missing_args", "track_index and clip_index are required for delete_clip", "Pass both indices of the clip slot to preview.")
 		}
 		t, c := *input.TrackIndex, *input.ClipIndex
-		has, err := queryHasClip(client, t, c)
+		has, err := client.SlotHasClip(ctx, t, c)
 		if err != nil {
 			return out, wrapActionable(err, "query_failed", "Check AbletonOSC connectivity, then retry.")
 		}
 		clipName := ""
 		if has {
-			if res, err := client.Query("/live/clip/get/name", int32(t), int32(c)); err == nil && len(res) >= 3 {
-				clipName = fmt.Sprint(res[2])
+			if name, err := client.ClipName(ctx, t, c); err == nil {
+				clipName = name
 			}
 		}
 		if !has {
@@ -90,7 +90,7 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 			return out, actionable("missing_args", "track_index and device_index are required for delete_device", "Pass both indices of the device to preview.")
 		}
 		t, d := *input.TrackIndex, *input.DeviceIndex
-		devs := previewDeviceNames(client, t)
+		devs := previewDeviceNames(ctx, client, t)
 		if d < 0 || d >= len(devs) {
 			return out, actionable("invalid_device_index",
 				fmt.Sprintf("device_index %d out of range (%d devices on track %d)", d, len(devs), t),
@@ -106,7 +106,7 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 			return out, actionable("missing_args", "track_index and clip_index are required for clear_clip_notes", "Pass both indices of the MIDI clip to preview.")
 		}
 		t, c := *input.TrackIndex, *input.ClipIndex
-		has, err := queryHasClip(client, t, c)
+		has, err := client.SlotHasClip(ctx, t, c)
 		if err != nil {
 			return out, wrapActionable(err, "query_failed", "Check AbletonOSC connectivity, then retry.")
 		}
@@ -116,11 +116,8 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 				"Create or select a MIDI clip first, then retry.")
 		}
 		n := 0
-		if res, err := client.Query("/live/clip/get/notes", int32(t), int32(c)); err == nil {
-			// Stock reply starts with track, clip, then flat note fields (5 per note).
-			if len(res) >= 2 {
-				n = (len(res) - 2) / 5
-			}
+		if notes, err := client.ClipNotes(ctx, t, c); err == nil {
+			n = len(notes)
 		}
 		out.Summary = fmt.Sprintf("clear all notes in clip [%d,%d] (~%d notes)", t, c, n)
 		out.Details = append(out.Details, fmt.Sprintf("estimated_notes: %d", n))
@@ -131,7 +128,7 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 			return out, actionable("missing_args", "scene_index is required for clear_scene_clips", "Pass the scene row to clear.")
 		}
 		scene := *input.SceneIndex
-		numTracks, err := queryNumTracks(client)
+		numTracks, err := client.NumTracks(ctx)
 		if err != nil {
 			return out, wrapActionable(err, "query_failed", "Check AbletonOSC connectivity, then retry.")
 		}
@@ -144,13 +141,13 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 		}
 		occupied := 0
 		for _, t := range tracks {
-			has, err := queryHasClip(client, t, scene)
+			has, err := client.SlotHasClip(ctx, t, scene)
 			if err != nil {
 				return out, wrapActionable(err, "query_failed", "Check AbletonOSC connectivity, then retry.")
 			}
 			if has {
 				occupied++
-				name, _ := queryTrackName(client, t)
+				name, _ := client.TrackName(ctx, t)
 				out.Details = append(out.Details, fmt.Sprintf("track %d %q scene %d: has clip → delete", t, name, scene))
 			}
 		}
@@ -171,16 +168,16 @@ func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (Previ
 	return out, nil
 }
 
-func previewDeviceNames(client oscQuerier, trackIndex int) []string {
-	res, err := client.Query("/live/track/get/devices/name", int32(trackIndex))
-	if err != nil || len(res) < 1 {
+func previewDeviceNames(ctx context.Context, client *live.Client, trackIndex int) []string {
+	names, err := client.DeviceNames(ctx, trackIndex)
+	if err != nil {
 		return nil
 	}
-	return toStringSlice(res[1:])
+	return names
 }
 
-func NewAbletonPreviewDestructive(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[PreviewDestructiveInput, PreviewDestructiveOutput]{
+func newAbletonPreviewDestructive(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[PreviewDestructiveInput, PreviewDestructiveOutput]{
 		Name:        "ableton_preview_destructive",
 		Description: "Ableton Live: preview a destructive action (delete track/clip/device, clear notes, clear scene clips) as a diff summary without executing. Review the summary, then call the matching tool with confirm=true.",
 		Annotations: mcpserver.ReadOnly(),
@@ -188,7 +185,7 @@ func NewAbletonPreviewDestructive(client *abletonosc.Client) mcpserver.Tool {
 			if strings.TrimSpace(input.Action) == "" {
 				return PreviewDestructiveOutput{}, errors.New("action is required")
 			}
-			return previewDestructive(client, input)
+			return previewDestructive(ctx, client, input)
 		},
 	})
 }

@@ -1,14 +1,17 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type snapshotQueryResult struct {
-	values []interface{}
+	values []any
 	err    error
 }
 
@@ -16,7 +19,11 @@ type snapshotQuerierStub struct {
 	results map[string]snapshotQueryResult
 }
 
-func (s snapshotQuerierStub) Query(address string, _ ...interface{}) ([]interface{}, error) {
+func (s snapshotQuerierStub) Send(_ context.Context, _ string, _ ...any) error {
+	return nil
+}
+
+func (s snapshotQuerierStub) Query(_ context.Context, address string, _ ...any) ([]any, error) {
 	result, ok := s.results[address]
 	if !ok {
 		return nil, errors.New("unexpected query")
@@ -27,16 +34,16 @@ func (s snapshotQuerierStub) Query(address string, _ ...interface{}) ([]interfac
 func TestGetSessionSnapshot(t *testing.T) {
 	t.Parallel()
 
-	client := snapshotQuerierStub{results: map[string]snapshotQueryResult{
-		"/live/song/get/tempo":      {values: []interface{}{float32(128)}},
-		"/live/song/get/is_playing": {values: []interface{}{int32(1)}},
-		"/live/song/get/num_scenes": {values: []interface{}{int32(8)}},
+	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
+		"/live/song/get/tempo":      {values: []any{float32(128)}},
+		"/live/song/get/is_playing": {values: []any{int32(1)}},
+		"/live/song/get/num_scenes": {values: []any{int32(8)}},
 		"/live/song/get/track_names": {
-			values: []interface{}{"Drums", "Bass"},
+			values: []any{"Drums", "Bass"},
 		},
 	}}
 
-	got, err := getSessionSnapshot(client)
+	got, err := getSessionSnapshot(context.Background(), live.New(stub))
 	if err != nil {
 		t.Fatalf("getSessionSnapshot() error = %v", err)
 	}
@@ -58,11 +65,11 @@ func TestGetSessionSnapshot(t *testing.T) {
 func TestGetSessionSnapshotReturnsContextualError(t *testing.T) {
 	t.Parallel()
 
-	client := snapshotQuerierStub{results: map[string]snapshotQueryResult{
+	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
 		"/live/song/get/tempo": {err: errors.New("timeout")},
 	}}
 
-	_, err := getSessionSnapshot(client)
+	_, err := getSessionSnapshot(context.Background(), live.New(stub))
 	if err == nil {
 		t.Fatal("getSessionSnapshot() error = nil, want error")
 	}
@@ -74,14 +81,14 @@ func TestGetSessionSnapshotReturnsContextualError(t *testing.T) {
 func TestGetSessionSnapshotReturnsEmptyTrackList(t *testing.T) {
 	t.Parallel()
 
-	client := snapshotQuerierStub{results: map[string]snapshotQueryResult{
-		"/live/song/get/tempo":       {values: []interface{}{float64(120)}},
-		"/live/song/get/is_playing":  {values: []interface{}{false}},
-		"/live/song/get/num_scenes":  {values: []interface{}{0}},
-		"/live/song/get/track_names": {values: []interface{}{}},
+	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
+		"/live/song/get/tempo":       {values: []any{float64(120)}},
+		"/live/song/get/is_playing":  {values: []any{false}},
+		"/live/song/get/num_scenes":  {values: []any{0}},
+		"/live/song/get/track_names": {values: []any{}},
 	}}
 
-	got, err := getSessionSnapshot(client)
+	got, err := getSessionSnapshot(context.Background(), live.New(stub))
 	if err != nil {
 		t.Fatalf("getSessionSnapshot() error = %v", err)
 	}

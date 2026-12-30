@@ -91,41 +91,6 @@ func TestBuildInputSchemaEmptyStructHasPropertiesObject(t *testing.T) {
 	}
 }
 
-func TestBuildInputSchemaOptions(t *testing.T) {
-	type optInput struct {
-		Action string   `json:"action" jsonschema:"Action to run"`
-		Level  float64  `json:"level" jsonschema:"Output level"`
-		Tags   []string `json:"tags,omitempty" jsonschema:"Tags"`
-	}
-
-	raw, err := BuildInputSchema[optInput](
-		WithEnum("action", "play", "stop"),
-		WithRange("level", 0, 1),
-		WithMinItems("tags", 1),
-		WithMaxItems("tags", 5),
-	)
-	if err != nil {
-		t.Fatalf("BuildInputSchema: %v", err)
-	}
-
-	var got map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	props := got["properties"].(map[string]any)
-	if enum := props["action"].(map[string]any)["enum"].([]any); len(enum) != 2 {
-		t.Errorf("action enum = %v, want 2 items", enum)
-	}
-	level := props["level"].(map[string]any)
-	if level["minimum"] != float64(0) || level["maximum"] != float64(1) {
-		t.Errorf("level range = (%v, %v), want (0, 1)", level["minimum"], level["maximum"])
-	}
-	tags := props["tags"].(map[string]any)
-	if tags["minItems"] != float64(1) || tags["maxItems"] != float64(5) {
-		t.Errorf("tags items = (%v, %v), want (1, 5)", tags["minItems"], tags["maxItems"])
-	}
-}
-
 func TestBuildInputSchemaErrors(t *testing.T) {
 	type badConstraint struct {
 		X int `json:"x" schema:"minimum=notanumber"`
@@ -139,12 +104,5 @@ func TestBuildInputSchemaErrors(t *testing.T) {
 	}
 	if _, err := BuildInputSchema[unknownKey](); err == nil {
 		t.Error("expected error for unsupported schema constraint")
-	}
-
-	type validInput struct {
-		X int `json:"x" jsonschema:"Value"`
-	}
-	if _, err := BuildInputSchema[validInput](WithMin("missing", 0)); err == nil {
-		t.Error("expected error when SchemaOption names a missing field")
 	}
 }

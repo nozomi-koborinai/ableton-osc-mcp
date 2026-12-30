@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -8,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 const (
@@ -48,12 +49,7 @@ type variationOptions struct {
 	Seed       int64
 }
 
-type variationClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-func createDrumVariation(client variationClient, input CreateDrumVariationInput) (CreateDrumVariationOutput, error) {
+func createDrumVariation(ctx context.Context, client *live.Client, input CreateDrumVariationInput) (CreateDrumVariationOutput, error) {
 	if err := validateTrackClipIndices(input.TrackIndex, input.SourceClipIndex); err != nil {
 		return CreateDrumVariationOutput{}, err
 	}
@@ -73,7 +69,7 @@ func createDrumVariation(client variationClient, input CreateDrumVariationInput)
 		return CreateDrumVariationOutput{}, err
 	}
 
-	targetHasClip, err := queryClipHasClip(client, input.TrackIndex, input.TargetClipIndex)
+	targetHasClip, err := client.SlotHasClip(ctx, input.TrackIndex, input.TargetClipIndex)
 	if err != nil {
 		return CreateDrumVariationOutput{}, fmt.Errorf("check target slot: %w", err)
 	}
@@ -81,19 +77,16 @@ func createDrumVariation(client variationClient, input CreateDrumVariationInput)
 		return CreateDrumVariationOutput{}, errors.New("target_clip_index must be an empty slot to preserve A/B comparison")
 	}
 
-	sourceRes, err := client.Query("/live/clip/get/notes", int32(input.TrackIndex), int32(input.SourceClipIndex))
+	rawNotes, err := client.ClipNotes(ctx, input.TrackIndex, input.SourceClipIndex)
 	if err != nil {
 		return CreateDrumVariationOutput{}, fmt.Errorf("get source notes: %w", err)
 	}
-	_, _, sourceNotes, err := parseClipNotesResponse(sourceRes)
-	if err != nil {
-		return CreateDrumVariationOutput{}, fmt.Errorf("get source notes: %w", err)
-	}
+	sourceNotes := midiNotesFromLive(rawNotes)
 	if len(sourceNotes) == 0 {
 		return CreateDrumVariationOutput{}, errors.New("source clip has no notes to vary")
 	}
 
-	clipLength := queryClipLength(client, input.TrackIndex, input.SourceClipIndex)
+	clipLength := queryClipLength(ctx, client, input.TrackIndex, input.SourceClipIndex)
 	if clipLength <= 0 {
 		clipLength = inferredClipLength(sourceNotes)
 	}
@@ -125,38 +118,27 @@ func createDrumVariation(client variationClient, input CreateDrumVariationInput)
 		return CreateDrumVariationOutput{}, errors.New("variation would not change the source clip")
 	}
 
-	if err := client.Send(
-		"/live/clip_slot/duplicate_clip_to",
-		int32(input.TrackIndex),
-		int32(input.SourceClipIndex),
-		int32(input.TrackIndex),
-		int32(input.TargetClipIndex),
-	); err != nil {
+	if err := client.DuplicateClipTo(ctx, input.TrackIndex, input.SourceClipIndex, input.TrackIndex, input.TargetClipIndex); err != nil {
 		return CreateDrumVariationOutput{}, fmt.Errorf("duplicate source clip: %w", err)
 	}
 
 	if variation == "groove" {
-		if err := replaceVariationNotes(client, input.TrackIndex, input.TargetClipIndex, sourceNotes, notes); err != nil {
+		if err := replaceVariationNotes(ctx, client, input.TrackIndex, input.TargetClipIndex, sourceNotes, notes); err != nil {
 			return CreateDrumVariationOutput{}, err
 		}
 	} else {
-		if err := client.Send("/live/clip/add/notes", addNotesArgs(input.TrackIndex, input.TargetClipIndex, notes[len(sourceNotes):])...); err != nil {
+		if err := client.AddClipNotes(ctx, input.TrackIndex, input.TargetClipIndex, liveNotesFromMidi(notes[len(sourceNotes):])); err != nil {
 			return CreateDrumVariationOutput{}, fmt.Errorf("add variation notes: %w", err)
 		}
 	}
 
-	if err := client.Send(
-		"/live/clip/set/name",
-		int32(input.TrackIndex),
-		int32(input.TargetClipIndex),
-		"Variation: "+variation,
-	); err != nil {
+	if err := client.SetClipName(ctx, input.TrackIndex, input.TargetClipIndex, "Variation: "+variation); err != nil {
 		return CreateDrumVariationOutput{}, fmt.Errorf("set variation clip name: %w", err)
 	}
 
 	fired := false
 	if input.Fire {
-		if err := client.Send("/live/clip_slot/fire", int32(input.TrackIndex), int32(input.TargetClipIndex)); err != nil {
+		if err := client.FireClipSlot(ctx, input.TrackIndex, input.TargetClipIndex); err != nil {
 			return CreateDrumVariationOutput{}, fmt.Errorf("fire variation clip: %w", err)
 		}
 		fired = true
@@ -215,23 +197,12 @@ func resolveVariationOptions(input CreateDrumVariationInput) (variationOptions, 
 	return opts, nil
 }
 
-func queryClipHasClip(client variationClient, trackIndex, clipIndex int) (bool, error) {
-	res, err := client.Query("/live/clip_slot/get/has_clip", int32(trackIndex), int32(clipIndex))
-	if err != nil {
-		return false, err
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, err
-	}
-	return abletonosc.AsBool(res[2])
-}
-
-func replaceVariationNotes(client variationClient, trackIndex, clipIndex int, original, replacement []MidiNote) error {
-	if err := client.Send("/live/clip/remove/notes", int32(trackIndex), int32(clipIndex)); err != nil {
+func replaceVariationNotes(ctx context.Context, client *live.Client, trackIndex, clipIndex int, original, replacement []MidiNote) error {
+	if err := client.RemoveClipNotes(ctx, trackIndex, clipIndex); err != nil {
 		return fmt.Errorf("clear duplicated clip: %w", err)
 	}
-	if err := client.Send("/live/clip/add/notes", addNotesArgs(trackIndex, clipIndex, replacement)...); err != nil {
-		if restoreErr := client.Send("/live/clip/add/notes", addNotesArgs(trackIndex, clipIndex, original)...); restoreErr != nil {
+	if err := client.AddClipNotes(ctx, trackIndex, clipIndex, liveNotesFromMidi(replacement)); err != nil {
+		if restoreErr := client.AddClipNotes(context.WithoutCancel(ctx), trackIndex, clipIndex, liveNotesFromMidi(original)); restoreErr != nil {
 			return fmt.Errorf("add groove variation: %w; restore duplicate also failed: %v", err, restoreErr)
 		}
 		return fmt.Errorf("add groove variation: %w (duplicate restored)", err)

@@ -1,37 +1,40 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type spliceStub struct {
 	hasClip  bool
 	calls    []string
-	reply    []interface{}
+	reply    []any
 	queryErr error
 }
 
-func (s *spliceStub) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (s *spliceStub) Query(_ context.Context, address string, args ...any) ([]any, error) {
 	s.calls = append(s.calls, "Query:"+address)
 	if s.queryErr != nil {
 		return nil, s.queryErr
 	}
 	if address == "/live/clip_slot/get/has_clip" {
-		return []interface{}{int32(0), int32(0), s.hasClip}, nil
+		return []any{int32(0), int32(0), s.hasClip}, nil
 	}
 	if address == "/live/clip_slot/create_audio_clip" {
 		if s.reply != nil {
 			return s.reply, nil
 		}
-		return []interface{}{int32(0), int32(0), "created", args[2]}, nil
+		return []any{int32(0), int32(0), "created", args[2]}, nil
 	}
 	return nil, errors.New("unexpected query: " + address)
 }
 
-func (s *spliceStub) Send(address string, _ ...interface{}) error {
+func (s *spliceStub) Send(_ context.Context, address string, _ ...any) error {
 	s.calls = append(s.calls, "Send:"+address)
 	return nil
 }
@@ -71,8 +74,8 @@ func TestLoadSpliceSample(t *testing.T) {
 	if err := os.WriteFile(abs, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	client := &spliceStub{}
-	got, err := loadSpliceSample(client, root, LoadSpliceSampleInput{
+	stub := &spliceStub{}
+	got, err := loadSpliceSample(context.Background(), live.New(stub), root, LoadSpliceSampleInput{
 		AbsolutePath: abs,
 		TrackIndex:   0,
 		ClipIndex:    0,
@@ -89,8 +92,8 @@ func TestLoadSpliceSample(t *testing.T) {
 func TestLoadSpliceSampleRejectsOccupiedSlot(t *testing.T) {
 	t.Parallel()
 
-	client := &spliceStub{hasClip: true}
-	_, err := loadSpliceSample(client, t.TempDir(), LoadSpliceSampleInput{
+	stub := &spliceStub{hasClip: true}
+	_, err := loadSpliceSample(context.Background(), live.New(stub), t.TempDir(), LoadSpliceSampleInput{
 		AbsolutePath: "/tmp/x.wav",
 		TrackIndex:   0,
 		ClipIndex:    1,
@@ -103,10 +106,10 @@ func TestLoadSpliceSampleRejectsOccupiedSlot(t *testing.T) {
 func TestLoadSpliceSampleUnsupportedLive(t *testing.T) {
 	t.Parallel()
 
-	client := &spliceStub{
-		reply: []interface{}{int32(0), int32(0), "unsupported", "create_audio_clip requires Ableton Live 12.0.5+"},
+	stub := &spliceStub{
+		reply: []any{int32(0), int32(0), "unsupported", "create_audio_clip requires Ableton Live 12.0.5+"},
 	}
-	_, err := loadSpliceSample(client, t.TempDir(), LoadSpliceSampleInput{
+	_, err := loadSpliceSample(context.Background(), live.New(stub), t.TempDir(), LoadSpliceSampleInput{
 		AbsolutePath: "/tmp/x.wav",
 		TrackIndex:   0,
 		ClipIndex:    0,
@@ -134,13 +137,18 @@ func TestResolveSpliceSampleRelativePath(t *testing.T) {
 	}
 }
 
-func TestParseCreateAudioClipResponse(t *testing.T) {
+func TestLoadSpliceSampleRejectsNotAudioTrack(t *testing.T) {
 	t.Parallel()
 
-	if err := parseCreateAudioClipResponse([]interface{}{int32(1), int32(2), "created", "/tmp/a.wav"}, 1, 2); err != nil {
-		t.Fatalf("created reply error = %v", err)
+	stub := &spliceStub{
+		reply: []any{int32(1), int32(2), "not_audio_track"},
 	}
-	if err := parseCreateAudioClipResponse([]interface{}{int32(1), int32(2), "not_audio_track"}, 1, 2); err == nil {
+	_, err := loadSpliceSample(context.Background(), live.New(stub), t.TempDir(), LoadSpliceSampleInput{
+		AbsolutePath: "/tmp/a.wav",
+		TrackIndex:   1,
+		ClipIndex:    2,
+	})
+	if err == nil {
 		t.Fatal("expected not_audio_track error")
 	}
 }
