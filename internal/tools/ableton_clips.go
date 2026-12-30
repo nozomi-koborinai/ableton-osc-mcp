@@ -44,20 +44,6 @@ func midiNotesFromLive(in []live.Note) []MidiNote {
 	return out
 }
 
-func liveNotesFromMidi(in []MidiNote) []live.Note {
-	out := make([]live.Note, 0, len(in))
-	for _, n := range in {
-		out = append(out, live.Note{
-			Pitch:     n.Pitch,
-			StartTime: n.StartTime,
-			Duration:  n.Duration,
-			Velocity:  n.Velocity,
-			Mute:      n.Mute != nil && *n.Mute,
-		})
-	}
-	return out
-}
-
 func parseClipNotesResponse(res []any) (int, int, []MidiNote, error) {
 	trackIndex, clipIndex, raw, err := live.ParseClipNotes(res)
 	if err != nil {
