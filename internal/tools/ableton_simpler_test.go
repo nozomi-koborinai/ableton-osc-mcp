@@ -31,7 +31,7 @@ func TestParseSimplerStateOK(t *testing.T) {
 	// track, device, ok, playback=2(slicing), slicing_playback=1(poly),
 	// slicing_style=1(beat), beat_division=4(1/4), num_slices=8, has_sample=1
 	res := []any{int32(6), int32(0), "ok", int32(2), int32(1), int32(1), int32(4), int32(8), int32(1)}
-	st, err := parseSimplerState(res)
+	st, err := live.ParseSimplerState(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestParseSimplerStateOK(t *testing.T) {
 func TestParseSimplerStateNoSample(t *testing.T) {
 	// has_sample=0, slicing_style/beat_division = -1 (should be omitted → nil)
 	res := []any{int32(6), int32(0), "ok", int32(0), int32(0), int32(-1), int32(-1), int32(0), int32(0)}
-	st, err := parseSimplerState(res)
+	st, err := live.ParseSimplerState(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestParseSimplerStateNoSample(t *testing.T) {
 
 func TestParseSimplerStateNotSimpler(t *testing.T) {
 	res := []any{int32(3), int32(1), "not_simpler"}
-	_, err := parseSimplerState(res)
+	_, err := live.ParseSimplerState(res)
 	if err == nil {
 		t.Fatal("expected error for not_simpler, got nil")
 	}
@@ -84,7 +84,7 @@ func TestParseSimplerStateNotSimpler(t *testing.T) {
 func TestParseSimplerSlices(t *testing.T) {
 	// track, device, ok, sample_rate=44100, sample_length=88200, slices at 0, 22050, 44100
 	res := []any{int32(6), int32(0), "ok", int32(44100), int32(88200), int32(0), int32(22050), int32(44100)}
-	out, err := parseSimplerSlices(res)
+	out, err := live.ParseSimplerSlices(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestParseSimplerSlices(t *testing.T) {
 
 func TestParseSimplerSlicesNoSample(t *testing.T) {
 	res := []any{int32(6), int32(0), "no_sample"}
-	_, err := parseSimplerSlices(res)
+	_, err := live.ParseSimplerSlices(res)
 	if err == nil {
 		t.Fatal("expected error for no_sample, got nil")
 	}

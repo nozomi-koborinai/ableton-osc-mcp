@@ -56,9 +56,9 @@ func TestParseLoadBrowserItemResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseLoadBrowserItemResponse(tt.res)
+			got, err := live.ParseLoadBrowserItem(tt.res)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("parseLoadBrowserItemResponse() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("ParseLoadBrowserItem() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if tt.wantErr && tt.wantStatus == "" {
 				return
@@ -122,9 +122,9 @@ func TestParseLoadDevicePresetResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseLoadDevicePresetResponse(tt.res)
+			got, err := live.ParseLoadDevicePreset(tt.res)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("parseLoadDevicePresetResponse() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("ParseLoadDevicePreset() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if tt.wantErr && tt.wantStatus == "" {
 				return
@@ -154,57 +154,57 @@ func TestParseListBrowserFolderResponse(t *testing.T) {
 
 	t.Run("roots", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseListBrowserFolderResponse([]any{
+		got, err := live.ParseBrowserFolderListing([]any{
 			"roots",
 			"Drums|loadable=False|folder=True",
 			"Instruments|loadable=False|folder=True",
 		}, "", nil)
 		if err != nil {
-			t.Fatalf("parseListBrowserFolderResponse() error = %v", err)
+			t.Fatalf("ParseBrowserFolderListing() error = %v", err)
 		}
-		want := ListBrowserFolderOutput{
-			Items: []BrowserFolderItem{
+		want := live.BrowserFolderListing{
+			Items: []live.BrowserFolderItem{
 				{Name: "Drums", Loadable: false, Folder: true},
 				{Name: "Instruments", Loadable: false, Folder: true},
 			},
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("parseListBrowserFolderResponse() = %#v, want %#v", got, want)
+			t.Errorf("ParseBrowserFolderListing() = %#v, want %#v", got, want)
 		}
 	})
 
 	t.Run("folder_children", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseListBrowserFolderResponse([]any{
+		got, err := live.ParseBrowserFolderListing([]any{
 			"Drums",
 			"Kits",
 			"Street Kit|loadable=True|folder=False",
 			"Core Kit|loadable=True|folder=False",
 		}, "Drums", []string{"Kits"})
 		if err != nil {
-			t.Fatalf("parseListBrowserFolderResponse() error = %v", err)
+			t.Fatalf("ParseBrowserFolderListing() error = %v", err)
 		}
-		want := ListBrowserFolderOutput{
+		want := live.BrowserFolderListing{
 			RootName:  "Drums",
 			PathParts: []string{"Kits"},
-			Items: []BrowserFolderItem{
+			Items: []live.BrowserFolderItem{
 				{Name: "Street Kit", Loadable: true, Folder: false},
 				{Name: "Core Kit", Loadable: true, Folder: false},
 			},
 		}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("parseListBrowserFolderResponse() = %#v, want %#v", got, want)
+			t.Errorf("ParseBrowserFolderListing() = %#v, want %#v", got, want)
 		}
 	})
 
 	t.Run("root_not_found", func(t *testing.T) {
 		t.Parallel()
-		_, err := parseListBrowserFolderResponse([]any{"root_not_found", "Missing"}, "Missing", nil)
+		_, err := live.ParseBrowserFolderListing([]any{"root_not_found", "Missing"}, "Missing", nil)
 		if err == nil {
-			t.Fatal("parseListBrowserFolderResponse() error = nil, want error")
+			t.Fatal("ParseBrowserFolderListing() error = nil, want error")
 		}
 		if !strings.Contains(err.Error(), "root_not_found") {
-			t.Errorf("parseListBrowserFolderResponse() error = %q, want root_not_found", err)
+			t.Errorf("ParseBrowserFolderListing() error = %q, want root_not_found", err)
 		}
 	})
 }
@@ -214,9 +214,9 @@ func TestParseLoadAtPathResponse(t *testing.T) {
 
 	t.Run("loaded", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseLoadAtPathResponse([]any{int32(3), "loaded", "Street Kit", int32(0), int32(1)})
+		got, err := live.ParseLoadAtPath([]any{int32(3), "loaded", "Street Kit", int32(0), int32(1)})
 		if err != nil {
-			t.Fatalf("parseLoadAtPathResponse() error = %v", err)
+			t.Fatalf("ParseLoadAtPath() error = %v", err)
 		}
 		want := live.LoadAtPathResult{
 			TrackIndex:    3,
@@ -226,18 +226,18 @@ func TestParseLoadAtPathResponse(t *testing.T) {
 			DevicesAfter:  1,
 		}
 		if got != want {
-			t.Errorf("parseLoadAtPathResponse() = %#v, want %#v", got, want)
+			t.Errorf("ParseLoadAtPath() = %#v, want %#v", got, want)
 		}
 	})
 
 	t.Run("item_not_found", func(t *testing.T) {
 		t.Parallel()
-		_, err := parseLoadAtPathResponse([]any{int32(0), "item_not_found", "Missing"})
+		_, err := live.ParseLoadAtPath([]any{int32(0), "item_not_found", "Missing"})
 		if err == nil {
-			t.Fatal("parseLoadAtPathResponse() error = nil, want error")
+			t.Fatal("ParseLoadAtPath() error = nil, want error")
 		}
 		if !strings.Contains(err.Error(), "item_not_found") {
-			t.Errorf("parseLoadAtPathResponse() error = %q, want item_not_found", err)
+			t.Errorf("ParseLoadAtPath() error = %q, want item_not_found", err)
 		}
 	})
 }

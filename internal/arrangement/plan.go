@@ -69,7 +69,7 @@ func ResolveSections(ctx context.Context, client *live.Client, sections []SongSe
 		if section.SceneIndex >= len(names) {
 			return nil, actionerr.New("song_target_missing",
 				fmt.Sprintf("sections[%d] names scene %d, but the set has %d scenes", i, section.SceneIndex, len(names)),
-				"Call ableton_get_scene_names and use the indices it lists. Nothing in Live was touched.")
+				"Call ableton_snapshot and use the scene indices it lists. Nothing in Live was touched.")
 		}
 		section.Name = strings.TrimSpace(section.Name)
 		if section.Name == "" {

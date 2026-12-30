@@ -12,6 +12,7 @@ type matchTempoStub struct {
 	hasClip  bool
 	isAudio  bool
 	warping  bool
+	warpMode int32
 	tempo    float64
 	length   float64
 	calls    []string
@@ -19,42 +20,53 @@ type matchTempoStub struct {
 	queryErr map[string]error
 }
 
-func (s *matchTempoStub) Query(_ context.Context, address string, _ ...any) ([]any, error) {
+func (s *matchTempoStub) Query(_ context.Context, address string, args ...any) ([]any, error) {
 	if err := s.queryErr[address]; err != nil {
 		return nil, err
 	}
 	switch address {
 	case "/live/clip_slot/get/has_clip":
-		return []any{int32(0), int32(0), s.hasClip}, nil
+		return []any{args[0], args[1], s.hasClip}, nil
 	case "/live/clip/get/is_audio_clip":
-		return []any{int32(0), int32(0), s.isAudio}, nil
+		if !s.hasClip {
+			return nil, errors.New("clip slot empty")
+		}
+		return []any{args[0], args[1], s.isAudio}, nil
 	case "/live/song/get/tempo":
 		return []any{float32(s.tempo)}, nil
 	case "/live/clip/get/length":
-		return []any{int32(0), int32(0), float32(s.length)}, nil
+		return []any{args[0], args[1], float32(s.length)}, nil
 	case "/live/clip/get/warping":
-		return []any{int32(0), int32(0), s.warping}, nil
+		return []any{args[0], args[1], s.warping}, nil
+	case "/live/clip/get/warp_mode":
+		return []any{args[0], args[1], s.warpMode}, nil
 	default:
 		return nil, errors.New("unexpected query: " + address)
 	}
 }
 
-func (s *matchTempoStub) Send(_ context.Context, address string, _ ...any) error {
+func (s *matchTempoStub) Send(_ context.Context, address string, args ...any) error {
 	s.calls = append(s.calls, address)
 	if err := s.sendErr[address]; err != nil {
 		return err
 	}
-	if address == "/live/clip/set/warping" {
+	switch address {
+	case "/live/clip/set/warping":
 		s.warping = true
-		// Live often reports a different beat length once warp is enabled.
 		if s.length > 0 {
 			s.length = s.length * 1.25
+		}
+	case "/live/clip/set/warp_mode":
+		if len(args) >= 3 {
+			if v, ok := args[2].(int32); ok {
+				s.warpMode = v
+			}
 		}
 	}
 	return nil
 }
 
-func TestMatchClipTempo(t *testing.T) {
+func TestClipPropertiesMatchTempo(t *testing.T) {
 	t.Parallel()
 
 	stub := &matchTempoStub{
@@ -63,19 +75,20 @@ func TestMatchClipTempo(t *testing.T) {
 		tempo:   128,
 		length:  4,
 	}
-	got, err := matchClipTempo(context.Background(), live.New(stub), MatchClipTempoInput{
+	got, err := handleClipProperties(context.Background(), live.New(stub), ClipPropertiesInput{
 		TrackIndex: 0,
 		ClipIndex:  1,
-		WarpMode:   "complex",
+		MatchTempo: true,
+		WarpMode:   "Complex",
 		Fire:       true,
 	})
 	if err != nil {
-		t.Fatalf("matchClipTempo() error = %v", err)
+		t.Fatalf("handleClipProperties(match_tempo) error = %v", err)
 	}
-	if !got.Warping || got.WarpMode != "complex" || got.TempoBPM != 128 || !got.Fired {
+	if got.Warping == nil || !*got.Warping || got.WarpModeName != "Complex" || got.TempoBPM == nil || *got.TempoBPM != 128 || got.Fired == nil || !*got.Fired {
 		t.Errorf("got = %#v", got)
 	}
-	if got.LengthBeatsBefore != 4 || got.LengthBeats <= 4 {
+	if got.LengthBeatsBefore == nil || *got.LengthBeatsBefore != 4 || got.LengthBeats <= 4 {
 		t.Errorf("lengths before/after = %v / %v", got.LengthBeatsBefore, got.LengthBeats)
 	}
 	if !containsCall(stub.calls, "/live/clip/set/warping") || !containsCall(stub.calls, "/live/clip/set/warp_mode") {
@@ -83,40 +96,29 @@ func TestMatchClipTempo(t *testing.T) {
 	}
 }
 
-func TestMatchClipTempoRejectsMIDI(t *testing.T) {
+func TestClipPropertiesMatchTempoRejectsMIDI(t *testing.T) {
 	t.Parallel()
 
-	_, err := matchClipTempo(context.Background(), live.New(&matchTempoStub{hasClip: true, isAudio: false, tempo: 120, length: 4}), MatchClipTempoInput{
+	_, err := handleClipProperties(context.Background(), live.New(&matchTempoStub{hasClip: true, isAudio: false, tempo: 120, length: 4}), ClipPropertiesInput{
 		TrackIndex: 0,
 		ClipIndex:  0,
+		MatchTempo: true,
 	})
 	if err == nil {
 		t.Fatal("expected MIDI rejection")
 	}
 }
 
-func TestMatchClipTempoRejectsEmptySlot(t *testing.T) {
+func TestClipPropertiesMatchTempoRejectsEmptySlot(t *testing.T) {
 	t.Parallel()
 
-	_, err := matchClipTempo(context.Background(), live.New(&matchTempoStub{hasClip: false}), MatchClipTempoInput{
+	_, err := handleClipProperties(context.Background(), live.New(&matchTempoStub{hasClip: false}), ClipPropertiesInput{
 		TrackIndex: 0,
 		ClipIndex:  0,
+		MatchTempo: true,
 	})
 	if err == nil {
 		t.Fatal("expected empty slot error")
-	}
-}
-
-func TestResolveWarpMode(t *testing.T) {
-	t.Parallel()
-
-	name, value, err := resolveWarpMode("")
-	if err != nil || name != "beats" || value != 0 {
-		t.Fatalf("default = %s %d %v", name, value, err)
-	}
-	_, _, err = resolveWarpMode("texture")
-	if err == nil {
-		t.Fatal("expected invalid warp mode error")
 	}
 }
 

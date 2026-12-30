@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
@@ -11,10 +12,9 @@ import (
 
 // Mixer envelope parameter indices when device_index is -1.
 const (
-	MixerParamVolume  = 0
-	MixerParamPanning = 1
-	// MixerParamSendBase + N selects send N (return A = 2, B = 3, …).
-	MixerParamSendBase = 2
+	MixerParamVolume   = 0
+	MixerParamPanning  = 1
+	MixerParamSendBase = 2 // MixerParamSendBase + N selects send N (return A = 2, B = 3, …).
 )
 
 // EnvelopeStep is one automation step: hold `value` from `time` for `duration` beats.
@@ -29,28 +29,31 @@ type EnvelopeSample struct {
 	Value float64 `json:"value"`
 }
 
-type ClipEnvelopeTarget struct {
-	TrackIndex     int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	ClipIndex      int `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
-	DeviceIndex    int `json:"device_index" jsonschema:"Device index, or -1 for mixer (volume/panning/sends)"`
-	ParameterIndex int `json:"parameter_index" jsonschema:"For mixer (-1): 0=volume, 1=panning, 2+N=send N. For devices: parameter index from get_device_parameters"`
+type ClipEnvelopeInput struct {
+	Action         string         `json:"action" jsonschema:"Action: get (sample via value_at_time), set_steps (write steps), clear (clear one envelope), or clear_all (clear all envelopes on the clip)" schema:"enum=get,enum=set_steps,enum=clear,enum=clear_all"`
+	TrackIndex     int            `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex      int            `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	DeviceIndex    int            `json:"device_index,omitempty" jsonschema:"Device index, or -1 for mixer (0=volume, 1=panning, 2+N=send N); ignored for clear_all"`
+	ParameterIndex int            `json:"parameter_index,omitempty" jsonschema:"Parameter index (mixer: 0=volume, 1=panning, 2+N=send N; device: from ableton_device_params); ignored for clear_all"`
+	StartBeats     *float64       `json:"start_beats,omitempty" jsonschema:"For get: sample window start in beats (default 0)"`
+	EndBeats       *float64       `json:"end_beats,omitempty" jsonschema:"For get: sample window end in beats (default clip length)"`
+	StepBeats      *float64       `json:"step_beats,omitempty" jsonschema:"For get: sample step in beats (default 0.25)"`
+	Steps          []EnvelopeStep `json:"steps,omitempty" jsonschema:"For set_steps: automation steps to insert"`
+	Clear          bool           `json:"clear,omitempty" jsonschema:"For set_steps: if true, clear existing envelope before inserting"`
+	Confirm        bool           `json:"confirm,omitempty" jsonschema:"For clear and clear_all: must be true to execute; omit/false returns a preview without clearing"`
 }
 
-type GetClipEnvelopeInput struct {
-	ClipEnvelopeTarget
-	StartBeats *float64 `json:"start_beats,omitempty" jsonschema:"Sample window start (default 0)"`
-	EndBeats   *float64 `json:"end_beats,omitempty" jsonschema:"Sample window end (default clip length)"`
-	StepBeats  *float64 `json:"step_beats,omitempty" jsonschema:"Sample step (default 0.25 beats)"`
-}
-
-type GetClipEnvelopeOutput struct {
+type ClipEnvelopeOutput struct {
+	Action         string           `json:"action"`
 	TrackIndex     int              `json:"track_index"`
 	ClipIndex      int              `json:"clip_index"`
-	DeviceIndex    int              `json:"device_index"`
-	ParameterIndex int              `json:"parameter_index"`
+	DeviceIndex    *int             `json:"device_index,omitempty"`
+	ParameterIndex *int             `json:"parameter_index,omitempty"`
 	ParamName      string           `json:"param_name,omitempty"`
-	Exists         bool             `json:"exists"`
-	Samples        []EnvelopeSample `json:"samples,omitempty" jsonschema:"Sampled envelope via value_at_time (Live 11 cannot list breakpoints)"`
+	Exists         *bool            `json:"exists,omitempty"`
+	Samples        []EnvelopeSample `json:"samples,omitempty" jsonschema:"Sampled envelope via value_at_time (action=get)"`
+	StepsSet       *int             `json:"steps_set,omitempty"`
+	Status         string           `json:"status,omitempty"`
 	Hint           string           `json:"hint,omitempty"`
 }
 
@@ -75,192 +78,141 @@ func mapEnvelopeError(err error) error {
 	}
 }
 
-func convertClipEnvelope(in live.ClipEnvelope) GetClipEnvelopeOutput {
-	samples := make([]EnvelopeSample, 0, len(in.Samples))
-	for _, s := range in.Samples {
-		samples = append(samples, EnvelopeSample{Time: s.Time, Value: s.Value})
-	}
-	return GetClipEnvelopeOutput{
-		TrackIndex:     in.TrackIndex,
-		ClipIndex:      in.ClipIndex,
-		DeviceIndex:    in.DeviceIndex,
-		ParameterIndex: in.ParameterIndex,
-		ParamName:      in.ParamName,
-		Exists:         in.Exists,
-		Samples:        samples,
-		Hint:           in.Hint,
-	}
-}
-
-func parseEnvelopeGet(res []any, deviceIndex, parameterIndex int) (GetClipEnvelopeOutput, error) {
-	in, err := live.ParseClipEnvelope(res, deviceIndex, parameterIndex)
-	return convertClipEnvelope(in), mapEnvelopeError(err)
-}
-
-func newAbletonGetClipEnvelope(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[GetClipEnvelopeInput, GetClipEnvelopeOutput]{
-		Name:        "ableton_get_clip_envelope",
-		Description: "Ableton Live: sample a Session clip automation envelope (volume/panning/send or device param). Live 11 cannot list breakpoints — returns a time/value grid via value_at_time. device_index=-1 selects mixer (0=volume, 1=panning, 2+N=send N). Requires the browser patch.",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input GetClipEnvelopeInput) (GetClipEnvelopeOutput, error) {
-			if err := validateEnvelopeTarget(input.ClipEnvelopeTarget); err != nil {
-				return GetClipEnvelopeOutput{}, err
-			}
-			in, err := client.ClipEnvelope(ctx,
-				input.TrackIndex, input.ClipIndex, input.DeviceIndex, input.ParameterIndex,
-				live.EnvelopeWindow{
-					StartBeats: input.StartBeats,
-					EndBeats:   input.EndBeats,
-					StepBeats:  input.StepBeats,
-				})
-			if err != nil {
-				var se *live.StatusError
-				if errors.As(err, &se) {
-					return convertClipEnvelope(in), mapEnvelopeError(err)
-				}
-				return GetClipEnvelopeOutput{}, wrapActionable(err, "envelope_unavailable",
-					"Install/update the browser patch and restart or hot-reload AbletonOSC, then retry.")
-			}
-			return convertClipEnvelope(in), nil
-		},
-	})
-}
-
-type SetClipEnvelopeStepsInput struct {
-	ClipEnvelopeTarget
-	Steps []EnvelopeStep `json:"steps" jsonschema:"Automation steps to insert (time/duration/value)"`
-	Clear bool           `json:"clear,omitempty" jsonschema:"If true, clear the existing envelope before inserting"`
-}
-
-type SetClipEnvelopeStepsOutput struct {
-	TrackIndex     int    `json:"track_index"`
-	ClipIndex      int    `json:"clip_index"`
-	DeviceIndex    int    `json:"device_index"`
-	ParameterIndex int    `json:"parameter_index"`
-	ParamName      string `json:"param_name,omitempty"`
-	StepsSet       int    `json:"steps_set"`
-}
-
-func convertSetEnvelopeSteps(in live.SetClipEnvelopeResult) SetClipEnvelopeStepsOutput {
-	return SetClipEnvelopeStepsOutput{
-		TrackIndex:     in.TrackIndex,
-		ClipIndex:      in.ClipIndex,
-		DeviceIndex:    in.DeviceIndex,
-		ParameterIndex: in.ParameterIndex,
-		ParamName:      in.ParamName,
-		StepsSet:       in.StepsSet,
-	}
-}
-
-func parseEnvelopeSetSteps(res []any) (SetClipEnvelopeStepsOutput, error) {
-	in, err := live.ParseSetClipEnvelopeSteps(res)
-	return convertSetEnvelopeSteps(in), mapEnvelopeError(err)
-}
-
-func newAbletonSetClipEnvelopeSteps(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetClipEnvelopeStepsInput, SetClipEnvelopeStepsOutput]{
-		Name:        "ableton_set_clip_envelope_steps",
-		Description: "Ableton Live: write Session clip automation steps (volume, panning, send, or device param). Creates the envelope if needed. Optional clear=true replaces existing points. device_index=-1 is mixer (0=volume, 1=panning, 2+N=send N). Requires the browser patch. Arrangement clips are not supported.",
+func newAbletonClipEnvelope(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ClipEnvelopeInput, ClipEnvelopeOutput]{
+		Name:        "ableton_clip_envelope",
+		Description: "Ableton Live: read, write, or clear Session clip automation envelopes (volume/panning/send via device_index=-1 where 0=volume, 1=panning, 2+N=send N, or device params via device_index >= 0). Requires the browser patch. clear and clear_all require confirm=true.",
 		Annotations: mcpserver.Destructive(),
-		Handler: func(ctx context.Context, input SetClipEnvelopeStepsInput) (SetClipEnvelopeStepsOutput, error) {
-			if err := validateEnvelopeTarget(input.ClipEnvelopeTarget); err != nil {
-				return SetClipEnvelopeStepsOutput{}, err
+		Handler: func(ctx context.Context, in ClipEnvelopeInput) (ClipEnvelopeOutput, error) {
+			if in.TrackIndex < 0 || in.ClipIndex < 0 {
+				return ClipEnvelopeOutput{}, errors.New("track_index and clip_index must be >= 0")
 			}
-			if len(input.Steps) == 0 {
-				return SetClipEnvelopeStepsOutput{}, errors.New("steps must not be empty")
-			}
-			steps := make([]live.EnvelopeStep, 0, len(input.Steps))
-			for _, s := range input.Steps {
-				if s.Duration < 0 {
-					return SetClipEnvelopeStepsOutput{}, errors.New("step duration must be >= 0")
+			action := strings.ToLower(strings.TrimSpace(in.Action))
+			switch action {
+			case "get":
+				if err := validateEnvelopeIndices(in.DeviceIndex, in.ParameterIndex); err != nil {
+					return ClipEnvelopeOutput{}, err
 				}
-				steps = append(steps, live.EnvelopeStep{Time: s.Time, Duration: s.Duration, Value: s.Value})
-			}
-			in, err := client.SetClipEnvelopeSteps(ctx,
-				input.TrackIndex, input.ClipIndex, input.DeviceIndex, input.ParameterIndex,
-				input.Clear, steps)
-			if err != nil {
-				var se *live.StatusError
-				if errors.As(err, &se) {
-					return convertSetEnvelopeSteps(in), mapEnvelopeError(err)
+				res, err := client.ClipEnvelope(ctx,
+					in.TrackIndex, in.ClipIndex, in.DeviceIndex, in.ParameterIndex,
+					live.EnvelopeWindow{
+						StartBeats: in.StartBeats,
+						EndBeats:   in.EndBeats,
+						StepBeats:  in.StepBeats,
+					})
+				if err != nil {
+					var se *live.StatusError
+					if errors.As(err, &se) {
+						return ClipEnvelopeOutput{}, mapEnvelopeError(err)
+					}
+					return ClipEnvelopeOutput{}, wrapActionable(err, "envelope_unavailable",
+						"Install/update the browser patch via `ableton-osc-mcp install-patch` and restart AbletonOSC, then retry.")
 				}
-				return SetClipEnvelopeStepsOutput{}, wrapActionable(err, "envelope_unavailable",
-					"Install/update the browser patch and restart or hot-reload AbletonOSC, then retry.")
+				samples := make([]EnvelopeSample, 0, len(res.Samples))
+				for _, s := range res.Samples {
+					samples = append(samples, EnvelopeSample{Time: s.Time, Value: s.Value})
+				}
+				di, pi, ex := res.DeviceIndex, res.ParameterIndex, res.Exists
+				return ClipEnvelopeOutput{
+					Action:         "get",
+					TrackIndex:     res.TrackIndex,
+					ClipIndex:      res.ClipIndex,
+					DeviceIndex:    &di,
+					ParameterIndex: &pi,
+					ParamName:      res.ParamName,
+					Exists:         &ex,
+					Samples:        samples,
+					Hint:           res.Hint,
+				}, nil
+
+			case "set_steps":
+				if err := validateEnvelopeIndices(in.DeviceIndex, in.ParameterIndex); err != nil {
+					return ClipEnvelopeOutput{}, err
+				}
+				if len(in.Steps) == 0 {
+					return ClipEnvelopeOutput{}, errors.New("steps must not be empty")
+				}
+				steps := make([]live.EnvelopeStep, 0, len(in.Steps))
+				for _, s := range in.Steps {
+					if s.Duration < 0 {
+						return ClipEnvelopeOutput{}, errors.New("step duration must be >= 0")
+					}
+					steps = append(steps, live.EnvelopeStep{Time: s.Time, Duration: s.Duration, Value: s.Value})
+				}
+				res, err := client.SetClipEnvelopeSteps(ctx,
+					in.TrackIndex, in.ClipIndex, in.DeviceIndex, in.ParameterIndex,
+					in.Clear, steps)
+				if err != nil {
+					var se *live.StatusError
+					if errors.As(err, &se) {
+						return ClipEnvelopeOutput{}, mapEnvelopeError(err)
+					}
+					return ClipEnvelopeOutput{}, wrapActionable(err, "envelope_unavailable",
+						"Install/update the browser patch via `ableton-osc-mcp install-patch` and restart AbletonOSC, then retry.")
+				}
+				di, pi, ss := res.DeviceIndex, res.ParameterIndex, res.StepsSet
+				return ClipEnvelopeOutput{
+					Action:         "set_steps",
+					TrackIndex:     res.TrackIndex,
+					ClipIndex:      res.ClipIndex,
+					DeviceIndex:    &di,
+					ParameterIndex: &pi,
+					ParamName:      res.ParamName,
+					StepsSet:       &ss,
+				}, nil
+
+			case "clear", "clear_all":
+				all := action == "clear_all"
+				if !all {
+					if err := validateEnvelopeIndices(in.DeviceIndex, in.ParameterIndex); err != nil {
+						return ClipEnvelopeOutput{}, err
+					}
+				}
+				summary := fmt.Sprintf("clear all envelopes on clip [%d,%d]", in.TrackIndex, in.ClipIndex)
+				if !all {
+					summary = fmt.Sprintf("clear envelope device=%d param=%d on clip [%d,%d]",
+						in.DeviceIndex, in.ParameterIndex, in.TrackIndex, in.ClipIndex)
+				}
+				if err := requireConfirm(in.Confirm, "clear_clip_envelope", summary); err != nil {
+					return ClipEnvelopeOutput{}, err
+				}
+				var (
+					res live.ClearClipEnvelopeResult
+					err error
+				)
+				if all {
+					res, err = client.ClearAllClipEnvelopes(ctx, in.TrackIndex, in.ClipIndex)
+				} else {
+					res, err = client.ClearClipEnvelope(ctx, in.TrackIndex, in.ClipIndex, in.DeviceIndex, in.ParameterIndex)
+				}
+				if err != nil {
+					var se *live.StatusError
+					if errors.As(err, &se) {
+						return ClipEnvelopeOutput{}, mapEnvelopeError(err)
+					}
+					return ClipEnvelopeOutput{}, wrapActionable(err, "envelope_unavailable",
+						"Install/update the browser patch via `ableton-osc-mcp install-patch` and restart AbletonOSC, then retry.")
+				}
+				return ClipEnvelopeOutput{
+					Action:     action,
+					TrackIndex: res.TrackIndex,
+					ClipIndex:  res.ClipIndex,
+					Status:     res.Status,
+					ParamName:  res.ParamName,
+				}, nil
+
+			default:
+				return ClipEnvelopeOutput{}, fmt.Errorf("action must be get, set_steps, clear, or clear_all, got %q", in.Action)
 			}
-			return convertSetEnvelopeSteps(in), nil
 		},
 	})
 }
 
-type ClearClipEnvelopeInput struct {
-	ClipEnvelopeTarget
-	All     bool `json:"all,omitempty" jsonschema:"If true, clear every envelope on the clip (ignores device/parameter)"`
-	Confirm bool `json:"confirm,omitempty" jsonschema:"Must be true to execute"`
-}
-
-type ClearClipEnvelopeOutput struct {
-	TrackIndex int    `json:"track_index"`
-	ClipIndex  int    `json:"clip_index"`
-	Status     string `json:"status"`
-	ParamName  string `json:"param_name,omitempty"`
-}
-
-func newAbletonClearClipEnvelope(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[ClearClipEnvelopeInput, ClearClipEnvelopeOutput]{
-		Name:        "ableton_clear_clip_envelope",
-		Description: "Ableton Live: clear one Session clip envelope (or all with all=true). Requires confirm=true. Requires the browser patch.",
-		Annotations: mcpserver.DestructiveIdempotent(),
-		Handler: func(ctx context.Context, input ClearClipEnvelopeInput) (ClearClipEnvelopeOutput, error) {
-			if input.TrackIndex < 0 || input.ClipIndex < 0 {
-				return ClearClipEnvelopeOutput{}, errors.New("track_index and clip_index must be >= 0")
-			}
-			summary := fmt.Sprintf("clear envelopes on clip [%d,%d]", input.TrackIndex, input.ClipIndex)
-			if !input.All {
-				summary = fmt.Sprintf("clear envelope device=%d param=%d on clip [%d,%d]",
-					input.DeviceIndex, input.ParameterIndex, input.TrackIndex, input.ClipIndex)
-			}
-			if err := requireConfirm(input.Confirm, "clear_clip_envelope", summary); err != nil {
-				return ClearClipEnvelopeOutput{}, err
-			}
-			var (
-				res live.ClearClipEnvelopeResult
-				err error
-			)
-			if input.All {
-				res, err = client.ClearAllClipEnvelopes(ctx, input.TrackIndex, input.ClipIndex)
-			} else {
-				if err := validateEnvelopeTarget(input.ClipEnvelopeTarget); err != nil {
-					return ClearClipEnvelopeOutput{}, err
-				}
-				res, err = client.ClearClipEnvelope(ctx, input.TrackIndex, input.ClipIndex, input.DeviceIndex, input.ParameterIndex)
-			}
-			out := ClearClipEnvelopeOutput{
-				TrackIndex: res.TrackIndex,
-				ClipIndex:  res.ClipIndex,
-				Status:     res.Status,
-				ParamName:  res.ParamName,
-			}
-			if err != nil {
-				var se *live.StatusError
-				if errors.As(err, &se) {
-					return out, mapEnvelopeError(err)
-				}
-				return out, wrapActionable(err, "envelope_unavailable",
-					"Install/update the browser patch and restart or hot-reload AbletonOSC, then retry.")
-			}
-			return out, nil
-		},
-	})
-}
-
-func validateEnvelopeTarget(t ClipEnvelopeTarget) error {
-	if t.TrackIndex < 0 || t.ClipIndex < 0 {
-		return errors.New("track_index and clip_index must be >= 0")
-	}
-	if t.DeviceIndex < -1 {
+func validateEnvelopeIndices(deviceIndex, parameterIndex int) error {
+	if deviceIndex < -1 {
 		return errors.New("device_index must be >= -1 (-1 = mixer)")
 	}
-	if t.ParameterIndex < 0 {
+	if parameterIndex < 0 {
 		return errors.New("parameter_index must be >= 0")
 	}
 	return nil

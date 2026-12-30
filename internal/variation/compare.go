@@ -269,19 +269,19 @@ func VariationsFor(instrument string) []string {
 func PreferencePrompt(targetType, instrument, variation string) string {
 	if instrument != "" && variation != "" {
 		return fmt.Sprintf(
-			"Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=%s variation=%s.",
+			"Which was closer to your ideal: source or variation? Record with ableton_taste (action=record_preference) using instrument=%s variation=%s.",
 			instrument, variation,
 		)
 	}
 	if instrument != "" {
 		candidates := strings.Join(VariationsFor(instrument), ", ")
 		return fmt.Sprintf(
-			"Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=%s and the variation you compared (%s).",
+			"Which was closer to your ideal: source or variation? Record with ableton_taste (action=record_preference) using instrument=%s and the variation you compared (%s).",
 			instrument, candidates,
 		)
 	}
 	if targetType == "scene" {
-		return "Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=scene and variation=lift or pullback."
+		return "Which was closer to your ideal: source or variation? Record with ableton_taste (action=record_preference) using instrument=scene and variation=lift or pullback."
 	}
-	return "Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=drum or bass and the variation you compared (e.g. groove, density, octave_up)."
+	return "Which was closer to your ideal: source or variation? Record with ableton_taste (action=record_preference) using instrument=drum or bass and the variation you compared (e.g. groove, density, octave_up)."
 }

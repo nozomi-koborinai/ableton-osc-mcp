@@ -8,11 +8,24 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/preset"
 )
 
-type GetSimplerInput struct {
-	TrackIndex  int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	DeviceIndex int `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+// SlicePresetStore persists Simpler slice-map presets.
+type SlicePresetStore interface {
+	Dir() string
+	Save(p preset.SlicePreset) (string, error)
+	Load(name string) (preset.SlicePreset, error)
+	List() ([]string, error)
+}
+
+type SimplerInput struct {
+	Action       string `json:"action" jsonschema:"Action: get (read Simpler state), get_slices (read slice map with sample/sec/MIDI note), or set (update playback_mode, slicing_style, and/or beat_division)" schema:"enum=get,enum=get_slices,enum=set"`
+	TrackIndex   int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex  int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_devices)" schema:"minimum=0"`
+	PlaybackMode string `json:"playback_mode,omitempty" jsonschema:"For set: classic, one_shot, or slicing"`
+	SlicingStyle string `json:"slicing_style,omitempty" jsonschema:"For set: transient, beat, region, or manual"`
+	BeatDivision string `json:"beat_division,omitempty" jsonschema:"For set (when style=beat): 1/16, 1/16T, 1/8, 1/8T, 1/4, 1/4T, 1/2, 1/2T, 1 Bar, 2 Bars, 4 Bars"`
 }
 
 type SimplerState struct {
@@ -28,6 +41,44 @@ type SimplerState struct {
 	SlicingBeatDivisionName string `json:"slicing_beat_division_name,omitempty"`
 	NumSlices               int    `json:"num_slices"`
 	HasSample               bool   `json:"has_sample"`
+}
+
+type SimplerSlice struct {
+	Index       int     `json:"index"`
+	StartSample int     `json:"start_sample"`
+	StartSec    float64 `json:"start_sec"`
+	Note        int     `json:"note" jsonschema:"Default C1-based MIDI note (36 + index); Live's slice-to-note mapping in Slicing mode"`
+}
+
+type SimplerOutput struct {
+	Action       string         `json:"action"`
+	TrackIndex   int            `json:"track_index"`
+	DeviceIndex  int            `json:"device_index"`
+	State        *SimplerState  `json:"state,omitempty"`
+	SampleRate   *int           `json:"sample_rate,omitempty"`
+	SampleLength *int           `json:"sample_length,omitempty"`
+	LengthSec    *float64       `json:"length_sec,omitempty"`
+	Slices       []SimplerSlice `json:"slices,omitempty"`
+}
+
+type SlicePresetInput struct {
+	Action      string `json:"action" jsonschema:"Action: save (save Simpler slice map to JSON preset), load (restore saved preset onto Simpler), or list (list saved presets)" schema:"enum=save,enum=load,enum=list"`
+	TrackIndex  *int   `json:"track_index,omitempty" jsonschema:"For save/load: track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex *int   `json:"device_index,omitempty" jsonschema:"For save/load: device index on the track (0-based)" schema:"minimum=0"`
+	Name        string `json:"name,omitempty" jsonschema:"For save/load: preset name"`
+	Force       *bool  `json:"force,omitempty" jsonschema:"For load: apply even if the loaded sample length differs from the preset (default false)"`
+}
+
+type SlicePresetOutput struct {
+	Action       string        `json:"action"`
+	Name         string        `json:"name,omitempty"`
+	Path         string        `json:"path,omitempty"`
+	NumSlices    *int          `json:"num_slices,omitempty"`
+	SampleRate   *int          `json:"sample_rate,omitempty"`
+	SampleLength *int          `json:"sample_length,omitempty"`
+	State        *SimplerState `json:"state,omitempty"`
+	Dir          string        `json:"dir,omitempty"`
+	Presets      []string      `json:"presets,omitempty"`
 }
 
 func convertSimplerState(s live.SimplerState) SimplerState {
@@ -47,130 +98,10 @@ func convertSimplerState(s live.SimplerState) SimplerState {
 	}
 }
 
-func parseSimplerState(res []any) (SimplerState, error) {
-	s, err := live.ParseSimplerState(res)
-	return convertSimplerState(s), err
-}
-
-func newAbletonGetSimpler(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[GetSimplerInput, SimplerState]{
-		Name:        "ableton_get_simpler",
-		Description: "Ableton Live: get Simpler state (playback mode, slicing mode/style/beat division, slice count) with human-readable names; requires the browser patch",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input GetSimplerInput) (SimplerState, error) {
-			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
-				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
-			}
-			s, err := client.Simpler(ctx, input.TrackIndex, input.DeviceIndex)
-			return convertSimplerState(s), err
-		},
-	})
-}
-
-type SetSimplerPlaybackModeInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
-	Mode        string `json:"mode" jsonschema:"Playback mode: classic, one_shot, or slicing"`
-}
-
-func newAbletonSetSimplerPlaybackMode(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetSimplerPlaybackModeInput, SimplerState]{
-		Name:        "ableton_set_simpler_playback_mode",
-		Description: "Ableton Live: set Simpler playback mode (classic / one_shot / slicing); requires the browser patch. Returns the resulting Simpler state",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SetSimplerPlaybackModeInput) (SimplerState, error) {
-			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
-				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
-			}
-			idx, ok := live.IndexForName(live.SimplerPlaybackModes, input.Mode)
-			if !ok {
-				return SimplerState{}, fmt.Errorf("invalid mode %q; use one of: %s", input.Mode, strings.Join(live.SimplerPlaybackModes, ", "))
-			}
-			if err := client.SetSimplerProperty(ctx, input.TrackIndex, input.DeviceIndex, "playback_mode", idx); err != nil {
-				return SimplerState{}, err
-			}
-			s, err := client.Simpler(ctx, input.TrackIndex, input.DeviceIndex)
-			return convertSimplerState(s), err
-		},
-	})
-}
-
-type SetSimplerSlicingInput struct {
-	TrackIndex   int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	DeviceIndex  int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
-	Style        string `json:"style,omitempty" jsonschema:"Slicing style: transient, beat, region, or manual"`
-	BeatDivision string `json:"beat_division,omitempty" jsonschema:"Beat division when style=beat: 1/16, 1/16T, 1/8, 1/8T, 1/4, 1/4T, 1/2, 1/2T, 1 Bar, 2 Bars, 4 Bars"`
-}
-
-func newAbletonSetSimplerSlicing(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetSimplerSlicingInput, SimplerState]{
-		Name:        "ableton_set_simpler_slicing",
-		Description: "Ableton Live: set Simpler slicing style and/or beat division (requires a loaded sample). Does not switch playback mode; call ableton_set_simpler_playback_mode with slicing to hear slices. Returns the resulting Simpler state",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SetSimplerSlicingInput) (SimplerState, error) {
-			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
-				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
-			}
-			style := strings.TrimSpace(input.Style)
-			bd := strings.TrimSpace(input.BeatDivision)
-			if style == "" && bd == "" {
-				return SimplerState{}, errors.New("provide style and/or beat_division")
-			}
-			if style != "" {
-				idx, ok := live.IndexForName(live.SimplerSlicingStyles, style)
-				if !ok {
-					return SimplerState{}, fmt.Errorf("invalid style %q; use one of: %s", style, strings.Join(live.SimplerSlicingStyles, ", "))
-				}
-				if err := client.SetSimplerProperty(ctx, input.TrackIndex, input.DeviceIndex, "slicing_style", idx); err != nil {
-					return SimplerState{}, err
-				}
-			}
-			if bd != "" {
-				idx, ok := live.IndexForName(live.SimplerBeatDivisions, bd)
-				if !ok {
-					return SimplerState{}, fmt.Errorf("invalid beat_division %q; use one of: %s", bd, strings.Join(live.SimplerBeatDivisions, ", "))
-				}
-				if err := client.SetSimplerProperty(ctx, input.TrackIndex, input.DeviceIndex, "slicing_beat_division", idx); err != nil {
-					return SimplerState{}, err
-				}
-			}
-			s, err := client.Simpler(ctx, input.TrackIndex, input.DeviceIndex)
-			return convertSimplerState(s), err
-		},
-	})
-}
-
-type GetSimplerSlicesInput struct {
-	TrackIndex  int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	DeviceIndex int `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
-}
-
-type SimplerSlice struct {
-	Index       int     `json:"index"`
-	StartSample int     `json:"start_sample"`
-	StartSec    float64 `json:"start_sec"`
-	Note        int     `json:"note" jsonschema:"Default C1-based MIDI note (36 + index); Live's slice-to-note mapping in Slicing mode"`
-}
-
-type SimplerSlicesOutput struct {
-	TrackIndex   int            `json:"track_index"`
-	DeviceIndex  int            `json:"device_index"`
-	SampleRate   int            `json:"sample_rate"`
-	SampleLength int            `json:"sample_length"`
-	LengthSec    float64        `json:"length_sec"`
-	Slices       []SimplerSlice `json:"slices"`
-}
-
-func convertSimplerSlices(in live.SimplerSlices) SimplerSlicesOutput {
-	out := SimplerSlicesOutput{
-		TrackIndex:   in.TrackIndex,
-		DeviceIndex:  in.DeviceIndex,
-		SampleRate:   in.SampleRate,
-		SampleLength: in.SampleLength,
-		LengthSec:    in.LengthSec,
-	}
-	for _, s := range in.Slices {
-		out.Slices = append(out.Slices, SimplerSlice{
+func convertSimplerSlicesList(in []live.SimplerSlice) []SimplerSlice {
+	out := make([]SimplerSlice, 0, len(in))
+	for _, s := range in {
+		out = append(out, SimplerSlice{
 			Index:       s.Index,
 			StartSample: s.StartSample,
 			StartSec:    s.StartSec,
@@ -180,22 +111,202 @@ func convertSimplerSlices(in live.SimplerSlices) SimplerSlicesOutput {
 	return out
 }
 
-func parseSimplerSlices(res []any) (SimplerSlicesOutput, error) {
-	in, err := live.ParseSimplerSlices(res)
-	return convertSimplerSlices(in), err
+func derefIntOr(p *int, def int) int {
+	if p != nil {
+		return *p
+	}
+	return def
 }
 
-func newAbletonGetSimplerSlices(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[GetSimplerSlicesInput, SimplerSlicesOutput]{
-		Name:        "ableton_get_simpler_slices",
-		Description: "Ableton Live: get the Simpler slice map (start position in samples and seconds per slice, plus default C1-based MIDI note); requires a sliced sample and the browser patch",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input GetSimplerSlicesInput) (SimplerSlicesOutput, error) {
-			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
-				return SimplerSlicesOutput{}, errors.New("track_index and device_index must be >= 0")
+func newAbletonSimpler(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SimplerInput, SimplerOutput]{
+		Name:        "ableton_simpler",
+		Description: "Ableton Live: inspect or configure a Simpler device — read state (action=get), read slice map with sample/sec/MIDI note positions (action=get_slices), or update playback_mode, slicing_style, and/or beat_division (action=set). Requires the browser patch.",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, in SimplerInput) (SimplerOutput, error) {
+			if in.TrackIndex < 0 || in.DeviceIndex < 0 {
+				return SimplerOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
-			in, err := client.SimplerSlices(ctx, input.TrackIndex, input.DeviceIndex)
-			return convertSimplerSlices(in), err
+			switch strings.ToLower(strings.TrimSpace(in.Action)) {
+			case "get":
+				s, err := client.Simpler(ctx, in.TrackIndex, in.DeviceIndex)
+				if err != nil {
+					return SimplerOutput{}, err
+				}
+				st := convertSimplerState(s)
+				return SimplerOutput{Action: "get", TrackIndex: in.TrackIndex, DeviceIndex: in.DeviceIndex, State: &st}, nil
+
+			case "get_slices":
+				sl, err := client.SimplerSlices(ctx, in.TrackIndex, in.DeviceIndex)
+				if err != nil {
+					return SimplerOutput{}, err
+				}
+				sr, slen, lsec := sl.SampleRate, sl.SampleLength, sl.LengthSec
+				return SimplerOutput{
+					Action:       "get_slices",
+					TrackIndex:   sl.TrackIndex,
+					DeviceIndex:  sl.DeviceIndex,
+					SampleRate:   &sr,
+					SampleLength: &slen,
+					LengthSec:    &lsec,
+					Slices:       convertSimplerSlicesList(sl.Slices),
+				}, nil
+
+			case "set":
+				pm := strings.TrimSpace(in.PlaybackMode)
+				style := strings.TrimSpace(in.SlicingStyle)
+				bd := strings.TrimSpace(in.BeatDivision)
+				if pm == "" && style == "" && bd == "" {
+					return SimplerOutput{}, errors.New("provide playback_mode, slicing_style, and/or beat_division")
+				}
+				pmIdx, styleIdx, bdIdx := -1, -1, -1
+				if pm != "" {
+					idx, ok := live.IndexForName(live.SimplerPlaybackModes, pm)
+					if !ok {
+						return SimplerOutput{}, fmt.Errorf("invalid playback_mode %q; use one of: %s", pm, strings.Join(live.SimplerPlaybackModes, ", "))
+					}
+					pmIdx = idx
+				}
+				if style != "" {
+					idx, ok := live.IndexForName(live.SimplerSlicingStyles, style)
+					if !ok {
+						return SimplerOutput{}, fmt.Errorf("invalid slicing_style %q; use one of: %s", style, strings.Join(live.SimplerSlicingStyles, ", "))
+					}
+					styleIdx = idx
+				}
+				if bd != "" {
+					idx, ok := live.IndexForName(live.SimplerBeatDivisions, bd)
+					if !ok {
+						return SimplerOutput{}, fmt.Errorf("invalid beat_division %q; use one of: %s", bd, strings.Join(live.SimplerBeatDivisions, ", "))
+					}
+					bdIdx = idx
+				}
+
+				if pmIdx >= 0 {
+					if err := client.SetSimplerProperty(ctx, in.TrackIndex, in.DeviceIndex, "playback_mode", pmIdx); err != nil {
+						return SimplerOutput{}, err
+					}
+				}
+				if styleIdx >= 0 {
+					if err := client.SetSimplerProperty(ctx, in.TrackIndex, in.DeviceIndex, "slicing_style", styleIdx); err != nil {
+						return SimplerOutput{}, err
+					}
+				}
+				if bdIdx >= 0 {
+					if err := client.SetSimplerProperty(ctx, in.TrackIndex, in.DeviceIndex, "slicing_beat_division", bdIdx); err != nil {
+						return SimplerOutput{}, err
+					}
+				}
+				s, err := client.Simpler(ctx, in.TrackIndex, in.DeviceIndex)
+				if err != nil {
+					return SimplerOutput{}, err
+				}
+				st := convertSimplerState(s)
+				return SimplerOutput{Action: "set", TrackIndex: in.TrackIndex, DeviceIndex: in.DeviceIndex, State: &st}, nil
+
+			default:
+				return SimplerOutput{}, fmt.Errorf("action must be get, get_slices, or set, got %q", in.Action)
+			}
+		},
+	})
+}
+
+func newAbletonSlicePreset(client *live.Client, store SlicePresetStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SlicePresetInput, SlicePresetOutput]{
+		Name:        "ableton_slice_preset",
+		Description: "Ableton Live: save a Simpler's slice map to a reusable JSON preset (action=save), restore a saved preset onto a Simpler (action=load; guards sample length unless force=true), or list saved presets (action=list). Save/load require the browser patch.",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, in SlicePresetInput) (SlicePresetOutput, error) {
+			if store == nil {
+				return SlicePresetOutput{}, errors.New("slice preset store is not configured")
+			}
+			switch strings.ToLower(strings.TrimSpace(in.Action)) {
+			case "list":
+				presets, err := store.List()
+				if err != nil {
+					return SlicePresetOutput{}, err
+				}
+				return SlicePresetOutput{Action: "list", Dir: store.Dir(), Presets: presets}, nil
+
+			case "save":
+				if in.TrackIndex == nil || *in.TrackIndex < 0 || in.DeviceIndex == nil || *in.DeviceIndex < 0 {
+					return SlicePresetOutput{}, errors.New("track_index and device_index (>= 0) are required for save")
+				}
+				rawSlices, err := client.SimplerSlices(ctx, *in.TrackIndex, *in.DeviceIndex)
+				if err != nil {
+					return SlicePresetOutput{}, err
+				}
+				state, err := client.Simpler(ctx, *in.TrackIndex, *in.DeviceIndex)
+				if err != nil {
+					return SlicePresetOutput{}, err
+				}
+				starts := make([]int, 0, len(rawSlices.Slices))
+				for _, s := range rawSlices.Slices {
+					starts = append(starts, s.StartSample)
+				}
+				if len(starts) == 0 {
+					return SlicePresetOutput{}, errors.New("no slices to save (slice the sample first, or check the Simpler is in a sliced state)")
+				}
+				p := preset.SlicePreset{
+					Name:                strings.TrimSpace(in.Name),
+					SampleRate:          rawSlices.SampleRate,
+					SampleLength:        rawSlices.SampleLength,
+					PlaybackMode:        state.PlaybackMode,
+					SlicingStyle:        derefIntOr(state.SlicingStyle, 3),
+					SlicingBeatDivision: derefIntOr(state.SlicingBeatDivision, -1),
+					Slices:              starts,
+				}
+				path, err := store.Save(p)
+				if err != nil {
+					return SlicePresetOutput{}, err
+				}
+				n, sr, slen := len(p.Slices), p.SampleRate, p.SampleLength
+				return SlicePresetOutput{
+					Action:       "save",
+					Name:         p.Name,
+					Path:         path,
+					NumSlices:    &n,
+					SampleRate:   &sr,
+					SampleLength: &slen,
+				}, nil
+
+			case "load":
+				if in.TrackIndex == nil || *in.TrackIndex < 0 || in.DeviceIndex == nil || *in.DeviceIndex < 0 {
+					return SlicePresetOutput{}, errors.New("track_index and device_index (>= 0) are required for load")
+				}
+				p, err := store.Load(in.Name)
+				if err != nil {
+					return SlicePresetOutput{}, err
+				}
+				if len(p.Slices) == 0 {
+					return SlicePresetOutput{}, errors.New("preset has no slices")
+				}
+				force := in.Force != nil && *in.Force
+				if !force {
+					current, err := client.SimplerSlices(ctx, *in.TrackIndex, *in.DeviceIndex)
+					if err != nil {
+						return SlicePresetOutput{}, err
+					}
+					if p.SampleLength > 0 && current.SampleLength > 0 && p.SampleLength != current.SampleLength {
+						return SlicePresetOutput{}, fmt.Errorf("loaded sample length %d != preset %d; load the same sample or set force=true", current.SampleLength, p.SampleLength)
+					}
+				}
+				if _, err := client.SetSimplerSlices(ctx, *in.TrackIndex, *in.DeviceIndex, p.Slices); err != nil {
+					return SlicePresetOutput{}, err
+				}
+				if err := client.SetSimplerProperty(ctx, *in.TrackIndex, *in.DeviceIndex, "playback_mode", p.PlaybackMode); err != nil {
+					return SlicePresetOutput{}, err
+				}
+				s, err := client.Simpler(ctx, *in.TrackIndex, *in.DeviceIndex)
+				if err != nil {
+					return SlicePresetOutput{}, err
+				}
+				st := convertSimplerState(s)
+				return SlicePresetOutput{Action: "load", Name: p.Name, State: &st}, nil
+
+			default:
+				return SlicePresetOutput{}, fmt.Errorf("action must be save, load, or list, got %q", in.Action)
+			}
 		},
 	})
 }

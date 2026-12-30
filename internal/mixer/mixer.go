@@ -51,14 +51,14 @@ func MapError(err error) error {
 		return &actionerr.Error{
 			Code:     se.Code,
 			Message:  se.Message,
-			NextStep: "Call ableton_get_track_names and pick a valid track_index.",
+			NextStep: "Call ableton_snapshot and pick a valid track_index.",
 			Err:      se,
 		}
 	case "invalid_send_index":
 		return &actionerr.Error{
 			Code:     se.Code,
 			Message:  se.Message,
-			NextStep: "Call ableton_get_return_tracks; send_index matches return track order (0=A, 1=B, …).",
+			NextStep: "Call ableton_snapshot or ableton_mixer_level; send_index matches return track order (0=A, 1=B, …).",
 			Err:      se,
 		}
 	case "level_out_of_range":

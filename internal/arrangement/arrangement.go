@@ -195,7 +195,7 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 	if len(placements) == 0 {
 		return WriteResult{}, actionerr.New("song_target_missing",
 			"none of the sections' scenes has a clip, so there is nothing to lay out",
-			"Call ableton_get_sounding_snapshot to see which scenes hold clips. Nothing in Live was touched.")
+			"Call ableton_snapshot (detail=full) to see which scenes hold clips. Nothing in Live was touched.")
 	}
 	for track := range expected {
 		out.TracksWritten = append(out.TracksWritten, track)

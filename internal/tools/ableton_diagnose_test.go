@@ -66,7 +66,7 @@ func TestDiagnoseAbletonReady(t *testing.T) {
 		Port:       11000,
 		ClientPort: 11001,
 		Timeout:    500 * time.Millisecond,
-	})
+	}, false)
 
 	if !got.Ready || !got.Connected || !got.BrowserPatch || !got.MasterPatch {
 		t.Fatalf("diagnoseAbleton() flags = ready=%v connected=%v browser=%v master=%v",
@@ -127,7 +127,7 @@ func TestDiagnoseAbletonReportsMissingPieces(t *testing.T) {
 		Port:       11000,
 		ClientPort: 11001,
 		Timeout:    500 * time.Millisecond,
-	})
+	}, false)
 
 	if got.Ready {
 		t.Fatal("Ready = true, want false")
@@ -172,7 +172,7 @@ func TestDiagnoseAbletonConnectionFailure(t *testing.T) {
 		Port:       11000,
 		ClientPort: 11001,
 		Timeout:    500 * time.Millisecond,
-	})
+	}, false)
 
 	if got.Connected || got.Ready {
 		t.Fatalf("should be disconnected: connected=%v ready=%v", got.Connected, got.Ready)
@@ -191,7 +191,7 @@ func TestDiagnoseCreateAudioClipOnLive12(t *testing.T) {
 		err    error
 	}{values: []any{int32(12), int32(1)}}
 
-	got := diagnoseAbleton(context.Background(), live.New(stub), DiagnoseSettings{Timeout: 500 * time.Millisecond})
+	got := diagnoseAbleton(context.Background(), live.New(stub), DiagnoseSettings{Timeout: 500 * time.Millisecond}, false)
 	for _, c := range got.Capabilities {
 		if c.Name == "create_audio_clip" && !c.OK {
 			t.Fatalf("create_audio_clip should be ok on Live 12: %+v", c)
@@ -219,7 +219,7 @@ func TestDiagnoseBusyReplyPortDoesNotBlameLiveOrPatches(t *testing.T) {
 		Port:       11000,
 		ClientPort: 11001,
 		Timeout:    500 * time.Millisecond,
-	})
+	}, false)
 
 	if got.Ready || got.Connected {
 		t.Fatalf("ready=%v connected=%v, want both false", got.Ready, got.Connected)
@@ -257,15 +257,29 @@ func TestDiagnoseReportsTheDBMixerCapability(t *testing.T) {
 	}
 	settings := DiagnoseSettings{Host: "127.0.0.1", Port: 11000, ClientPort: 11001, Timeout: 500 * time.Millisecond}
 
-	ready := find(diagnoseAbleton(context.Background(), live.New(readyDiagnoseStub()), settings))
+	ready := find(diagnoseAbleton(context.Background(), live.New(readyDiagnoseStub()), settings, false))
 	if ready == nil || !ready.OK {
 		t.Fatalf("mixer_db with the handlers installed = %+v, want ok", ready)
 	}
 
 	old := readyDiagnoseStub()
 	delete(old.results, "/live/track/get/volume_db")
-	missing := find(diagnoseAbleton(context.Background(), live.New(old), settings))
+	missing := find(diagnoseAbleton(context.Background(), live.New(old), settings, false))
 	if missing == nil || missing.OK || !strings.Contains(missing.NextStep, "master.py") {
 		t.Fatalf("mixer_db on an old patch = %+v, want not ok with a next step naming both patch files", missing)
+	}
+}
+
+func TestDiagnoseAbletonQuickMode(t *testing.T) {
+	t.Parallel()
+	stub := diagnoseQuerierStub{results: map[string]struct {
+		values []any
+		err    error
+	}{
+		"/live/test": {values: []any{"ok"}},
+	}}
+	got := diagnoseAbleton(context.Background(), live.New(stub), DiagnoseSettings{Timeout: 500 * time.Millisecond}, true)
+	if !got.Connected || !got.Ready || len(got.Checks) != 1 || len(got.Capabilities) != 0 {
+		t.Fatalf("quick mode = %+v", got)
 	}
 }

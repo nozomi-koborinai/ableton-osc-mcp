@@ -1,32 +1,38 @@
 package tools
 
 import (
+	"context"
 	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestAnalyzeLocalAudioRejectsURL(t *testing.T) {
+func TestAnalyzeAudioRejectsURLInPathAndDualSource(t *testing.T) {
 	t.Parallel()
 
-	_, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: "https://youtube.com/watch?v=abc"}, nil)
-	if err == nil {
-		t.Fatal("expected URL rejection")
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: "https://youtube.com/watch?v=abc"}, nil); err == nil {
+		t.Fatal("expected URL in path rejection")
+	}
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{}, nil); err == nil {
+		t.Fatal("expected missing path/url rejection")
+	}
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: "/tmp/a.wav", URL: "https://example.com"}, nil); err == nil {
+		t.Fatal("expected dual path+url rejection")
 	}
 }
 
-func TestAnalyzeLocalAudioWAV(t *testing.T) {
+func TestAnalyzeAudioWAV(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "tone.wav")
 	writeSilentWAV(t, path, 44100, 1)
 	tempo := 128.0
-	got, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, ProjectTempo: &tempo}, nil)
+	got, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, ProjectTempo: &tempo}, nil)
 	if err != nil {
-		t.Fatalf("analyzeLocalAudio() error = %v", err)
+		t.Fatalf("analyzeAudio() error = %v", err)
 	}
-	if got.SampleRate != 44100 || got.NextStep == "" {
+	if got.SourceKind != "file" || got.SampleRate != 44100 || got.NextStep == "" {
 		t.Errorf("got = %#v", got)
 	}
 }

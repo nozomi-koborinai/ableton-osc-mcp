@@ -6,7 +6,7 @@ import (
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
-// Deps carries everything the tool constructors need.
+// Deps carries everything the tool and resource constructors need.
 type Deps struct {
 	Live             *live.Client
 	Transport        osc.Transport
@@ -29,130 +29,70 @@ func Register(deps Deps) []mcpserver.Tool {
 		tr = c.Transport()
 	}
 	return []mcpserver.Tool{
-		// Song / Transport
-		newAbletonTest(c),
-		newAbletonPreviewDestructive(c),
+		// Diagnostics & Session Overview
 		newAbletonDiagnose(c, deps.Diagnose),
-		newAbletonGetTempo(c),
-		newAbletonSetTempo(c),
-		newAbletonPlay(c),
-		newAbletonStop(c),
-		newAbletonStopAllClips(c),
-		newAbletonSetSongKey(c),
-		newAbletonSetMetronome(c),
-		newAbletonGetSessionSnapshot(c),
+		newAbletonSnapshot(c),
+
+		// Song & Transport
+		newAbletonTransport(c),
+		newAbletonSong(c),
 
 		// Tracks
-		newAbletonGetTrackNames(c),
-		newAbletonGetTrackDevices(c),
-		newAbletonCreateMidiTrack(c),
-		newAbletonCreateAudioTrack(c),
-		newAbletonDuplicateTrack(c),
-		newAbletonDeleteTrack(c),
-		newAbletonSetTrackName(c),
-		newAbletonMuteTrack(c),
-		newAbletonSoloTrack(c),
-		newAbletonSetTrackVolume(c),
-		newAbletonArmTrack(c),
-		newAbletonGetTrackInputRouting(c),
-		newAbletonSetTrackInputRouting(c),
-		newAbletonSetMonitoring(c),
-		newAbletonDuplicateTrackForProcessing(c),
-		newAbletonGetReturnTracks(c),
-		newAbletonCreateReturnTrack(c),
-		newAbletonGetTrackSends(c),
-		newAbletonSetTrackSend(c),
-		newAbletonGetDeviceSidechain(c),
-		newAbletonSetDeviceSidechain(c),
+		newAbletonTrackCreate(c),
+		newAbletonTrackState(c),
+		newAbletonTrackManage(c),
 
-		// Clip notation — the only way to read or change note content
+		// Mixer, Sends, Metering & Master (unified via track_index=-1)
+		newAbletonMixerLevel(c),
+		newAbletonMeter(c),
+		newAbletonMixSnapshot(c),
+		newAbletonAutogain(c),
+
+		// Clips, Notation & Envelopes
 		newAbletonClipRead(c),
 		newAbletonClipWrite(c),
-
-		// Clips
-		newAbletonFireClipSlot(c),
-		newAbletonStopClip(c),
-		newAbletonDuplicateClipTo(c),
-		newAbletonDeleteClip(c),
-		newAbletonGetClipProperties(c),
-		newAbletonSetClipPitch(c),
-		newAbletonSetClipWarp(c),
-		newAbletonSetClipRegion(c),
-		newAbletonExtractClipRegion(c),
-		newAbletonGetClipEnvelope(c),
-		newAbletonSetClipEnvelopeSteps(c),
-		newAbletonClearClipEnvelope(c),
-		newAbletonMatchClipTempo(c),
-		newAbletonAnalyzeLocalAudio(deps.ReferenceStore),
-		newAbletonFinalizeAudio(),
-		newAbletonAnalyzeAudioURL(deps.ReferenceStore),
-		newAbletonListReferenceProfiles(deps.ReferenceStore),
+		newAbletonClipAction(c),
+		newAbletonClipProperties(c),
+		newAbletonClipExtractRegion(c),
+		newAbletonClipEnvelope(c),
 		newAbletonChopDraft(),
-		newAbletonAudition(c),
 
 		// Scenes
-		newAbletonFireScene(c),
-		newAbletonGetSceneNames(c),
-		newAbletonSetSceneName(c),
-		newAbletonCreateNamedScenes(c),
-		newAbletonSetSceneClipPresence(c),
-		newAbletonCreateSceneEnergyVariation(c),
-		newAbletonGetSoundingSnapshot(c),
+		newAbletonSceneFire(c),
+		newAbletonSceneManage(c),
 
-		// Devices / Browser
-		newAbletonGetDeviceParameters(c),
-		newAbletonSetDeviceParameter(c),
-		newAbletonSetDeviceParameterString(c),
-		newAbletonDeleteDevice(c),
-		newAbletonGetSimpler(c),
-		newAbletonSetSimplerPlaybackMode(c),
-		newAbletonSetSimplerSlicing(c),
-		newAbletonGetSimplerSlices(c),
-		newAbletonSaveSlicePreset(c, deps.SlicePresetStore),
-		newAbletonLoadSlicePreset(c, deps.SlicePresetStore),
-		newAbletonListSlicePresets(deps.SlicePresetStore),
-		newAbletonApplyDeviceIntent(c, deps.IntentStore),
-		newAbletonListIntents(deps.IntentStore),
-		newAbletonFindBrowserItem(c),
-		newAbletonListBrowserFolder(c),
-		newAbletonLoadBrowserItem(c),
-		newAbletonLoadBrowserPath(c),
-		newAbletonLoadDevicePreset(c),
-		newAbletonGetSpliceLibrary(deps.Splice),
-		newAbletonSearchSpliceSamples(deps.Splice),
-		newAbletonLoadSpliceSample(c, deps.Splice),
+		// Devices, Sidechain, Intents & Simpler (unified Track/Master)
+		newAbletonDevices(c),
+		newAbletonDeviceParams(c),
+		newAbletonDeviceSidechain(c),
+		newAbletonDeviceIntent(c, deps.IntentStore),
+		newAbletonSimpler(c),
+		newAbletonSlicePreset(c, deps.SlicePresetStore),
 
-		// Mix bus / Master
-		newAbletonGetTrackMeter(c),
-		newAbletonGetMasterMeter(c),
-		newAbletonGetMasterVolume(c),
-		newAbletonSetMasterVolume(c),
-		newAbletonGetMasterDevices(c),
-		newAbletonGetMasterDeviceParameters(c),
-		newAbletonSetMasterDeviceParameter(c),
-		newAbletonLoadOnMaster(c),
-		newAbletonAutogainTracks(c),
-		newAbletonCaptureMixSnapshot(c),
-		newAbletonRestoreMixSnapshot(c),
+		// Browser & Local Splice Library
+		newAbletonBrowserBrowse(c),
+		newAbletonBrowserLoad(c),
+		newAbletonSpliceSearch(deps.Splice),
+		newAbletonSpliceLoad(c, deps.Splice),
 
-		// Bounce / Session Record
-		newAbletonGetSessionRecord(c),
-		newAbletonSetSessionRecord(c),
-		newAbletonBounceSessionPass(c),
-		newAbletonWriteArrangement(c),
+		// Arrangement, Recording & Measurement
 		newAbletonGetArrangement(c),
+		newAbletonWriteArrangement(c),
+		newAbletonBounceSessionPass(c),
 		newAbletonMeasureMix(c, deps.ReferenceStore),
 
-		// Recipes
-		newAbletonSetupDrumTrack(c),
+		// Audition, Variations, Recipes & Taste Profile
+		newAbletonAudition(c),
 		newAbletonCompareABVariation(c),
+		newAbletonSetupDrumTrack(c),
+		newAbletonTaste(deps.TasteStore),
 
-		// A/B comparison feedback
-		newAbletonRecordVariationPreference(deps.TasteStore),
-		newAbletonRecordAuditionChoice(deps.TasteStore),
-		newAbletonGetTasteProfile(deps.TasteStore),
+		// Offline / Reference Audio Analysis & Delivery Finalize
+		newAbletonAnalyzeAudio(deps.ReferenceStore),
+		newAbletonReferenceProfiles(deps.ReferenceStore),
+		newAbletonFinalizeAudio(),
 
-		// Raw OSC
+		// Raw OSC Escape Hatch
 		newAbletonOscSend(tr),
 	}
 }

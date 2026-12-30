@@ -132,7 +132,7 @@ func ParseClipEnvelope(res []any, deviceIndex, parameterIndex int) (ClipEnvelope
 			out.ParamName = fmt.Sprint(res[3])
 		}
 		out.Exists = false
-		out.Hint = "No envelope yet. Call ableton_set_clip_envelope_steps to create one."
+		out.Hint = "No envelope yet. Call ableton_clip_envelope (action=\"set_steps\") to create one."
 		return out, nil
 	case "no_clip":
 		return out, &StatusError{Code: "no_clip", Message: "clip slot is empty"}

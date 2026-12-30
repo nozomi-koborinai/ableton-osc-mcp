@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 func TestValidateTastePreference(t *testing.T) {
 	t.Parallel()
 
-	got, err := validateTastePreference(RecordVariationPreferenceInput{
+	got, err := validateTastePreference(TasteInput{
 		Instrument: " DRUM ",
 		Variation:  "Groove",
 		Preferred:  "variation",
@@ -26,7 +27,7 @@ func TestValidateTastePreference(t *testing.T) {
 		t.Errorf("preference = %#v", got)
 	}
 
-	_, err = validateTastePreference(RecordVariationPreferenceInput{
+	_, err = validateTastePreference(TasteInput{
 		Instrument: "drum",
 		Variation:  "octave_up",
 		Preferred:  "variation",
@@ -35,7 +36,7 @@ func TestValidateTastePreference(t *testing.T) {
 		t.Fatal("expected invalid drum variation error")
 	}
 
-	got, err = validateTastePreference(RecordVariationPreferenceInput{
+	got, err = validateTastePreference(TasteInput{
 		Instrument: "scene",
 		Variation:  "lift",
 		Preferred:  "source",
@@ -47,7 +48,7 @@ func TestValidateTastePreference(t *testing.T) {
 		t.Errorf("scene preference = %#v", got)
 	}
 
-	got, err = validateTastePreference(RecordVariationPreferenceInput{
+	got, err = validateTastePreference(TasteInput{
 		Instrument: "mix",
 		Variation:  "volume",
 		Preferred:  "variation",
@@ -119,7 +120,7 @@ func TestTasteStoreRoundTripForToolProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStore() error = %v", err)
 	}
-	preference, err := validateTastePreference(RecordVariationPreferenceInput{
+	preference, err := validateTastePreference(TasteInput{
 		Instrument: "bass",
 		Variation:  "staccato",
 		Preferred:  "variation",
@@ -137,8 +138,8 @@ func TestTasteStoreRoundTripForToolProfile(t *testing.T) {
 	}
 }
 
-func auditionChoiceInput() RecordAuditionChoiceInput {
-	return RecordAuditionChoiceInput{
+func auditionChoiceInput() TasteInput {
+	return TasteInput{
 		Topic: "808 の鳴らし方",
 		Options: []AuditionChoiceOption{
 			{Label: "X", Description: "今のまま"},
@@ -162,17 +163,17 @@ func TestValidateAuditionChoice(t *testing.T) {
 		t.Errorf("choice = %#v", got)
 	}
 
-	for name, change := range map[string]func(*RecordAuditionChoiceInput){
-		"no topic":   func(in *RecordAuditionChoiceInput) { in.Topic = "  " },
-		"long topic": func(in *RecordAuditionChoiceInput) { in.Topic = strings.Repeat("あ", 81) },
-		"one option": func(in *RecordAuditionChoiceInput) { in.Options = in.Options[:1] },
-		"nine options": func(in *RecordAuditionChoiceInput) {
+	for name, change := range map[string]func(*TasteInput){
+		"no topic":   func(in *TasteInput) { in.Topic = "  " },
+		"long topic": func(in *TasteInput) { in.Topic = strings.Repeat("あ", 81) },
+		"one option": func(in *TasteInput) { in.Options = in.Options[:1] },
+		"nine options": func(in *TasteInput) {
 			in.Options = append(in.Options, make([]AuditionChoiceOption, 6)...)
 		},
-		"duplicate label":   func(in *RecordAuditionChoiceInput) { in.Options[2].Label = "x" },
-		"empty description": func(in *RecordAuditionChoiceInput) { in.Options[1].Description = "" },
-		"unknown choice":    func(in *RecordAuditionChoiceInput) { in.Chosen = "Z" },
-		"long note":         func(in *RecordAuditionChoiceInput) { in.Note = strings.Repeat("あ", 501) },
+		"duplicate label":   func(in *TasteInput) { in.Options[2].Label = "x" },
+		"empty description": func(in *TasteInput) { in.Options[1].Description = "" },
+		"unknown choice":    func(in *TasteInput) { in.Chosen = "Z" },
+		"long note":         func(in *TasteInput) { in.Note = strings.Repeat("あ", 501) },
 	} {
 		input := auditionChoiceInput()
 		change(&input)
@@ -221,24 +222,40 @@ func TestRecordAuditionChoiceWritesToTheProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := recordAuditionChoice(store, auditionChoiceInput())
-	if err != nil {
-		t.Fatalf("recordAuditionChoice() error = %v", err)
-	}
-	if out.RecordedAuditionChoice == nil || out.RecordedAuditionChoice.Chosen != "P" || out.RecordedAuditionChoice.ChosenDescription != "2 拍目の裏で跳ねる" {
-		t.Errorf("recorded = %#v", out.RecordedAuditionChoice)
+	srv := newTestMCPServerWithDeps(t, Deps{TasteStore: store})
+	res := callMCPTool(t, srv, "ableton_taste", map[string]any{
+		"action": "record_audition_choice",
+		"topic":  "808 の鳴らし方",
+		"options": []map[string]any{
+			{"label": "X", "description": "今のまま"},
+			{"label": "P", "description": "2 拍目の裏で跳ねる"},
+			{"label": "Q", "description": "小節の頭だけ伸ばす"},
+		},
+		"chosen": "p",
+		"note":   "P がちかいかな",
+	})
+	if res.IsError || !strings.Contains(res.Text, `"chosen":"P"`) || !strings.Contains(res.Text, "2 拍目の裏で跳ねる") {
+		t.Fatalf("ableton_taste record_audition_choice = %+v", res)
 	}
 	loaded, err := store.Load()
 	if err != nil || len(loaded.AuditionChoices) != 1 {
 		t.Fatalf("Load() = %#v, %v; want the choice on disk", loaded, err)
 	}
 
-	bad := auditionChoiceInput()
-	bad.Chosen = "Z"
-	if _, err := recordAuditionChoice(store, bad); err == nil {
+	resBad := callMCPTool(t, srv, "ableton_taste", map[string]any{
+		"action": "record_audition_choice",
+		"topic":  "808",
+		"options": []map[string]any{
+			{"label": "X", "description": "a"},
+			{"label": "P", "description": "b"},
+		},
+		"chosen": "Z",
+	})
+	if !resBad.IsError {
 		t.Error("an unknown choice should fail")
 	}
 	if loaded, _ := store.Load(); len(loaded.AuditionChoices) != 1 {
 		t.Errorf("choices on disk = %d; a rejected choice must not be written", len(loaded.AuditionChoices))
 	}
+	_ = context.Background()
 }

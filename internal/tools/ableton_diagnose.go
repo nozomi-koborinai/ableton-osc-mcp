@@ -18,6 +18,10 @@ type DiagnoseSettings struct {
 	Timeout    time.Duration
 }
 
+type DiagnoseInput struct {
+	Quick bool `json:"quick,omitempty" jsonschema:"If true, run only a fast /live/test connection ping without probing patches or feature capabilities"`
+}
+
 type DiagnoseConfigOutput struct {
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
@@ -45,7 +49,7 @@ type CapabilityInfo struct {
 }
 
 type DiagnoseOutput struct {
-	Ready           bool                 `json:"ready" jsonschema:"true when AbletonOSC, browser patch, and master patch all respond"`
+	Ready           bool                 `json:"ready" jsonschema:"true when AbletonOSC, browser patch, and master patch all respond (or when quick=true and AbletonOSC responds)"`
 	Connected       bool                 `json:"connected" jsonschema:"true when stock AbletonOSC /live/test responds"`
 	ReplyPortBusy   bool                 `json:"reply_port_busy" jsonschema:"true when another process holds the UDP reply port, so nothing about Live or the patches could be checked"`
 	BrowserPatch    bool                 `json:"browser_patch"`
@@ -58,17 +62,17 @@ type DiagnoseOutput struct {
 }
 
 func newAbletonDiagnose(client *live.Client, settings DiagnoseSettings) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, DiagnoseOutput]{
+	return mcpserver.MustNewTool(mcpserver.Spec[DiagnoseInput, DiagnoseOutput]{
 		Name:        "ableton_diagnose",
-		Description: "Ableton Live: diagnose AbletonOSC connection, browser/master patches, Live version, and feature capabilities (e.g. create_audio_clip needs Live 12.0.5+)",
-		Annotations: mcpserver.Mutation(),
-		Handler: func(ctx context.Context, _ EmptyInput) (DiagnoseOutput, error) {
-			return diagnoseAbleton(ctx, client, settings), nil
+		Description: "Ableton Live: check AbletonOSC connectivity (set quick=true for a fast /live/test ping) or run a full diagnostic covering browser/master patches, Live version, and feature capabilities (e.g. create_audio_clip needs Live 12.0.5+).",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, in DiagnoseInput) (DiagnoseOutput, error) {
+			return diagnoseAbleton(ctx, client, settings, in.Quick), nil
 		},
 	})
 }
 
-func diagnoseAbleton(ctx context.Context, client *live.Client, settings DiagnoseSettings) DiagnoseOutput {
+func diagnoseAbleton(ctx context.Context, client *live.Client, settings DiagnoseSettings, quick bool) DiagnoseOutput {
 	timeout := settings.Timeout
 	if timeout <= 0 {
 		timeout = 500 * time.Millisecond
@@ -97,6 +101,17 @@ func diagnoseAbleton(ctx context.Context, client *live.Client, settings Diagnose
 			"UDP reply port %d is held by another process, most likely an ableton-osc-mcp started by a different Claude/Cursor session. "+
 				"Close that session (or find the holder with `lsof -nP -iUDP:%d`), then call again; this server does not need a restart.",
 			settings.ClientPort, settings.ClientPort)}
+		return out
+	}
+
+	if quick {
+		out.Ready = out.Connected
+		if !out.Connected {
+			out.Recommendations = []string{
+				"Enable AbletonOSC under Preferences → Link/Tempo/MIDI → Control Surface, then fully restart Ableton Live.",
+				fmt.Sprintf("Confirm Live is reachable at %s:%d (replies to client port %d).", out.Config.Host, out.Config.Port, out.Config.ClientPort),
+			}
+		}
 		return out
 	}
 
@@ -145,14 +160,14 @@ func probeCapabilities(ctx context.Context, client *live.Client, diag DiagnoseOu
 			Name:     "create_audio_clip",
 			OK:       false,
 			Detail:   "handler present but Live " + label + " lacks ClipSlot.create_audio_clip",
-			NextStep: "Use ableton_load_browser_path onto an audio track, or upgrade to Live 12.0.5+.",
+			NextStep: "Use ableton_browser_load (mode=path) onto an audio track, or upgrade to Live 12.0.5+.",
 		})
 	default:
 		caps = append(caps, CapabilityInfo{
 			Name:     "create_audio_clip",
 			OK:       false,
 			Detail:   "browser patch handler missing or AbletonOSC not connected",
-			NextStep: "Install remote-script/ browser patch and restart Live.",
+			NextStep: "Run `ableton-osc-mcp install-patch` and restart Live.",
 		})
 	}
 
@@ -190,17 +205,17 @@ func buildDiagnoseRecommendations(out DiagnoseOutput) []string {
 	}
 	if out.Connected && !out.BrowserPatch {
 		recs = append(recs,
-			"Install the browser patch from remote-script/ (copy browser.py and apply manager patch), then fully restart Ableton Live.",
+			"Install the browser patch via `ableton-osc-mcp install-patch`, then fully restart Ableton Live.",
 		)
 	}
 	if out.Connected && !out.MasterPatch {
 		recs = append(recs,
-			"Install the master patch from remote-script/ (copy master.py and apply manager patch), then fully restart Ableton Live.",
+			"Install the master patch via `ableton-osc-mcp install-patch`, then fully restart Ableton Live.",
 		)
 	}
 	if out.LiveVersion != nil && out.LiveVersion.Major < 12 {
 		recs = append(recs,
-			fmt.Sprintf("Live %s: create_audio_clip and Splice path-load into Session slots are unavailable — prefer browser load or upgrade to Live 12.0.5+.", out.LiveVersion.Label),
+			fmt.Sprintf("Live %s: create_audio_clip and Splice path-load into Session slots are unavailable — prefer ableton_browser_load or upgrade to Live 12.0.5+.", out.LiveVersion.Label),
 		)
 	}
 	if (!out.Connected || !out.BrowserPatch || !out.MasterPatch) && out.Config.TimeoutMs <= 500 {

@@ -3,10 +3,21 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/intent"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/preset"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/taste"
+)
+
+const (
+	wantToolCount     = 42
+	wantResourceCount = 5
 )
 
 func TestRegisterReturnsUniqueClassifiedTools(t *testing.T) {
@@ -28,33 +39,66 @@ func TestRegisterReturnsUniqueClassifiedTools(t *testing.T) {
 		}
 	}
 
-	if len(seen) != 104 {
-		t.Errorf("tool count = %d, want 104", len(seen))
+	if len(seen) != wantToolCount {
+		t.Errorf("tool count = %d, want %d", len(seen), wantToolCount)
 	}
 }
 
-func TestAnalyzeToolsAreNotReadOnlyBecauseTheyCanSaveReferences(t *testing.T) {
+func TestRegisterResourcesReturnsUniqueResources(t *testing.T) {
+	list := RegisterResources(Deps{})
+	seen := map[string]bool{}
+	for _, r := range list {
+		uri := r.URI()
+		if seen[uri] {
+			t.Errorf("duplicate resource URI: %s", uri)
+		}
+		seen[uri] = true
+		if strings.TrimSpace(r.Definition.Name) == "" || strings.TrimSpace(r.Definition.Description) == "" {
+			t.Errorf("resource %s missing name or description", uri)
+		}
+	}
+	if len(seen) != wantResourceCount {
+		t.Errorf("resource count = %d, want %d", len(seen), wantResourceCount)
+	}
+}
+
+func TestKeyToolAnnotationInvariants(t *testing.T) {
 	byName := map[string]mcpserver.Tool{}
 	for _, tl := range Register(Deps{}) {
 		byName[tl.Name()] = tl
 	}
 
-	for _, name := range []string{"ableton_analyze_local_audio", "ableton_analyze_audio_url"} {
-		ann := byName[name].Definition.Annotations
-		if ann.ReadOnlyHint == nil || *ann.ReadOnlyHint {
-			t.Errorf("%s must not be readOnly: save_reference_as writes to disk", name)
-		}
-		if ann.DestructiveHint == nil || *ann.DestructiveHint {
-			t.Errorf("%s should not be destructive", name)
-		}
-		if ann.IdempotentHint == nil || !*ann.IdempotentHint {
-			t.Errorf("%s should be idempotent: saving the same profile twice leaves one profile", name)
-		}
+	// ableton_analyze_audio can save references to disk, so it must be Idempotent and not ReadOnly.
+	analyzeAnn := byName["ableton_analyze_audio"].Definition.Annotations
+	if analyzeAnn.ReadOnlyHint == nil || *analyzeAnn.ReadOnlyHint {
+		t.Error("ableton_analyze_audio must not be readOnly: save_reference_as writes to disk")
+	}
+	if analyzeAnn.DestructiveHint == nil || *analyzeAnn.DestructiveHint {
+		t.Error("ableton_analyze_audio should not be destructive")
+	}
+	if analyzeAnn.IdempotentHint == nil || !*analyzeAnn.IdempotentHint {
+		t.Error("ableton_analyze_audio should be idempotent")
 	}
 
-	ann := byName["ableton_list_reference_profiles"].Definition.Annotations
-	if ann.ReadOnlyHint == nil || !*ann.ReadOnlyHint {
-		t.Error("ableton_list_reference_profiles should be readOnly")
+	// ableton_diagnose only runs read-only probes.
+	diagAnn := byName["ableton_diagnose"].Definition.Annotations
+	if diagAnn.ReadOnlyHint == nil || !*diagAnn.ReadOnlyHint {
+		t.Error("ableton_diagnose should be readOnly")
+	}
+
+	// ableton_reference_profiles is strictly read-only.
+	refAnn := byName["ableton_reference_profiles"].Definition.Annotations
+	if refAnn.ReadOnlyHint == nil || !*refAnn.ReadOnlyHint {
+		t.Error("ableton_reference_profiles should be readOnly")
+	}
+
+	// ableton_chop_draft is pure computation with no external/world side effects.
+	chopAnn := byName["ableton_chop_draft"].Definition.Annotations
+	if chopAnn.ReadOnlyHint == nil || !*chopAnn.ReadOnlyHint {
+		t.Error("ableton_chop_draft should be readOnly")
+	}
+	if chopAnn.OpenWorldHint == nil || *chopAnn.OpenWorldHint {
+		t.Error("ableton_chop_draft should set openWorldHint=false")
 	}
 }
 
@@ -94,8 +138,9 @@ func TestEveryInputParameterHasCleanDescription(t *testing.T) {
 	}
 }
 
-func TestServerExposesFullSchemasAndAnnotations(t *testing.T) {
-	s := mcpserver.New("test", "0.0.1", Register(Deps{}))
+func TestServerExposesFullSchemasAnnotationsAndResources(t *testing.T) {
+	deps := Deps{}
+	s := mcpserver.New("test", "0.0.1", Register(deps), mcpserver.WithResources(RegisterResources(deps)))
 
 	initBody := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize",` +
 		`"params":{"protocolVersion":"2025-06-18","capabilities":{},` +
@@ -127,15 +172,18 @@ func TestServerExposesFullSchemasAndAnnotations(t *testing.T) {
 	}
 
 	list := envelope.Result.Tools
-	if len(list) != 104 {
-		t.Fatalf("tools/list returned %d tools, want 104", len(list))
+	if len(list) != wantToolCount {
+		t.Fatalf("tools/list returned %d tools, want %d", len(list), wantToolCount)
 	}
 
-	if !strings.Contains(payload, "Root note (0=C 1=C# 2=D ... 11=B)") {
+	if !strings.Contains(payload, "Set song scale root note pitch class") {
 		t.Error("parameter descriptions are missing from tools/list")
 	}
 	if !strings.Contains(payload, `"minimum"`) {
 		t.Error("numeric constraints are missing from tools/list")
+	}
+	if !strings.Contains(payload, `"enum"`) {
+		t.Error("enum constraints are missing from tools/list")
 	}
 	if !strings.Contains(payload, `"required"`) {
 		t.Error("required lists are missing from tools/list")
@@ -154,58 +202,173 @@ func TestServerExposesFullSchemasAndAnnotations(t *testing.T) {
 			destructive++
 		}
 	}
-	if readOnly != 35 {
-		t.Errorf("readOnly tools = %d, want 35", readOnly)
+	if readOnly != 9 {
+		t.Errorf("readOnly tools = %d, want 9", readOnly)
 	}
-	if destructive != 9 {
-		t.Errorf("destructive tools = %d, want 9", destructive)
+	if destructive != 8 {
+		t.Errorf("destructive tools = %d, want 8", destructive)
+	}
+
+	resListBody := json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}`)
+	resRaw, err := json.Marshal(s.HandleMessage(context.Background(), resListBody))
+	if err != nil {
+		t.Fatalf("marshal resources/list: %v", err)
+	}
+	var resEnv struct {
+		Result struct {
+			Resources []map[string]any `json:"resources"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(resRaw, &resEnv); err != nil {
+		t.Fatalf("unmarshal resources/list: %v", err)
+	}
+	if len(resEnv.Result.Resources) != wantResourceCount {
+		t.Fatalf("resources/list returned %d resources, want %d", len(resEnv.Result.Resources), wantResourceCount)
 	}
 }
 
 func TestActionableErrorReturnedAsStructuredJSONOverMCP(t *testing.T) {
-	s := mcpserver.New("test", "0.0.1", Register(Deps{}))
+	stub := &handlerOSCStub{
+		queryFn: func(_ context.Context, addr string, _ ...any) ([]any, error) {
+			switch addr {
+			case "/live/song/get/num_tracks":
+				return []any{int32(3)}, nil
+			case "/live/track/get/name":
+				return []any{int32(0), "Drums"}, nil
+			case "/live/track/get/devices/name":
+				return []any{int32(0), "Drum Rack", "EQ Eight"}, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+	srv := newTestMCPServer(t, stub)
 
-	initBody := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize",` +
-		`"params":{"protocolVersion":"2025-06-18","capabilities":{},` +
-		`"clientInfo":{"name":"probe","version":"1"}}}`)
-	if resp := s.HandleMessage(context.Background(), initBody); resp == nil {
-		t.Fatal("initialize returned no response")
-	}
-
-	callBody := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call",` +
-		`"params":{"name":"ableton_preview_destructive","arguments":{"action":"delete_track"}}}`)
-	raw, err := json.Marshal(s.HandleMessage(context.Background(), callBody))
-	if err != nil {
-		t.Fatalf("marshal tools/call response: %v", err)
-	}
-
-	var envelope struct {
-		Result struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		t.Fatalf("unmarshal response: %v (raw=%s)", err, string(raw))
-	}
-	if !envelope.Result.IsError {
-		t.Fatalf("expected isError=true, got %s", string(raw))
-	}
-	if len(envelope.Result.Content) == 0 {
-		t.Fatal("expected error content")
+	res := callMCPTool(t, srv, "ableton_track_manage", map[string]any{
+		"action":      "delete",
+		"track_index": 0,
+	})
+	if !res.IsError {
+		t.Fatalf("expected isError=true preview, got %+v", res)
 	}
 
 	var payload mcpserver.ErrorPayload
-	if err := json.Unmarshal([]byte(envelope.Result.Content[0].Text), &payload); err != nil {
-		t.Fatalf("expected structured JSON error payload, got %q: %v", envelope.Result.Content[0].Text, err)
+	if err := json.Unmarshal([]byte(res.Text), &payload); err != nil {
+		t.Fatalf("expected structured JSON error payload, got %q: %v", res.Text, err)
 	}
-	if payload.Code != "missing_args" {
-		t.Errorf("code = %q, want missing_args", payload.Code)
+	if payload.Code != "confirm_required" {
+		t.Errorf("code = %q, want confirm_required", payload.Code)
 	}
-	if payload.Message == "" || payload.NextStep == "" {
-		t.Errorf("expected non-empty message and next_step, got %+v", payload)
+	if !strings.Contains(payload.Message, "Drums") || !strings.Contains(payload.Message, "EQ Eight") {
+		t.Errorf("preview message missing track/device details: %q", payload.Message)
+	}
+	if !strings.Contains(payload.NextStep, "confirm=true") {
+		t.Errorf("next_step = %q, want confirm=true hint", payload.NextStep)
+	}
+}
+
+func TestResourcesReadEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	tasteStore, err := taste.NewStore(filepath.Join(dir, "taste.json"))
+	if err != nil {
+		t.Fatalf("taste store: %v", err)
+	}
+	refStore, err := reference.NewStore(filepath.Join(dir, "refs.json"))
+	if err != nil {
+		t.Fatalf("ref store: %v", err)
+	}
+	intentStore, err := intent.NewStore(filepath.Join(dir, "intents"))
+	if err != nil {
+		t.Fatalf("intent store: %v", err)
+	}
+	sliceStore, err := preset.NewStore(filepath.Join(dir, "slices"))
+	if err != nil {
+		t.Fatalf("slice store: %v", err)
+	}
+
+	stub := &handlerOSCStub{
+		queryFn: func(_ context.Context, addr string, _ ...any) ([]any, error) {
+			switch addr {
+			case "/live/song/get/tempo":
+				return []any{float32(128.0)}, nil
+			case "/live/song/get/is_playing":
+				return []any{true}, nil
+			case "/live/song/get/scenes/name":
+				return []any{"Intro", "Hook"}, nil
+			case "/live/song/get/num_tracks":
+				return []any{int32(1)}, nil
+			case "/live/song/get/return_tracks":
+				return []any{int32(1), "A-Reverb"}, nil
+			case "/live/song/get/track_data":
+				return []any{"Drums", false, false, int32(0), true, false}, nil
+			case "/live/track/get/devices/name":
+				return []any{int32(0), "Drum Rack"}, nil
+			case "/live/track/get/devices/class_name":
+				return []any{int32(0), "DrumGroupDevice"}, nil
+			case "/live/song/get/tracks/volume_db":
+				return []any{int32(1), "-3.0 dB", float32(0.75)}, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	deps := Deps{
+		Transport:        stub,
+		Live:             live.New(stub),
+		TasteStore:       tasteStore,
+		ReferenceStore:   refStore,
+		IntentStore:      intentStore,
+		SlicePresetStore: sliceStore,
+	}
+	srv := mcpserver.New("test", "0.0.1", Register(deps), mcpserver.WithResources(RegisterResources(deps)))
+	initBody := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize",` +
+		`"params":{"protocolVersion":"2025-06-18","capabilities":{},` +
+		`"clientInfo":{"name":"test","version":"1"}}}`)
+	if resp := srv.HandleMessage(context.Background(), initBody); resp == nil {
+		t.Fatal("initialize returned nil")
+	}
+
+	for _, tc := range []struct {
+		uri      string
+		contains string
+	}{
+		{"ableton://session/snapshot", `"Drums"`},
+		{"ableton://profiles/taste", `"preferences_recorded":0`},
+		{"ableton://profiles/references", `"profiles":[]`},
+		{"ableton://presets/intents", `"action":"list"`},
+		{"ableton://presets/slices", `"action":"list"`},
+	} {
+		req, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      10,
+			"method":  "resources/read",
+			"params":  map[string]any{"uri": tc.uri},
+		})
+		if err != nil {
+			t.Fatalf("marshal %s: %v", tc.uri, err)
+		}
+		raw, err := json.Marshal(srv.HandleMessage(context.Background(), req))
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.uri, err)
+		}
+		var env struct {
+			Result struct {
+				Contents []struct {
+					URI      string `json:"uri"`
+					MimeType string `json:"mimeType"`
+					Text     string `json:"text"`
+				} `json:"contents"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("unmarshal %s: %v", tc.uri, err)
+		}
+		if len(env.Result.Contents) != 1 || env.Result.Contents[0].URI != tc.uri {
+			t.Fatalf("resources/read %s contents = %+v", tc.uri, env.Result.Contents)
+		}
+		if !strings.Contains(env.Result.Contents[0].Text, tc.contains) {
+			t.Errorf("resources/read %s text = %s, want substring %s", tc.uri, env.Result.Contents[0].Text, tc.contains)
+		}
 	}
 }

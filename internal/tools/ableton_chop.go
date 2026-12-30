@@ -36,7 +36,7 @@ func newAbletonChopDraft() mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[ChopDraftInput, ChopDraftOutput]{
 		Name:        "ableton_chop_draft",
 		Description: "Generate a MIDI draft that arranges chop slices into a rhythmic pattern WITHOUT reproducing the source's original order (avoid_copy). This is a placement suggestion for slices/pads (e.g. a Simpler in Slice mode or a Drum Rack), not a transcription of any melody. Returns the draft as clip notation to review, then apply with ableton_clip_write.",
-		Annotations: mcpserver.ReadOnly(),
+		Annotations: mcpserver.ReadOnly().WithOpenWorld(false),
 		Handler: func(ctx context.Context, input ChopDraftInput) (ChopDraftOutput, error) {
 			return generateChopDraft(input)
 		},

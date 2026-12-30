@@ -2,25 +2,29 @@ package tools
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
 
-type AnalyzeLocalAudioInput struct {
-	Path            string             `json:"path" jsonschema:"Absolute local path to a .wav, .aif or .aiff file you already have (no URLs)"`
+type AnalyzeAudioInput struct {
+	Path            string             `json:"path,omitempty" jsonschema:"Absolute local path to a .wav, .aif, or .aiff file (provide either path or url, not both)"`
+	URL             string             `json:"url,omitempty" jsonschema:"http(s) URL to reference (e.g. YouTube; streamed in memory via yt-dlp+ffmpeg, never saved; provide either path or url, not both)"`
 	ProjectTempo    *float64           `json:"project_tempo,omitempty" jsonschema:"Optional project BPM to estimate length in bars" schema:"minimum=20,maximum=400"`
 	StartSec        *float64           `json:"start_sec,omitempty" jsonschema:"Optional window start in seconds; everything reported then describes the window" schema:"minimum=0"`
 	EndSec          *float64           `json:"end_sec,omitempty" jsonschema:"Optional window end in seconds, at least 1 s after start_sec" schema:"minimum=0"`
-	Deep            bool               `json:"deep,omitempty" jsonschema:"Also work out a beat and bar grid, the chords on it (extended chords, bass, degree against the key, the loop they make) and the drum pattern of three bands on sixteenths. For studying a reference track; takes seconds longer and reads up to two minutes (choose them with start_sec/end_sec)"`
-	DownbeatSec     *float64           `json:"downbeat_sec,omitempty" jsonschema:"With deep: time of a bar line in seconds from the start of the window, when it is known (0 for a bounce that starts on its bar line). Otherwise the downbeat is estimated, with a confidence" schema:"minimum=0"`
+	Deep            bool               `json:"deep,omitempty" jsonschema:"Also work out a beat and bar grid, extended harmony/chords with bass and degree against key, and 3-band drum pattern on sixteenths (reads up to 2 minutes)"`
+	DownbeatSec     *float64           `json:"downbeat_sec,omitempty" jsonschema:"With deep: time of a bar line in seconds from the start of the window when known (0 for a bounce starting on bar 1)" schema:"minimum=0"`
 	References      []reference.Weight `json:"references,omitempty" jsonschema:"Saved reference profiles to compare mix_profile against, blended by weight"`
-	SaveReferenceAs string             `json:"save_reference_as,omitempty" jsonschema:"Keep this file's numbers (never audio) as a reference profile under this name; 1-40 characters from a-z, 0-9, '-' and '_'. Writes to disk"`
+	SaveReferenceAs string             `json:"save_reference_as,omitempty" jsonschema:"Keep this audio's numbers (never audio) as a reference profile under this name (1-40 chars a-z, 0-9, '-', '_'). Writes to disk"`
 }
 
-type AnalyzeLocalAudioOutput struct {
-	Path              string                         `json:"path"`
+type AnalyzeAudioOutput struct {
+	SourceKind        string                         `json:"source_kind" jsonschema:"file or url"`
+	Source            string                         `json:"source"`
 	Format            string                         `json:"format"`
 	DurationSec       float64                        `json:"duration_sec"`
 	SampleRate        int                            `json:"sample_rate"`
@@ -62,30 +66,59 @@ type AnalyzeLocalAudioOutput struct {
 	NextStep          string                         `json:"next_step"`
 }
 
-func newAbletonAnalyzeLocalAudio(store ReferenceStore) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[AnalyzeLocalAudioInput, AnalyzeLocalAudioOutput]{
-		Name:        "ableton_analyze_local_audio",
-		Description: "Analyze a local .wav/.aif for sampling placement and mix comparison: duration/levels, BPM (+ half/double alternatives), key/scale (+ alternative), chords, section map, onset grid {beat,sec,strength}, rhythm_density, rms_per_beat, band_balance, match_axes, texture, and mix_profile (integrated LUFS, true peak, crest, 9-band spectrum in dB, per-band stereo width). `references` compares mix_profile with saved reference profiles and returns per-band deltas. `save_reference_as` writes the numbers (never audio) to the reference profile file on disk — set it only when the person asked to keep this track as a reference. Key and chords are corrected for the track's tuning (`tuning`: cents away from A=440), which pitched-down references need. `deep` adds what one takes from a reference: a beat and bar `grid`, `harmony` (extended chords with bass, degree against the key, and the loop they make) and a `drum_grid` (kick/808, snare/clap, hats on sixteenths over two bars) — statistics folded over the track, from the full mix without stem separation, each with a confidence or a note on what blurs it; not a transcription. No URLs, no melody/note extraction.",
+func newAbletonAnalyzeAudio(store ReferenceStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[AnalyzeAudioInput, AnalyzeAudioOutput]{
+		Name:        "ableton_analyze_audio",
+		Description: "Analyze a local .wav/.aif file (`path`) or stream an http(s) URL (`url`, via yt-dlp+ffmpeg in memory, never saved) for tempo (+ half/double alternatives), tuning-corrected key/scale, chords, section map, onsets, rhythm density, band balance, texture, and mix_profile (LUFS, true peak, crest, 9-band spectrum, per-band stereo width). Pass `deep: true` for beat/bar grid, extended harmony, and 3-band drum grid; `references` to compare mix_profile against saved references; `save_reference_as` to save numbers (never audio) to disk.",
 		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input AnalyzeLocalAudioInput) (AnalyzeLocalAudioOutput, error) {
-			return analyzeLocalAudio(input, store)
+		Handler: func(ctx context.Context, input AnalyzeAudioInput) (AnalyzeAudioOutput, error) {
+			return analyzeAudio(ctx, input, store)
 		},
 	})
 }
 
-func analyzeLocalAudio(input AnalyzeLocalAudioInput, store ReferenceStore) (AnalyzeLocalAudioOutput, error) {
+func analyzeAudio(ctx context.Context, input AnalyzeAudioInput, store ReferenceStore) (AnalyzeAudioOutput, error) {
+	path := strings.TrimSpace(input.Path)
+	rawURL := strings.TrimSpace(input.URL)
+	if (path == "") == (rawURL == "") {
+		return AnalyzeAudioOutput{}, errors.New("provide either path (local .wav/.aif) or url (http/https), not both")
+	}
+
 	saveAs, err := checkReferenceName(store, input.SaveReferenceAs)
 	if err != nil {
-		return AnalyzeLocalAudioOutput{}, err
+		return AnalyzeAudioOutput{}, err
 	}
 	refMix, blend, err := blendReferences(store, input.References)
 	if err != nil {
-		return AnalyzeLocalAudioOutput{}, err
+		return AnalyzeAudioOutput{}, err
 	}
 
-	got, err := audioanalyze.AnalyzeFile(input.Path, analysisOptions(input.ProjectTempo, input.StartSec, input.EndSec, input.Deep, input.DownbeatSec))
-	if err != nil {
-		return AnalyzeLocalAudioOutput{}, wrapUnsupportedFormat(err)
+	opts := analysisOptions(input.ProjectTempo, input.StartSec, input.EndSec, input.Deep, input.DownbeatSec)
+
+	var (
+		got        audioanalyze.Result
+		sourceKind string
+		harmony    *audioanalyze.Harmony
+		onsets     []audioanalyze.Onset
+		nextStep   string
+	)
+	if path != "" {
+		sourceKind = "file"
+		got, err = audioanalyze.AnalyzeFile(path, opts)
+		if err != nil {
+			return AnalyzeAudioOutput{}, wrapUnsupportedFormat(err)
+		}
+		harmony = got.Harmony
+		onsets = got.Onsets
+		nextStep = "Use match_axes + band_balance for arrangement decisions; for chop placement use onsets/rms_per_beat. If loading into Live, call ableton_clip_properties with match_tempo=true and suggested_warp_mode."
+	} else {
+		sourceKind = "url"
+		got, err = audioanalyze.AnalyzeURL(ctx, rawURL, opts)
+		if err != nil {
+			return AnalyzeAudioOutput{}, err
+		}
+		harmony = capHarmony(got.Harmony, maxURLHarmonyChords)
+		nextStep = "Use match_axes + band_balance + section map as arrangement cues; build your own part from tempo/key/chords. This tool does not import audio — place only samples you have rights to use."
 	}
 
 	var comparison *reference.Comparison
@@ -94,12 +127,14 @@ func analyzeLocalAudio(input AnalyzeLocalAudioInput, store ReferenceStore) (Anal
 		comparison = &c
 	}
 	if saveAs != "" {
-		if err := saveReference(store, saveAs, "file", got.Path, got); err != nil {
-			return AnalyzeLocalAudioOutput{}, err
+		if err := saveReference(store, saveAs, sourceKind, got.Path, got); err != nil {
+			return AnalyzeAudioOutput{}, err
 		}
 	}
-	return AnalyzeLocalAudioOutput{
-		Path:              got.Path,
+
+	return AnalyzeAudioOutput{
+		SourceKind:        sourceKind,
+		Source:            got.Path,
 		Format:            got.Format,
 		DurationSec:       got.DurationSec,
 		SampleRate:        got.SampleRate,
@@ -110,7 +145,7 @@ func analyzeLocalAudio(input AnalyzeLocalAudioInput, store ReferenceStore) (Anal
 		BPMConfidence:     got.BPMConfidence,
 		BPMAlternatives:   got.BPMAlternatives,
 		OnsetCount:        got.OnsetCount,
-		Onsets:            got.Onsets,
+		Onsets:            onsets,
 		RhythmDensity:     got.RhythmDensity,
 		RMSPerBeat:        got.RMSPerBeat,
 		BandBalance:       got.BandBalance,
@@ -131,13 +166,13 @@ func analyzeLocalAudio(input AnalyzeLocalAudioInput, store ReferenceStore) (Anal
 		RangeEndSec:       got.RangeEndSec,
 		MixProfile:        got.MixProfile,
 		Grid:              got.Grid,
-		Harmony:           got.Harmony,
+		Harmony:           harmony,
 		DrumGrid:          got.DrumGrid,
 		DeepNote:          got.DeepNote,
 		Reference:         comparison,
 		SavedReference:    saveAs,
 		LengthBarsAtBPM:   got.LengthBarsAtBPM,
 		Note:              got.Note,
-		NextStep:          "Use match_axes + band_balance for arrangement decisions; for chop placement use onsets/rms_per_beat. If loading into Live, call ableton_match_clip_tempo with suggested_warp_mode.",
+		NextStep:          nextStep,
 	}, nil
 }

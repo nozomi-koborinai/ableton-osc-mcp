@@ -57,6 +57,8 @@ func (f *fakeSceneClient) Query(_ context.Context, address string, args ...any) 
 		return out, nil
 	case "/live/song/get/num_tracks":
 		return []any{int32(f.numTracks)}, nil
+	case "/live/track/get/name":
+		return []any{args[0], "Track"}, nil
 	case "/live/clip_slot/get/has_clip":
 		key := [2]int{int(args[0].(int32)), int(args[1].(int32))}
 		return []any{args[0], args[1], f.hasClip[key]}, nil
@@ -70,7 +72,7 @@ func TestCreateNamedScenes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if out.ScenesAfter != 4 || len(out.Created) != 3 {
+	if out.ScenesAfter == nil || *out.ScenesAfter != 4 || len(out.Created) != 3 {
 		t.Fatalf("out = %+v", out)
 	}
 	if out.Created[0].Index != 1 || out.Created[0].Name != "Intro" {
@@ -98,9 +100,12 @@ func TestSetSceneClipPresenceDelete(t *testing.T) {
 			{2, 1}: false,
 		},
 	}
-	out, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{
-		SceneIndex: 1,
-		Present:    false,
+	sceneIdx := 1
+	present := false
+	out, err := setSceneClipPresence(context.Background(), live.New(f), SceneManageInput{
+		Action:     "set_clip_presence",
+		SceneIndex: &sceneIdx,
+		Present:    &present,
 		Confirm:    true,
 	})
 	if err != nil {
@@ -120,6 +125,8 @@ func TestSetSceneClipPresenceDelete(t *testing.T) {
 
 func TestSetSceneClipPresenceRestore(t *testing.T) {
 	src := 0
+	sceneIdx := 1
+	present := true
 	f := &fakeSceneClient{
 		numTracks: 2,
 		numScenes: 2,
@@ -130,9 +137,10 @@ func TestSetSceneClipPresenceRestore(t *testing.T) {
 			{1, 1}: true, // already present → skip
 		},
 	}
-	out, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{
-		SceneIndex:       1,
-		Present:          true,
+	out, err := setSceneClipPresence(context.Background(), live.New(f), SceneManageInput{
+		Action:           "set_clip_presence",
+		SceneIndex:       &sceneIdx,
+		Present:          &present,
 		SourceSceneIndex: &src,
 	})
 	if err != nil {
@@ -152,7 +160,13 @@ func TestSetSceneClipPresenceRestore(t *testing.T) {
 
 func TestSetSceneClipPresenceRequiresSource(t *testing.T) {
 	f := &fakeSceneClient{numTracks: 1}
-	_, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{SceneIndex: 0, Present: true})
+	sceneIdx := 0
+	present := true
+	_, err := setSceneClipPresence(context.Background(), live.New(f), SceneManageInput{
+		Action:     "set_clip_presence",
+		SceneIndex: &sceneIdx,
+		Present:    &present,
+	})
 	if err == nil || !strings.Contains(err.Error(), "source_scene_index") {
 		t.Fatalf("expected source_scene_index error, got %v", err)
 	}
@@ -160,11 +174,17 @@ func TestSetSceneClipPresenceRequiresSource(t *testing.T) {
 
 func TestSetSceneClipPresenceRequiresConfirm(t *testing.T) {
 	f := &fakeSceneClient{numTracks: 1, hasClip: map[[2]int]bool{{0, 0}: true}}
-	_, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{SceneIndex: 0, Present: false})
-	if err == nil || !strings.Contains(err.Error(), "confirm_required") {
-		t.Fatalf("expected confirm_required, got %v", err)
+	sceneIdx := 0
+	present := false
+	_, err := setSceneClipPresence(context.Background(), live.New(f), SceneManageInput{
+		Action:     "set_clip_presence",
+		SceneIndex: &sceneIdx,
+		Present:    &present,
+	})
+	if err == nil || !strings.Contains(err.Error(), "confirm_required") || !strings.Contains(err.Error(), "1 clip(s)") {
+		t.Fatalf("expected confirm_required with occupied clip count, got %v", err)
 	}
-	if f.hasClip[[2]int{0, 0}] != true {
+	if !f.hasClip[[2]int{0, 0}] {
 		t.Error("clip should not be deleted without confirm")
 	}
 }

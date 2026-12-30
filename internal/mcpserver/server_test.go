@@ -335,3 +335,85 @@ func TestNewSkipsDuplicateTools(t *testing.T) {
 		t.Fatalf("duplicate was not skipped cleanly: %s", string(raw2))
 	}
 }
+
+func TestResourcesListReadAndCallScope(t *testing.T) {
+	var scopeOpen, ranInsideScope, scopeClosed bool
+
+	resA := NewJSONResource(ResourceSpec{
+		URI:         "ableton://probe/state",
+		Name:        "Probe State",
+		Description: "first resource",
+		Handler: func(ctx context.Context) (any, error) {
+			ranInsideScope = scopeOpen
+			return probeOutput{Doubled: 8, Label: "live"}, nil
+		},
+	})
+	resDup := NewJSONResource(ResourceSpec{
+		URI:         "ableton://probe/state",
+		Name:        "Duplicate",
+		Description: "second resource",
+		Handler: func(ctx context.Context) (any, error) {
+			return probeOutput{Doubled: 99, Label: "dup"}, nil
+		},
+	})
+
+	s := New("test", "0.0.1", nil,
+		WithResources([]Resource{resA, resDup}),
+		WithCallScope(func() func() {
+			scopeOpen = true
+			return func() {
+				scopeOpen = false
+				scopeClosed = true
+			}
+		}),
+	)
+	initServer(t, s)
+
+	listBody := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"resources/list","params":{}}`)
+	listRaw, err := json.Marshal(s.HandleMessage(context.Background(), listBody))
+	if err != nil {
+		t.Fatalf("marshal resources/list: %v", err)
+	}
+	var listEnv struct {
+		Result struct {
+			Resources []map[string]any `json:"resources"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(listRaw, &listEnv); err != nil {
+		t.Fatalf("unmarshal resources/list: %v", err)
+	}
+	if len(listEnv.Result.Resources) != 1 || listEnv.Result.Resources[0]["uri"] != "ableton://probe/state" {
+		t.Fatalf("resources/list = %s", string(listRaw))
+	}
+
+	readBody := json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"ableton://probe/state"}}`)
+	readRaw, err := json.Marshal(s.HandleMessage(context.Background(), readBody))
+	if err != nil {
+		t.Fatalf("marshal resources/read: %v", err)
+	}
+	var readEnv struct {
+		Result struct {
+			Contents []struct {
+				URI      string `json:"uri"`
+				MIMEType string `json:"mimeType"`
+				Text     string `json:"text"`
+			} `json:"contents"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(readRaw, &readEnv); err != nil {
+		t.Fatalf("unmarshal resources/read: %v", err)
+	}
+	if len(readEnv.Result.Contents) != 1 || readEnv.Result.Contents[0].MIMEType != "application/json" {
+		t.Fatalf("resources/read = %s", string(readRaw))
+	}
+	var got probeOutput
+	if err := json.Unmarshal([]byte(readEnv.Result.Contents[0].Text), &got); err != nil {
+		t.Fatalf("unmarshal resource text: %v", err)
+	}
+	if got.Doubled != 8 || got.Label != "live" {
+		t.Errorf("got = %+v, want {Doubled:8 Label:live}", got)
+	}
+	if !ranInsideScope || !scopeClosed {
+		t.Errorf("call scope not honored on resource read: ranInsideScope=%v scopeClosed=%v", ranInsideScope, scopeClosed)
+	}
+}

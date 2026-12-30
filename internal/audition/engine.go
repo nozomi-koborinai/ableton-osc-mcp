@@ -32,7 +32,7 @@ func invalidAudition(format string, args ...any) error {
 
 func targetMissing(format string, args ...any) error {
 	return actionerr.New("audition_target_missing", fmt.Sprintf(format, args...),
-		"Call ableton_get_sounding_snapshot to see the tracks, clips and devices that exist. Variant clips have to be written before they can be auditioned. Nothing in Live was touched.")
+		"Call ableton_snapshot (detail=full) to see the tracks, clips and devices that exist. Variant clips have to be written before they can be auditioned. Nothing in Live was touched.")
 }
 
 // ValidateShape checks everything about req that can be validated without Live.
@@ -259,7 +259,7 @@ func resolveVariants(ctx context.Context, c *live.Client, variants []Variant, le
 			if level.Silent {
 				return nil, actionerr.New("delta_from_silence",
 					fmt.Sprintf("variant %s: track %d is at -inf dB, so a dB change has nothing to start from", state.Label, m.TrackIndex),
-					"Set an absolute level first with ableton_set_track_volume (db), then audition changes from there.")
+					"Set an absolute level first with ableton_mixer_level (db), then audition changes from there.")
 			}
 			raw, err := c.ResolveRawForDB(ctx, live.TrackVolumeTarget(m.TrackIndex), level.DB+m.DeltaDB)
 			if err != nil {
@@ -557,7 +557,7 @@ func (r *run) commit(out Result, req Request, v VariantState) (Result, error) {
 	}
 	out.Committed = committed
 	out.Prompt = "Variant " + v.Label + " is the current state now: the next audition's X starts from here. " +
-		"If the listener chose it, keep the choice with ableton_record_audition_choice."
+		"If the listener chose it, keep the choice with ableton_taste (action=record_audition_choice)."
 	return out, nil
 }
 

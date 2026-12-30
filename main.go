@@ -67,7 +67,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	toolList := tools.Register(tools.Deps{
+	toolDeps := tools.Deps{
 		Live:             liveClient,
 		Transport:        ableton,
 		TasteStore:       tasteStore,
@@ -81,11 +81,14 @@ func main() {
 			Timeout:    cfg.Timeout,
 		},
 		Splice: tools.SpliceLibrarySettings{ConfiguredPath: cfg.SplicePath},
-	})
+	}
+	toolList := tools.Register(toolDeps)
+	resourceList := tools.RegisterResources(toolDeps)
 
-	// Expose tools via MCP (stdio). The reply port is bound on the first
-	// tool call and held for the length of each call; see osc.Client.Hold.
+	// Expose tools and read-only resources via MCP (stdio). The reply port is
+	// bound on the first call and held for the length of each call; see osc.Client.Hold.
 	s := mcpserver.New("ableton-osc-mcp", version, toolList,
+		mcpserver.WithResources(resourceList),
 		mcpserver.WithCallScope(ableton.Hold))
 	if err := mcpserver.ServeStdio(s); err != nil {
 		log.Fatal(err)

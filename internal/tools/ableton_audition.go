@@ -37,7 +37,7 @@ type AuditionMix struct {
 
 type AuditionDevice struct {
 	TrackIndex  int  `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	DeviceIndex int  `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	DeviceIndex int  `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_devices)" schema:"minimum=0"`
 	Active      bool `json:"active" jsonschema:"true switches the device on, false bypasses it"`
 }
 

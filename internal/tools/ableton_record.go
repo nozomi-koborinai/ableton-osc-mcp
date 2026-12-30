@@ -2,46 +2,11 @@ package tools
 
 import (
 	"context"
-	"errors"
-	"strings"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/recorder"
 )
-
-type CreateAudioTrackInput struct {
-	Index *int `json:"index,omitempty" jsonschema:"Track index (-1 to append)" schema:"minimum=-1"`
-}
-
-type ArmTrackInput struct {
-	TrackIndex int  `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	Armed      bool `json:"armed" jsonschema:"true to arm; false to disarm"`
-}
-
-type SetInputRoutingInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	RoutingType string `json:"routing_type" jsonschema:"Input routing type display name (e.g. Resampling)"`
-}
-
-type InputRoutingOutput struct {
-	TrackIndex  int      `json:"track_index"`
-	RoutingType string   `json:"routing_type"`
-	Available   []string `json:"available,omitempty"`
-}
-
-type SetMonitoringInput struct {
-	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	State      int `json:"state" jsonschema:"Monitoring state: 0=In, 1=Auto, 2=Off" schema:"minimum=0,maximum=2"`
-}
-
-type SessionRecordInput struct {
-	Enabled bool `json:"enabled" jsonschema:"true to enable Session Record"`
-}
-
-type SessionRecordOutput struct {
-	Enabled bool `json:"enabled"`
-}
 
 type BounceSessionPassInput struct {
 	Sections     []SongSection `json:"sections,omitempty" jsonschema:"The song as a list of sections, each a scene for so many bars, recorded in this order (1-64 sections, 400 bars in all). Use this or scene_indices, not both"`
@@ -70,146 +35,13 @@ type BounceSessionPassOutput struct {
 	TempoBPM     float64          `json:"tempo_bpm"`
 	DurationSec  float64          `json:"duration_sec" jsonschema:"Length of the recorded file, tail included"`
 	RoutingType  string           `json:"routing_type"`
-	FilePaths    []string         `json:"file_paths" jsonschema:"Audio files Live wrote for this pass; pass one to ableton_analyze_local_audio to measure it, or to ableton_finalize_audio when the person wants a file to hand in"`
-}
-
-func newAbletonCreateAudioTrack(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[CreateAudioTrackInput, NumTracksOutput]{
-		Name:        "ableton_create_audio_track",
-		Description: "Ableton Live: create audio track",
-		Annotations: mcpserver.Mutation(),
-		Handler: func(ctx context.Context, input CreateAudioTrackInput) (NumTracksOutput, error) {
-			index := -1
-			if input.Index != nil {
-				index = *input.Index
-				if index < -1 {
-					return NumTracksOutput{}, errors.New("index must be -1 or >= 0")
-				}
-			}
-			if err := client.CreateAudioTrack(ctx, index); err != nil {
-				return NumTracksOutput{}, err
-			}
-			n, err := client.NumTracks(ctx)
-			if err != nil {
-				return NumTracksOutput{}, err
-			}
-			return NumTracksOutput{NumTracks: n}, nil
-		},
-	})
-}
-
-func newAbletonArmTrack(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[ArmTrackInput, SentOutput]{
-		Name:        "ableton_arm_track",
-		Description: "Ableton Live: arm or disarm a track for recording",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input ArmTrackInput) (SentOutput, error) {
-			if input.TrackIndex < 0 {
-				return SentOutput{}, errors.New("track_index must be >= 0")
-			}
-			if err := client.SetTrackArm(ctx, input.TrackIndex, input.Armed); err != nil {
-				return SentOutput{}, err
-			}
-			return SentOutput{Sent: true}, nil
-		},
-	})
-}
-
-func newAbletonGetTrackInputRouting(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[TrackDevicesInput, InputRoutingOutput]{
-		Name:        "ableton_get_track_input_routing",
-		Description: "Ableton Live: get track input routing type and available types",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input TrackDevicesInput) (InputRoutingOutput, error) {
-			if input.TrackIndex < 0 {
-				return InputRoutingOutput{}, errors.New("track_index must be >= 0")
-			}
-			r, err := client.TrackInputRouting(ctx, input.TrackIndex)
-			if err != nil {
-				return InputRoutingOutput{}, err
-			}
-			return InputRoutingOutput{
-				TrackIndex:  input.TrackIndex,
-				RoutingType: r.Current,
-				Available:   r.Available,
-			}, nil
-		},
-	})
-}
-
-func newAbletonSetTrackInputRouting(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetInputRoutingInput, SentOutput]{
-		Name:        "ableton_set_track_input_routing",
-		Description: "Ableton Live: set track input routing type (e.g. Resampling)",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SetInputRoutingInput) (SentOutput, error) {
-			if input.TrackIndex < 0 {
-				return SentOutput{}, errors.New("track_index must be >= 0")
-			}
-			if strings.TrimSpace(input.RoutingType) == "" {
-				return SentOutput{}, errors.New("routing_type is required")
-			}
-			if err := client.SetTrackInputRouting(ctx, input.TrackIndex, input.RoutingType); err != nil {
-				return SentOutput{}, err
-			}
-			return SentOutput{Sent: true}, nil
-		},
-	})
-}
-
-func newAbletonSetMonitoring(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetMonitoringInput, SentOutput]{
-		Name:        "ableton_set_monitoring",
-		Description: "Ableton Live: set track monitoring state (0=In 1=Auto 2=Off)",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SetMonitoringInput) (SentOutput, error) {
-			if input.TrackIndex < 0 {
-				return SentOutput{}, errors.New("track_index must be >= 0")
-			}
-			if input.State < 0 || input.State > 2 {
-				return SentOutput{}, errors.New("state must be 0 (In), 1 (Auto), or 2 (Off)")
-			}
-			if err := client.SetTrackMonitoring(ctx, input.TrackIndex, input.State); err != nil {
-				return SentOutput{}, err
-			}
-			return SentOutput{Sent: true}, nil
-		},
-	})
-}
-
-func newAbletonSetSessionRecord(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SessionRecordInput, SentOutput]{
-		Name:        "ableton_set_session_record",
-		Description: "Ableton Live: enable or disable Session Record",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SessionRecordInput) (SentOutput, error) {
-			if err := client.SetSessionRecord(ctx, input.Enabled); err != nil {
-				return SentOutput{}, err
-			}
-			return SentOutput{Sent: true}, nil
-		},
-	})
-}
-
-func newAbletonGetSessionRecord(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, SessionRecordOutput]{
-		Name:        "ableton_get_session_record",
-		Description: "Ableton Live: get Session Record enabled state",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, _ EmptyInput) (SessionRecordOutput, error) {
-			enabled, err := client.SessionRecord(ctx)
-			if err != nil {
-				return SessionRecordOutput{}, err
-			}
-			return SessionRecordOutput{Enabled: enabled}, nil
-		},
-	})
+	FilePaths    []string         `json:"file_paths" jsonschema:"Audio files Live wrote for this pass; pass one to ableton_analyze_audio to measure it, or to ableton_finalize_audio when the person wants a delivery file"`
 }
 
 func newAbletonBounceSessionPass(client *live.Client) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[BounceSessionPassInput, BounceSessionPassOutput]{
 		Name:        "ableton_bounce_session_pass",
-		Description: "Ableton Live: record a pass of scenes onto a Bounce audio track via Resampling and return the audio file Live wrote (leaves a Session clip; not a rendered export). `sections` records a whole song — each section a scene for so many bars — and then keeps recording tail_bars with every clip stopped, so that reverb and delay ring out instead of being cut on the bar line. Runs in real time and blocks for the length of the song (54 bars at 143 BPM: a minute and a half), after up to a bar of waiting. Starts from a clean slate (Back to Arrangement, all clips stopped), and for the length of the pass disarms any other armed track, which it re-arms afterwards. The file is a raw 48 kHz recording: ableton_finalize_audio turns it into a delivery, when the person wants one.",
+		Description: "Ableton Live: record a pass of scenes onto a Bounce audio track via Resampling and return the audio file Live wrote (leaves a Session clip; not a rendered export). `sections` records a whole song — each section a scene for so many bars — and then keeps recording tail_bars with every clip stopped, so that reverb and delay ring out instead of being cut on the bar line. Runs in real time and blocks for the length of the song, after up to a bar of waiting. Starts from a clean slate (Back to Arrangement, all clips stopped), and for the length of the pass disarms any other armed track, which it re-arms afterwards. The file is a raw 48 kHz recording: ableton_finalize_audio turns it into a delivery, when the person wants one.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input BounceSessionPassInput) (BounceSessionPassOutput, error) {
 			return bounceSessionPass(ctx, client, recorder.Deps{}, input)

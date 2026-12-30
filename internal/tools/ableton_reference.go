@@ -39,10 +39,10 @@ type ListReferenceProfilesOutput struct {
 	Profiles  []ReferenceProfileSummary `json:"profiles"`
 }
 
-func newAbletonListReferenceProfiles(store ReferenceStore) mcpserver.Tool {
+func newAbletonReferenceProfiles(store ReferenceStore) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, ListReferenceProfilesOutput]{
-		Name:        "ableton_list_reference_profiles",
-		Description: "Saved reference mix profiles: name, source, LUFS, crest, and 9-band spectrum, as kept by save_reference_as. Read-only. Not needed when the person has already named the references to compare against.",
+		Name:        "ableton_reference_profiles",
+		Description: "List saved reference mix profiles (name, source, LUFS, crest, and 9-band spectrum) saved via ableton_analyze_audio (save_reference_as). Read-only.",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ EmptyInput) (ListReferenceProfilesOutput, error) {
 			return listReferenceProfiles(store)
