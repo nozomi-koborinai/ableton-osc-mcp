@@ -94,6 +94,20 @@ func TestMaybeRunCLIInstallPatchUsesEmbeddedFiles(t *testing.T) {
 	}
 }
 
+func TestMaybeRunCLIInstallPatchHelpExitsZero(t *testing.T) {
+	t.Parallel()
+	for _, arg := range []string{"--help", "-h"} {
+		var out, errBuf bytes.Buffer
+		code, handled := maybeRunCLI([]string{"install-patch", arg}, &out, &errBuf)
+		if !handled || code != 0 {
+			t.Fatalf("install-patch %s: expected handled=true code=0, got handled=%v code=%d", arg, handled, code)
+		}
+		if !strings.Contains(errBuf.String(), "Usage of install-patch") {
+			t.Errorf("install-patch %s: expected usage text, got %q", arg, errBuf.String())
+		}
+	}
+}
+
 func TestMaybeRunCLIUnknownCommandExitsNonZero(t *testing.T) {
 	t.Parallel()
 	var out, errBuf bytes.Buffer

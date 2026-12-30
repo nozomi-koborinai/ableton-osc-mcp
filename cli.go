@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -51,6 +52,9 @@ func runInstallPatch(args []string, stdout, stderr io.Writer) int {
 	dryRun := fsFlags.Bool("dry-run", false, "Preview changes without writing files")
 
 	if err := fsFlags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fsFlags.NArg() > 0 {
