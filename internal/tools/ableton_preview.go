@@ -1,23 +1,22 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type PreviewDestructiveInput struct {
-	Action       string `json:"action" jsonschema:"description=One of: delete_track\\, delete_clip\\, delete_device\\, clear_clip_notes\\, clear_scene_clips"`
-	TrackIndex   *int   `json:"track_index,omitempty" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex  *int   `json:"device_index,omitempty" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	ClipIndex    *int   `json:"clip_index,omitempty" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
-	SceneIndex   *int   `json:"scene_index,omitempty" jsonschema:"description=Scene index (0-based),minimum=0"`
-	TrackIndices []int  `json:"track_indices,omitempty" jsonschema:"description=For clear_scene_clips: tracks to affect; omit = all"`
+	Action       string `json:"action" jsonschema:"One of: delete_track, delete_clip, delete_device, clear_clip_notes, clear_scene_clips"`
+	TrackIndex   *int   `json:"track_index,omitempty" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex  *int   `json:"device_index,omitempty" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	ClipIndex    *int   `json:"clip_index,omitempty" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	SceneIndex   *int   `json:"scene_index,omitempty" jsonschema:"Scene index (0-based)" schema:"minimum=0"`
+	TrackIndices []int  `json:"track_indices,omitempty" jsonschema:"For clear_scene_clips: tracks to affect; omit = all"`
 }
 
 type PreviewDestructiveOutput struct {
@@ -25,7 +24,7 @@ type PreviewDestructiveOutput struct {
 	Summary     string   `json:"summary"`
 	Details     []string `json:"details"`
 	Destructive bool     `json:"destructive"`
-	Hint        string   `json:"hint" jsonschema:"description=How to execute after reviewing the preview"`
+	Hint        string   `json:"hint" jsonschema:"How to execute after reviewing the preview"`
 }
 
 func previewDestructive(client oscQuerier, input PreviewDestructiveInput) (PreviewDestructiveOutput, error) {
@@ -180,14 +179,16 @@ func previewDeviceNames(client oscQuerier, trackIndex int) []string {
 	return toStringSlice(res[1:])
 }
 
-func NewAbletonPreviewDestructive(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_preview_destructive",
-		"Ableton Live: preview a destructive action (delete track/clip/device, clear notes, clear scene clips) as a diff summary without executing. Review the summary, then call the matching tool with confirm=true.",
-		func(_ *ai.ToolContext, input PreviewDestructiveInput) (PreviewDestructiveOutput, error) {
+func NewAbletonPreviewDestructive(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[PreviewDestructiveInput, PreviewDestructiveOutput]{
+		Name:        "ableton_preview_destructive",
+		Description: "Ableton Live: preview a destructive action (delete track/clip/device, clear notes, clear scene clips) as a diff summary without executing. Review the summary, then call the matching tool with confirm=true.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input PreviewDestructiveInput) (PreviewDestructiveOutput, error) {
 			if strings.TrimSpace(input.Action) == "" {
 				return PreviewDestructiveOutput{}, errors.New("action is required")
 			}
 			return previewDestructive(client, input)
 		},
-	)
+	})
 }

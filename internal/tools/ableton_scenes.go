@@ -1,21 +1,23 @@
 package tools
 
 import (
+	"context"
 	"errors"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type FireSceneInput struct {
-	SceneIndex int `json:"scene_index" jsonschema:"description=Scene index (0-based),minimum=0"`
+	SceneIndex int `json:"scene_index" jsonschema:"Scene index (0-based)" schema:"minimum=0"`
 }
 
-func NewAbletonFireScene(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_fire_scene", "Ableton Live: fire (launch) a scene",
-		func(_ *ai.ToolContext, input FireSceneInput) (FiredOutput, error) {
+func NewAbletonFireScene(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[FireSceneInput, FiredOutput]{
+		Name:        "ableton_fire_scene",
+		Description: "Ableton Live: fire (launch) a scene",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input FireSceneInput) (FiredOutput, error) {
 			if input.SceneIndex < 0 {
 				return FiredOutput{}, errors.New("scene_index must be >= 0")
 			}
@@ -24,5 +26,5 @@ func NewAbletonFireScene(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			}
 			return FiredOutput{Fired: true}, nil
 		},
-	)
+	})
 }

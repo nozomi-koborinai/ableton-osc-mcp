@@ -1,15 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const (
@@ -22,15 +21,15 @@ const (
 )
 
 type SetupDrumTrackInput struct {
-	KitName     string   `json:"kit_name,omitempty" jsonschema:"description=Browser kit name to load by search (e.g. Street Kit). Use this or root_name+item_name"`
-	RootName    string   `json:"root_name,omitempty" jsonschema:"description=Browser root for path load (e.g. Drums)"`
-	PathParts   []string `json:"path_parts,omitempty" jsonschema:"description=Optional folder path under root for path load"`
-	ItemName    string   `json:"item_name,omitempty" jsonschema:"description=Loadable item name for path load"`
-	TrackName   string   `json:"track_name,omitempty" jsonschema:"description=Optional track name (defaults to loaded kit name)"`
-	ClipIndex   *int     `json:"clip_index,omitempty" jsonschema:"description=Clip slot index (default 0),minimum=0"`
-	LengthBeats float64  `json:"length_beats,omitempty" jsonschema:"description=Clip length in beats (default 16 = 4 bars),minimum=1,maximum=128"`
-	Pattern     string   `json:"pattern,omitempty" jsonschema:"description=Preset pattern: basic_backbeat\\, four_on_floor\\, or kick_only (default basic_backbeat)"`
-	Fire        bool     `json:"fire,omitempty" jsonschema:"description=Fire the clip after setup"`
+	KitName     string   `json:"kit_name,omitempty" jsonschema:"Browser kit name to load by search (e.g. Street Kit). Use this or root_name+item_name"`
+	RootName    string   `json:"root_name,omitempty" jsonschema:"Browser root for path load (e.g. Drums)"`
+	PathParts   []string `json:"path_parts,omitempty" jsonschema:"Optional folder path under root for path load"`
+	ItemName    string   `json:"item_name,omitempty" jsonschema:"Loadable item name for path load"`
+	TrackName   string   `json:"track_name,omitempty" jsonschema:"Optional track name (defaults to loaded kit name)"`
+	ClipIndex   *int     `json:"clip_index,omitempty" jsonschema:"Clip slot index (default 0)" schema:"minimum=0"`
+	LengthBeats float64  `json:"length_beats,omitempty" jsonschema:"Clip length in beats (default 16 = 4 bars)" schema:"minimum=1,maximum=128"`
+	Pattern     string   `json:"pattern,omitempty" jsonschema:"Preset pattern: basic_backbeat, four_on_floor, or kick_only (default basic_backbeat)"`
+	Fire        bool     `json:"fire,omitempty" jsonschema:"Fire the clip after setup"`
 }
 
 type SetupDrumTrackOutput struct {
@@ -50,13 +49,15 @@ type drumSetupClient interface {
 	QueryWithTimeout(timeout time.Duration, address string, args ...interface{}) ([]interface{}, error)
 }
 
-func NewAbletonSetupDrumTrack(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_setup_drum_track",
-		"Ableton Live: create a MIDI drum track, load a kit, and fill a clip with a preset pattern (requires browser patch)",
-		func(_ *ai.ToolContext, input SetupDrumTrackInput) (SetupDrumTrackOutput, error) {
+func NewAbletonSetupDrumTrack(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetupDrumTrackInput, SetupDrumTrackOutput]{
+		Name:        "ableton_setup_drum_track",
+		Description: "Ableton Live: create a MIDI drum track, load a kit, and fill a clip with a preset pattern (requires browser patch)",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input SetupDrumTrackInput) (SetupDrumTrackOutput, error) {
 			return setupDrumTrack(client, input)
 		},
-	)
+	})
 }
 
 func setupDrumTrack(client drumSetupClient, input SetupDrumTrackInput) (SetupDrumTrackOutput, error) {

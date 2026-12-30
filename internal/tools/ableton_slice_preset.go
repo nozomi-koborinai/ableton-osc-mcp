@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const slicePresetVersion = 1
@@ -126,9 +125,9 @@ func sendSimplerSetSlices(client *abletonosc.Client, track, device int, slices [
 }
 
 type SaveSlicePresetInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	Name        string `json:"name" jsonschema:"description=Preset name (stored as JSON under the app config dir)"`
+	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	Name        string `json:"name" jsonschema:"Preset name (stored as JSON under the app config dir)"`
 }
 
 type SlicePresetOutput struct {
@@ -140,10 +139,12 @@ type SlicePresetOutput struct {
 	Note         string `json:"note,omitempty"`
 }
 
-func NewAbletonSaveSlicePreset(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_save_slice_preset",
-		"Ableton Live: save a Simpler's slice map (slice points in sample frames + slicing/playback modes) to a reusable JSON preset under the app config dir. Reproduce later on the same sample with ableton_load_slice_preset. Requires the browser patch",
-		func(_ *ai.ToolContext, input SaveSlicePresetInput) (SlicePresetOutput, error) {
+func NewAbletonSaveSlicePreset(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SaveSlicePresetInput, SlicePresetOutput]{
+		Name:        "ableton_save_slice_preset",
+		Description: "Ableton Live: save a Simpler's slice map (slice points in sample frames + slicing/playback modes) to a reusable JSON preset under the app config dir. Reproduce later on the same sample with ableton_load_slice_preset. Requires the browser patch",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SaveSlicePresetInput) (SlicePresetOutput, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SlicePresetOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -189,20 +190,22 @@ func NewAbletonSaveSlicePreset(g *genkit.Genkit, client *abletonosc.Client) ai.T
 				SampleLength: preset.SampleLength,
 			}, nil
 		},
-	)
+	})
 }
 
 type LoadSlicePresetInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	Name        string `json:"name" jsonschema:"description=Preset name to restore"`
-	Force       *bool  `json:"force,omitempty" jsonschema:"description=Apply even if the loaded sample length differs from the preset (default false)"`
+	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	Name        string `json:"name" jsonschema:"Preset name to restore"`
+	Force       *bool  `json:"force,omitempty" jsonschema:"Apply even if the loaded sample length differs from the preset (default false)"`
 }
 
-func NewAbletonLoadSlicePreset(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_load_slice_preset",
-		"Ableton Live: restore a saved slice preset onto a Simpler (switches to Manual slicing and re-inserts the saved slice points). Guards against a mismatched sample by length unless force=true. Requires the browser patch. Returns the resulting Simpler state",
-		func(_ *ai.ToolContext, input LoadSlicePresetInput) (SimplerState, error) {
+func NewAbletonLoadSlicePreset(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[LoadSlicePresetInput, SimplerState]{
+		Name:        "ableton_load_slice_preset",
+		Description: "Ableton Live: restore a saved slice preset onto a Simpler (switches to Manual slicing and re-inserts the saved slice points). Guards against a mismatched sample by length unless force=true. Requires the browser patch. Returns the resulting Simpler state",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input LoadSlicePresetInput) (SimplerState, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -241,7 +244,7 @@ func NewAbletonLoadSlicePreset(g *genkit.Genkit, client *abletonosc.Client) ai.T
 			}
 			return getSimplerState(client, input.TrackIndex, input.DeviceIndex)
 		},
-	)
+	})
 }
 
 type ListSlicePresetsOutput struct {
@@ -249,10 +252,12 @@ type ListSlicePresetsOutput struct {
 	Presets []string `json:"presets"`
 }
 
-func NewAbletonListSlicePresets(g *genkit.Genkit) ai.Tool {
-	return genkit.DefineTool(g, "ableton_list_slice_presets",
-		"Ableton Live: list saved slice presets (names) available for ableton_load_slice_preset.",
-		func(_ *ai.ToolContext, _ struct{}) (ListSlicePresetsOutput, error) {
+func NewAbletonListSlicePresets() mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[struct{}, ListSlicePresetsOutput]{
+		Name:        "ableton_list_slice_presets",
+		Description: "Ableton Live: list saved slice presets (names) available for ableton_load_slice_preset.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ struct{}) (ListSlicePresetsOutput, error) {
 			dir := slicePresetDir()
 			out := ListSlicePresetsOutput{Dir: dir, Presets: []string{}}
 			entries, err := os.ReadDir(dir)
@@ -271,5 +276,5 @@ func NewAbletonListSlicePresets(g *genkit.Genkit) ai.Tool {
 			sort.Strings(out.Presets)
 			return out, nil
 		},
-	)
+	})
 }

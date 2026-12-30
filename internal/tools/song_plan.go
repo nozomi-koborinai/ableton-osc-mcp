@@ -17,9 +17,9 @@ const (
 // list of them, passed in whole every time; nothing about it is kept here,
 // where it could drift away from what is in the Live set.
 type SongSection struct {
-	SceneIndex int    `json:"scene_index" jsonschema:"description=Scene that plays during this section,minimum=0"`
-	Bars       int    `json:"bars" jsonschema:"description=Length of the section in bars,minimum=1,maximum=64"`
-	Name       string `json:"name,omitempty" jsonschema:"description=Section name\\, e.g. Intro or Hook 1 (default: the scene's name)"`
+	SceneIndex int    `json:"scene_index" jsonschema:"Scene that plays during this section" schema:"minimum=0"`
+	Bars       int    `json:"bars" jsonschema:"Length of the section in bars" schema:"minimum=1,maximum=64"`
+	Name       string `json:"name,omitempty" jsonschema:"Section name, e.g. Intro or Hook 1 (default: the scene's name)"`
 }
 
 func invalidSongPlan(format string, args ...interface{}) error {

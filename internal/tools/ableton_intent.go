@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,18 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 const intentVersion = 1
 
 // IntentSetting is one human-readable parameter target within an intent.
 type IntentSetting struct {
-	Param string `json:"param" jsonschema:"description=Parameter name (e.g. Frequency) or numeric index"`
-	Value string `json:"value" jsonschema:"description=Human-readable value (e.g. 180 Hz\\, HP\\, 60 %)"`
+	Param string `json:"param" jsonschema:"Parameter name (e.g. Frequency) or numeric index"`
+	Value string `json:"value" jsonschema:"Human-readable value (e.g. 180 Hz, HP, 60 %)"`
 }
 
 // Intent is a named recipe of parameter settings, applied on top of raw
@@ -127,10 +126,10 @@ type ApplyIntentResult struct {
 }
 
 type ApplyDeviceIntentInput struct {
-	TrackIndex  int             `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int             `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	Name        string          `json:"name,omitempty" jsonschema:"description=Intent name. With settings: also save under this name. Without settings: load and apply this saved intent"`
-	Settings    []IntentSetting `json:"settings,omitempty" jsonschema:"description=Inline parameter settings to apply (and save when name is given)"`
+	TrackIndex  int             `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int             `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	Name        string          `json:"name,omitempty" jsonschema:"Intent name. With settings: also save under this name. Without settings: load and apply this saved intent"`
+	Settings    []IntentSetting `json:"settings,omitempty" jsonschema:"Inline parameter settings to apply (and save when name is given)"`
 }
 
 type ApplyDeviceIntentOutput struct {
@@ -143,10 +142,12 @@ type ApplyDeviceIntentOutput struct {
 	SavedPath   string              `json:"saved_path,omitempty"`
 }
 
-func NewAbletonApplyDeviceIntent(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_apply_device_intent",
-		"Ableton Live: apply a set of human-readable parameter settings (an intent, e.g. HP 180 Hz, or Beat Repeat Insert / 1/16 / Chance 60%) to a device in one call, resolving parameters by name. Provide inline settings and/or a name to save (with settings) or load+apply (without settings). Requires the browser patch",
-		func(_ *ai.ToolContext, input ApplyDeviceIntentInput) (ApplyDeviceIntentOutput, error) {
+func NewAbletonApplyDeviceIntent(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[ApplyDeviceIntentInput, ApplyDeviceIntentOutput]{
+		Name:        "ableton_apply_device_intent",
+		Description: "Ableton Live: apply a set of human-readable parameter settings (an intent, e.g. HP 180 Hz, or Beat Repeat Insert / 1/16 / Chance 60%) to a device in one call, resolving parameters by name. Provide inline settings and/or a name to save (with settings) or load+apply (without settings). Requires the browser patch",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input ApplyDeviceIntentInput) (ApplyDeviceIntentOutput, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return ApplyDeviceIntentOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -239,7 +240,7 @@ func NewAbletonApplyDeviceIntent(g *genkit.Genkit, client *abletonosc.Client) ai
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
 type ListIntentsOutput struct {
@@ -247,10 +248,12 @@ type ListIntentsOutput struct {
 	Intents []string `json:"intents"`
 }
 
-func NewAbletonListIntents(g *genkit.Genkit) ai.Tool {
-	return genkit.DefineTool(g, "ableton_list_intents",
-		"Ableton Live: list saved device intents (names) available for ableton_apply_device_intent.",
-		func(_ *ai.ToolContext, _ struct{}) (ListIntentsOutput, error) {
+func NewAbletonListIntents() mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[struct{}, ListIntentsOutput]{
+		Name:        "ableton_list_intents",
+		Description: "Ableton Live: list saved device intents (names) available for ableton_apply_device_intent.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ struct{}) (ListIntentsOutput, error) {
 			dir := intentDir()
 			out := ListIntentsOutput{Dir: dir, Intents: []string{}}
 			entries, err := os.ReadDir(dir)
@@ -269,5 +272,5 @@ func NewAbletonListIntents(g *genkit.Genkit) ai.Tool {
 			sort.Strings(out.Intents)
 			return out, nil
 		},
-	)
+	})
 }

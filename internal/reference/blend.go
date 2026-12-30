@@ -18,8 +18,8 @@ const outOfRangeDB = 3.0
 
 // Weight names one saved profile and how much it counts in a blend.
 type Weight struct {
-	Name   string  `json:"name" jsonschema:"description=Saved reference profile name"`
-	Weight float64 `json:"weight,omitempty" jsonschema:"description=Relative weight; omitted or 0 means 1. Weights are normalized to sum to 1,minimum=0"`
+	Name   string  `json:"name" jsonschema:"Saved reference profile name"`
+	Weight float64 `json:"weight,omitempty" jsonschema:"Relative weight; omitted or 0 means 1. Weights are normalized to sum to 1" schema:"minimum=0"`
 }
 
 // UnknownProfileError reports a blend that names a profile that was never saved.
@@ -117,7 +117,7 @@ type BandDelta struct {
 	Label       string  `json:"label"`
 	MineDB      float64 `json:"mine_db"`
 	ReferenceDB float64 `json:"reference_db"`
-	DeltaDB     float64 `json:"delta_db" jsonschema:"description=mine minus reference; positive means this band is stronger than the reference"`
+	DeltaDB     float64 `json:"delta_db" jsonschema:"mine minus reference; positive means this band is stronger than the reference"`
 }
 
 // WidthDelta compares left/right correlation in one band.
@@ -125,7 +125,7 @@ type WidthDelta struct {
 	Label     string  `json:"label"`
 	Mine      float64 `json:"mine"`
 	Reference float64 `json:"reference"`
-	Delta     float64 `json:"delta" jsonschema:"description=mine minus reference correlation; positive means narrower than the reference"`
+	Delta     float64 `json:"delta" jsonschema:"mine minus reference correlation; positive means narrower than the reference"`
 }
 
 // Comparison is mine measured against a (blended) reference. It reports
@@ -133,7 +133,7 @@ type WidthDelta struct {
 type Comparison struct {
 	Blend        []Weight     `json:"blend"`
 	BandDeltasDB []BandDelta  `json:"band_deltas_db"`
-	OutOfRange   []string     `json:"out_of_range" jsonschema:"description=Bands more than 3 dB away from the reference"`
+	OutOfRange   []string     `json:"out_of_range" jsonschema:"Bands more than 3 dB away from the reference"`
 	LUFSDelta    float64      `json:"lufs_delta"`
 	CrestDelta   float64      `json:"crest_delta_db"`
 	WidthDeltas  []WidthDelta `json:"width_deltas"`

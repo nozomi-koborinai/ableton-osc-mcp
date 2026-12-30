@@ -1,25 +1,24 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type FinalizeAudioInput struct {
-	Path        string   `json:"path" jsonschema:"description=Absolute path of the recording to finalize (.wav\\, .aif or .aiff)\\, e.g. a file_paths entry of ableton_bounce_session_pass"`
-	OutputPath  string   `json:"output_path,omitempty" jsonschema:"description=Absolute .wav path to write. Default: next to the source\\, <name>_44k1_24b.wav"`
-	SampleRate  int      `json:"sample_rate,omitempty" jsonschema:"description=44100 (default) or 48000"`
-	BitDepth    int      `json:"bit_depth,omitempty" jsonschema:"description=24 (default) or 16 (dithered)"`
-	CeilingDBTP *float64 `json:"ceiling_dbtp,omitempty" jsonschema:"description=True-peak ceiling in dBTP (default -1.0),minimum=-6,maximum=0"`
-	MaxGainDB   *float64 `json:"max_gain_db,omitempty" jsonschema:"description=How far a quiet recording may be lifted towards the ceiling (default 6 dB). Gain only\\, never limiting,minimum=0,maximum=12"`
-	TrimTail    *bool    `json:"trim_tail,omitempty" jsonschema:"description=Cut the silence after the last sound\\, keeping 0.2 s (default true)"`
-	FadeOutSec  *float64 `json:"fade_out_sec,omitempty" jsonschema:"description=Length of the fade-out at the end (default 1.5 s\\, 0 for none),minimum=0,maximum=10"`
-	Overwrite   bool     `json:"overwrite,omitempty" jsonschema:"description=Replace the output file if it exists. The source file is never replaced"`
+	Path        string   `json:"path" jsonschema:"Absolute path of the recording to finalize (.wav, .aif or .aiff), e.g. a file_paths entry of ableton_bounce_session_pass"`
+	OutputPath  string   `json:"output_path,omitempty" jsonschema:"Absolute .wav path to write. Default: next to the source, <name>_44k1_24b.wav"`
+	SampleRate  int      `json:"sample_rate,omitempty" jsonschema:"44100 (default) or 48000"`
+	BitDepth    int      `json:"bit_depth,omitempty" jsonschema:"24 (default) or 16 (dithered)"`
+	CeilingDBTP *float64 `json:"ceiling_dbtp,omitempty" jsonschema:"True-peak ceiling in dBTP (default -1.0)" schema:"minimum=-6,maximum=0"`
+	MaxGainDB   *float64 `json:"max_gain_db,omitempty" jsonschema:"How far a quiet recording may be lifted towards the ceiling (default 6 dB). Gain only, never limiting" schema:"minimum=0,maximum=12"`
+	TrimTail    *bool    `json:"trim_tail,omitempty" jsonschema:"Cut the silence after the last sound, keeping 0.2 s (default true)"`
+	FadeOutSec  *float64 `json:"fade_out_sec,omitempty" jsonschema:"Length of the fade-out at the end (default 1.5 s, 0 for none)" schema:"minimum=0,maximum=10"`
+	Overwrite   bool     `json:"overwrite,omitempty" jsonschema:"Replace the output file if it exists. The source file is never replaced"`
 }
 
 type FinalizeLevelsOutput struct {
@@ -33,7 +32,7 @@ type FinalizeLevelsOutput struct {
 type FinalizeIssueOutput struct {
 	Code     string `json:"code"`
 	Message  string `json:"message"`
-	Blocking bool   `json:"blocking" jsonschema:"description=true: do not deliver this file as it is"`
+	Blocking bool   `json:"blocking" jsonschema:"true: do not deliver this file as it is"`
 }
 
 type FinalizeAudioOutput struct {
@@ -43,20 +42,22 @@ type FinalizeAudioOutput struct {
 	Channels    int                   `json:"channels"`
 	DurationSec float64               `json:"duration_sec"`
 	GainDB      float64               `json:"gain_db"`
-	TrimmedSec  float64               `json:"trimmed_sec" jsonschema:"description=Silence cut from the end"`
+	TrimmedSec  float64               `json:"trimmed_sec" jsonschema:"Silence cut from the end"`
 	Source      FinalizeLevelsOutput  `json:"source"`
-	Delivered   FinalizeLevelsOutput  `json:"delivered" jsonschema:"description=Measured from the written file"`
+	Delivered   FinalizeLevelsOutput  `json:"delivered" jsonschema:"Measured from the written file"`
 	Issues      []FinalizeIssueOutput `json:"issues"`
-	OK          bool                  `json:"ok" jsonschema:"description=false when a blocking issue was found"`
+	OK          bool                  `json:"ok" jsonschema:"false when a blocking issue was found"`
 }
 
-func NewAbletonFinalizeAudio(g *genkit.Genkit) ai.Tool {
-	return genkit.DefineTool(g, "ableton_finalize_audio",
-		"Turn a recorded .wav/.aif (such as a bounce) into a delivery file: cuts the silence after the last sound, takes out DC, fades out, converts to 44.1 kHz (or 48), sets the level against a true-peak ceiling (default -1 dBTP) with gain alone — no limiting, and a quiet recording is lifted by max_gain_db at most — and writes a 24-bit (or dithered 16-bit) WAV next to the source. It writes one new file on disk, never changes the source, and refuses to replace an existing delivery unless overwrite is set. Reports what the written file measures (true peak, LUFS, duration) and `issues`; a clipped source, an ending that is cut off or a true peak over the ceiling give ok=false, and such a file is not ready to hand in. Works without Live. Not for analysis (ableton_analyze_local_audio), and not a way to make a mix louder.",
-		func(_ *ai.ToolContext, input FinalizeAudioInput) (FinalizeAudioOutput, error) {
+func NewAbletonFinalizeAudio() mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[FinalizeAudioInput, FinalizeAudioOutput]{
+		Name:        "ableton_finalize_audio",
+		Description: "Turn a recorded .wav/.aif (such as a bounce) into a delivery file: cuts the silence after the last sound, takes out DC, fades out, converts to 44.1 kHz (or 48), sets the level against a true-peak ceiling (default -1 dBTP) with gain alone — no limiting, and a quiet recording is lifted by max_gain_db at most — and writes a 24-bit (or dithered 16-bit) WAV next to the source. It writes one new file on disk, never changes the source, and refuses to replace an existing delivery unless overwrite is set. Reports what the written file measures (true peak, LUFS, duration) and `issues`; a clipped source, an ending that is cut off or a true peak over the ceiling give ok=false, and such a file is not ready to hand in. Works without Live. Not for analysis (ableton_analyze_local_audio), and not a way to make a mix louder.",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input FinalizeAudioInput) (FinalizeAudioOutput, error) {
 			return finalizeAudio(input)
 		},
-	)
+	})
 }
 
 func finalizeAudio(input FinalizeAudioInput) (FinalizeAudioOutput, error) {

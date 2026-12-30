@@ -1,16 +1,15 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 // Simpler LOM enums (see Live Object Model: SimplerDevice, Sample).
@@ -66,8 +65,8 @@ func simplerStatusError(status string) error {
 }
 
 type GetSimplerInput struct {
-	TrackIndex  int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
+	TrackIndex  int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
 }
 
 type SimplerState struct {
@@ -140,16 +139,18 @@ func getSimplerState(client *abletonosc.Client, track, device int) (SimplerState
 	return parseSimplerState(res)
 }
 
-func NewAbletonGetSimpler(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_simpler",
-		"Ableton Live: get Simpler state (playback mode, slicing mode/style/beat division, slice count) with human-readable names; requires the browser patch",
-		func(_ *ai.ToolContext, input GetSimplerInput) (SimplerState, error) {
+func NewAbletonGetSimpler(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[GetSimplerInput, SimplerState]{
+		Name:        "ableton_get_simpler",
+		Description: "Ableton Live: get Simpler state (playback mode, slicing mode/style/beat division, slice count) with human-readable names; requires the browser patch",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input GetSimplerInput) (SimplerState, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
 			}
 			return getSimplerState(client, input.TrackIndex, input.DeviceIndex)
 		},
-	)
+	})
 }
 
 func sendSimplerSet(client *abletonosc.Client, track, device int, prop string, value int) error {
@@ -172,15 +173,17 @@ func sendSimplerSet(client *abletonosc.Client, track, device int, prop string, v
 }
 
 type SetSimplerPlaybackModeInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	Mode        string `json:"mode" jsonschema:"description=Playback mode: classic\\, one_shot\\, or slicing"`
+	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	Mode        string `json:"mode" jsonschema:"Playback mode: classic, one_shot, or slicing"`
 }
 
-func NewAbletonSetSimplerPlaybackMode(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_simpler_playback_mode",
-		"Ableton Live: set Simpler playback mode (classic / one_shot / slicing); requires the browser patch. Returns the resulting Simpler state",
-		func(_ *ai.ToolContext, input SetSimplerPlaybackModeInput) (SimplerState, error) {
+func NewAbletonSetSimplerPlaybackMode(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetSimplerPlaybackModeInput, SimplerState]{
+		Name:        "ableton_set_simpler_playback_mode",
+		Description: "Ableton Live: set Simpler playback mode (classic / one_shot / slicing); requires the browser patch. Returns the resulting Simpler state",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetSimplerPlaybackModeInput) (SimplerState, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -193,20 +196,22 @@ func NewAbletonSetSimplerPlaybackMode(g *genkit.Genkit, client *abletonosc.Clien
 			}
 			return getSimplerState(client, input.TrackIndex, input.DeviceIndex)
 		},
-	)
+	})
 }
 
 type SetSimplerSlicingInput struct {
-	TrackIndex   int    `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex  int    `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
-	Style        string `json:"style,omitempty" jsonschema:"description=Slicing style: transient\\, beat\\, region\\, or manual"`
-	BeatDivision string `json:"beat_division,omitempty" jsonschema:"description=Beat division when style=beat: 1/16\\, 1/16T\\, 1/8\\, 1/8T\\, 1/4\\, 1/4T\\, 1/2\\, 1/2T\\, 1 Bar\\, 2 Bars\\, 4 Bars"`
+	TrackIndex   int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex  int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
+	Style        string `json:"style,omitempty" jsonschema:"Slicing style: transient, beat, region, or manual"`
+	BeatDivision string `json:"beat_division,omitempty" jsonschema:"Beat division when style=beat: 1/16, 1/16T, 1/8, 1/8T, 1/4, 1/4T, 1/2, 1/2T, 1 Bar, 2 Bars, 4 Bars"`
 }
 
-func NewAbletonSetSimplerSlicing(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_simpler_slicing",
-		"Ableton Live: set Simpler slicing style and/or beat division (requires a loaded sample). Does not switch playback mode; call ableton_set_simpler_playback_mode with slicing to hear slices. Returns the resulting Simpler state",
-		func(_ *ai.ToolContext, input SetSimplerSlicingInput) (SimplerState, error) {
+func NewAbletonSetSimplerSlicing(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetSimplerSlicingInput, SimplerState]{
+		Name:        "ableton_set_simpler_slicing",
+		Description: "Ableton Live: set Simpler slicing style and/or beat division (requires a loaded sample). Does not switch playback mode; call ableton_set_simpler_playback_mode with slicing to hear slices. Returns the resulting Simpler state",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetSimplerSlicingInput) (SimplerState, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SimplerState{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -235,19 +240,19 @@ func NewAbletonSetSimplerSlicing(g *genkit.Genkit, client *abletonosc.Client) ai
 			}
 			return getSimplerState(client, input.TrackIndex, input.DeviceIndex)
 		},
-	)
+	})
 }
 
 type GetSimplerSlicesInput struct {
-	TrackIndex  int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	DeviceIndex int `json:"device_index" jsonschema:"description=Device index on the track (0-based; from ableton_get_track_devices),minimum=0"`
+	TrackIndex  int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	DeviceIndex int `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
 }
 
 type SimplerSlice struct {
 	Index       int     `json:"index"`
 	StartSample int     `json:"start_sample"`
 	StartSec    float64 `json:"start_sec"`
-	Note        int     `json:"note" jsonschema:"description=Default C1-based MIDI note (36 + index); Live's slice-to-note mapping in Slicing mode"`
+	Note        int     `json:"note" jsonschema:"Default C1-based MIDI note (36 + index); Live's slice-to-note mapping in Slicing mode"`
 }
 
 type SimplerSlicesOutput struct {
@@ -303,10 +308,12 @@ func parseSimplerSlices(res []interface{}) (SimplerSlicesOutput, error) {
 	return out, nil
 }
 
-func NewAbletonGetSimplerSlices(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_simpler_slices",
-		"Ableton Live: get the Simpler slice map (start position in samples and seconds per slice, plus default C1-based MIDI note); requires a sliced sample and the browser patch",
-		func(_ *ai.ToolContext, input GetSimplerSlicesInput) (SimplerSlicesOutput, error) {
+func NewAbletonGetSimplerSlices(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[GetSimplerSlicesInput, SimplerSlicesOutput]{
+		Name:        "ableton_get_simpler_slices",
+		Description: "Ableton Live: get the Simpler slice map (start position in samples and seconds per slice, plus default C1-based MIDI note); requires a sliced sample and the browser patch",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, input GetSimplerSlicesInput) (SimplerSlicesOutput, error) {
 			if input.TrackIndex < 0 || input.DeviceIndex < 0 {
 				return SimplerSlicesOutput{}, errors.New("track_index and device_index must be >= 0")
 			}
@@ -317,5 +324,5 @@ func NewAbletonGetSimplerSlices(g *genkit.Genkit, client *abletonosc.Client) ai.
 			}
 			return parseSimplerSlices(res)
 		},
-	)
+	})
 }

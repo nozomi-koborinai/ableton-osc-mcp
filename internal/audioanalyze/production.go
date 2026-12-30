@@ -14,7 +14,7 @@ const (
 type TempoHypothesis struct {
 	BPM        float64 `json:"bpm"`
 	Confidence float64 `json:"confidence"`
-	Label      string  `json:"label" jsonschema:"description=primary, half_time, or double_time"`
+	Label      string  `json:"label" jsonschema:"primary, half_time, or double_time"`
 }
 
 // KeyHypothesis is one plausible key/scale reading.
@@ -22,21 +22,21 @@ type KeyHypothesis struct {
 	Tonic      string  `json:"tonic"`
 	Scale      string  `json:"scale"`
 	Confidence float64 `json:"confidence"`
-	Label      string  `json:"label" jsonschema:"description=primary or alternative"`
+	Label      string  `json:"label" jsonschema:"primary or alternative"`
 }
 
 // BandBalance is relative energy in low / mid / high bands (sums ≈ 1).
 type BandBalance struct {
-	Low  float64 `json:"low" jsonschema:"description=Share of energy below ~200 Hz"`
-	Mid  float64 `json:"mid" jsonschema:"description=Share of energy ~200 Hz–2 kHz"`
-	High float64 `json:"high" jsonschema:"description=Share of energy above ~2 kHz"`
+	Low  float64 `json:"low" jsonschema:"Share of energy below ~200 Hz"`
+	Mid  float64 `json:"mid" jsonschema:"Share of energy ~200 Hz–2 kHz"`
+	High float64 `json:"high" jsonschema:"Share of energy above ~2 kHz"`
 }
 
 // MatchAxis is one production decision axis for "what to match" when
 // referencing a track — not a prescription, a ranked observation.
 type MatchAxis struct {
 	Name  string  `json:"name"`
-	Score float64 `json:"score" jsonschema:"description=0..1 observation strength"`
+	Score float64 `json:"score" jsonschema:"0..1 observation strength"`
 	Hint  string  `json:"hint"`
 }
 

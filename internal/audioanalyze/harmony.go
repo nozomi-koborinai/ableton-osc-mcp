@@ -24,26 +24,26 @@ const (
 
 // HarmonyChord is one chord on the bar grid.
 type HarmonyChord struct {
-	Bar        int     `json:"bar" jsonschema:"description=Bar on the grid\\, counted from 1"`
-	Beat       float64 `json:"beat" jsonschema:"description=1 or 3"`
+	Bar        int     `json:"bar" jsonschema:"Bar on the grid, counted from 1"`
+	Beat       float64 `json:"beat" jsonschema:"1 or 3"`
 	Beats      float64 `json:"beats"`
 	StartSec   float64 `json:"start_sec"`
-	Chord      string  `json:"chord" jsonschema:"description=e.g. Bmaj9\\, G#m7/B\\, or N.C."`
+	Chord      string  `json:"chord" jsonschema:"e.g. Bmaj9, G#m7/B, or N.C."`
 	Root       string  `json:"root,omitempty"`
 	Quality    string  `json:"quality,omitempty"`
-	Bass       string  `json:"bass,omitempty" jsonschema:"description=Lowest note heard\\, from 30-200 Hz"`
-	Degree     string  `json:"degree,omitempty" jsonschema:"description=Root against the detected key\\, e.g. i or ♭VI: what to transpose by"`
-	Confidence float64 `json:"confidence" jsonschema:"description=How well the chord fits what was heard\\, 0-1"`
+	Bass       string  `json:"bass,omitempty" jsonschema:"Lowest note heard, from 30-200 Hz"`
+	Degree     string  `json:"degree,omitempty" jsonschema:"Root against the detected key, e.g. i or ♭VI: what to transpose by"`
+	Confidence float64 `json:"confidence" jsonschema:"How well the chord fits what was heard, 0-1"`
 }
 
 // Harmony is the chords of a track on its bar grid, and the loop they make.
 type Harmony struct {
 	Chords       []HarmonyChord `json:"chords"`
-	CycleBars    int            `json:"cycle_bars,omitempty" jsonschema:"description=Length of the progression that repeats"`
-	Cycle        []string       `json:"cycle,omitempty" jsonschema:"description=One round of it\\, a chord per half bar"`
+	CycleBars    int            `json:"cycle_bars,omitempty" jsonschema:"Length of the progression that repeats"`
+	Cycle        []string       `json:"cycle,omitempty" jsonschema:"One round of it, a chord per half bar"`
 	CycleDegrees []string       `json:"cycle_degrees,omitempty"`
-	Key          string         `json:"key,omitempty" jsonschema:"description=The loop's own home: the root it keeps coming back to\\, major or minor by the chords on it. Degrees are measured from here"`
-	Summary      string         `json:"summary" jsonschema:"description=One round\\, bar by bar: D#m(add9) | D#m(add9) | Badd9 | C#add9"`
+	Key          string         `json:"key,omitempty" jsonschema:"The loop's own home: the root it keeps coming back to, major or minor by the chords on it. Degrees are measured from here"`
+	Summary      string         `json:"summary" jsonschema:"One round, bar by bar: D#m(add9) | D#m(add9) | Badd9 | C#add9"`
 	Note         string         `json:"note"`
 }
 

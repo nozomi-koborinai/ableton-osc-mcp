@@ -1,21 +1,20 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type DuplicateTrackForProcessingInput struct {
-	TrackIndex int    `json:"track_index" jsonschema:"description=Source track to duplicate,minimum=0"`
-	WetName    string `json:"wet_name,omitempty" jsonschema:"description=Name for the duplicated (processed/wet) track; default '<name> wet'"`
-	DrySuffix  string `json:"dry_suffix,omitempty" jsonschema:"description=If set\\, rename the original (dry) track by appending this\\, e.g. ' dry'"`
+	TrackIndex int    `json:"track_index" jsonschema:"Source track to duplicate" schema:"minimum=0"`
+	WetName    string `json:"wet_name,omitempty" jsonschema:"Name for the duplicated (processed/wet) track; default '<name> wet'"`
+	DrySuffix  string `json:"dry_suffix,omitempty" jsonschema:"If set, rename the original (dry) track by appending this, e.g. ' dry'"`
 }
 
 type DuplicateTrackForProcessingOutput struct {
@@ -117,18 +116,20 @@ func duplicateTrackForProcessing(client trackDupeClient, input DuplicateTrackFor
 	}, nil
 }
 
-func NewAbletonDuplicateTrackForProcessing(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_duplicate_track_for_processing",
-		"Ableton Live: duplicate a track into a dry/wet pair. The original stays as the dry track (optionally suffixed) and the copy right after it becomes the processed 'wet' track. Both start identical (same clips and devices) so you can process one; returns both indices and names.",
-		func(_ *ai.ToolContext, input DuplicateTrackForProcessingInput) (DuplicateTrackForProcessingOutput, error) {
+func NewAbletonDuplicateTrackForProcessing(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DuplicateTrackForProcessingInput, DuplicateTrackForProcessingOutput]{
+		Name:        "ableton_duplicate_track_for_processing",
+		Description: "Ableton Live: duplicate a track into a dry/wet pair. The original stays as the dry track (optionally suffixed) and the copy right after it becomes the processed 'wet' track. Both start identical (same clips and devices) so you can process one; returns both indices and names.",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input DuplicateTrackForProcessingInput) (DuplicateTrackForProcessingOutput, error) {
 			return duplicateTrackForProcessing(client, input)
 		},
-	)
+	})
 }
 
 type DuplicateTrackInput struct {
-	TrackIndex int    `json:"track_index" jsonschema:"description=Track to duplicate; the copy is inserted immediately after,minimum=0"`
-	Name       string `json:"name,omitempty" jsonschema:"description=Optional name for the duplicated track"`
+	TrackIndex int    `json:"track_index" jsonschema:"Track to duplicate; the copy is inserted immediately after" schema:"minimum=0"`
+	Name       string `json:"name,omitempty" jsonschema:"Optional name for the duplicated track"`
 }
 
 type DuplicateTrackOutput struct {
@@ -138,10 +139,12 @@ type DuplicateTrackOutput struct {
 	TracksAfter int    `json:"tracks_after"`
 }
 
-func NewAbletonDuplicateTrack(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_duplicate_track",
-		"Ableton Live: duplicate a track (clips + devices). The copy is inserted right after the source; confirms success via track count before/after.",
-		func(_ *ai.ToolContext, input DuplicateTrackInput) (DuplicateTrackOutput, error) {
+func NewAbletonDuplicateTrack(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DuplicateTrackInput, DuplicateTrackOutput]{
+		Name:        "ableton_duplicate_track",
+		Description: "Ableton Live: duplicate a track (clips + devices). The copy is inserted right after the source; confirms success via track count before/after.",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input DuplicateTrackInput) (DuplicateTrackOutput, error) {
 			if input.TrackIndex < 0 {
 				return DuplicateTrackOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -178,12 +181,12 @@ func NewAbletonDuplicateTrack(g *genkit.Genkit, client *abletonosc.Client) ai.To
 				TracksAfter: after,
 			}, nil
 		},
-	)
+	})
 }
 
 type DeleteTrackInput struct {
-	TrackIndex int  `json:"track_index" jsonschema:"description=Track to delete (destructive),minimum=0"`
-	Confirm    bool `json:"confirm,omitempty" jsonschema:"description=Must be true to execute; omit/false returns a preview error without deleting. Prefer ableton_preview_destructive first."`
+	TrackIndex int  `json:"track_index" jsonschema:"Track to delete (destructive)" schema:"minimum=0"`
+	Confirm    bool `json:"confirm,omitempty" jsonschema:"Must be true to execute; omit/false returns a preview error without deleting. Prefer ableton_preview_destructive first."`
 }
 
 type DeleteTrackOutput struct {
@@ -193,10 +196,12 @@ type DeleteTrackOutput struct {
 	TracksAfter  int    `json:"tracks_after"`
 }
 
-func NewAbletonDeleteTrack(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_delete_track",
-		"Ableton Live: delete a track by index (destructive). Requires confirm=true. Without confirm, returns a preview. Confirms success via track count before/after. Prefer mute or dry/wet duplicate when you only need to park material.",
-		func(_ *ai.ToolContext, input DeleteTrackInput) (DeleteTrackOutput, error) {
+func NewAbletonDeleteTrack(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DeleteTrackInput, DeleteTrackOutput]{
+		Name:        "ableton_delete_track",
+		Description: "Ableton Live: delete a track by index (destructive). Requires confirm=true. Without confirm, returns a preview. Confirms success via track count before/after. Prefer mute or dry/wet duplicate when you only need to park material.",
+		Annotations: mcpserver.DestructiveIdempotent(),
+		Handler: func(ctx context.Context, input DeleteTrackInput) (DeleteTrackOutput, error) {
 			if input.TrackIndex < 0 {
 				return DeleteTrackOutput{}, errors.New("track_index must be >= 0")
 			}
@@ -229,13 +234,13 @@ func NewAbletonDeleteTrack(g *genkit.Genkit, client *abletonosc.Client) ai.Tool 
 				TracksAfter:  after,
 			}, nil
 		},
-	)
+	})
 }
 
 type DeleteClipInput struct {
-	TrackIndex int  `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int  `json:"clip_index" jsonschema:"description=Scene/clip-slot index to clear,minimum=0"`
-	Confirm    bool `json:"confirm,omitempty" jsonschema:"description=Must be true to execute; omit/false returns a preview error without deleting"`
+	TrackIndex int  `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int  `json:"clip_index" jsonschema:"Scene/clip-slot index to clear" schema:"minimum=0"`
+	Confirm    bool `json:"confirm,omitempty" jsonschema:"Must be true to execute; omit/false returns a preview error without deleting"`
 }
 
 type DeleteClipOutput struct {
@@ -245,10 +250,12 @@ type DeleteClipOutput struct {
 	Deleted    bool `json:"deleted"`
 }
 
-func NewAbletonDeleteClip(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_delete_clip",
-		"Ableton Live: delete the clip in a clip slot (leaves the slot empty). Requires confirm=true when a clip is present. Confirms via has_clip before/after. Idempotent when the slot is already empty.",
-		func(_ *ai.ToolContext, input DeleteClipInput) (DeleteClipOutput, error) {
+func NewAbletonDeleteClip(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DeleteClipInput, DeleteClipOutput]{
+		Name:        "ableton_delete_clip",
+		Description: "Ableton Live: delete the clip in a clip slot (leaves the slot empty). Requires confirm=true when a clip is present. Confirms via has_clip before/after. Idempotent when the slot is already empty.",
+		Annotations: mcpserver.DestructiveIdempotent(),
+		Handler: func(ctx context.Context, input DeleteClipInput) (DeleteClipOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return DeleteClipOutput{}, err
 			}
@@ -277,5 +284,5 @@ func NewAbletonDeleteClip(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			out.Deleted = true
 			return out, nil
 		},
-	)
+	})
 }

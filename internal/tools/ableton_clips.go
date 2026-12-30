@@ -1,25 +1,24 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type StopClipInput struct {
-	TrackIndex int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
+	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
 }
 
 type DuplicateClipToInput struct {
-	TrackIndex       int  `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex        int  `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
-	TargetClipIndex  int  `json:"target_clip_index" jsonschema:"description=Target clip slot (scene) index to duplicate to,minimum=0"`
-	TargetTrackIndex *int `json:"target_track_index,omitempty" jsonschema:"description=Target track index; omit to duplicate within the same track,minimum=0"`
+	TrackIndex       int  `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex        int  `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
+	TargetClipIndex  int  `json:"target_clip_index" jsonschema:"Target clip slot (scene) index to duplicate to" schema:"minimum=0"`
+	TargetTrackIndex *int `json:"target_track_index,omitempty" jsonschema:"Target track index; omit to duplicate within the same track" schema:"minimum=0"`
 }
 
 type HasClipOutput struct {
@@ -27,8 +26,8 @@ type HasClipOutput struct {
 }
 
 type FireClipSlotInput struct {
-	TrackIndex int `json:"track_index" jsonschema:"description=Track index (0-based regular tracks),minimum=0"`
-	ClipIndex  int `json:"clip_index" jsonschema:"description=Clip slot index (0-based; same row as the scene),minimum=0"`
+	TrackIndex int `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
+	ClipIndex  int `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
 }
 
 type FiredOutput struct {
@@ -87,9 +86,12 @@ func parseClipNotesResponse(res []interface{}) (int, int, []MidiNote, error) {
 	return trackIndex, clipIndex, notes, nil
 }
 
-func NewAbletonFireClipSlot(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_fire_clip_slot", "Ableton Live: fire clip slot",
-		func(_ *ai.ToolContext, input FireClipSlotInput) (FiredOutput, error) {
+func NewAbletonFireClipSlot(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[FireClipSlotInput, FiredOutput]{
+		Name:        "ableton_fire_clip_slot",
+		Description: "Ableton Live: fire clip slot",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input FireClipSlotInput) (FiredOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return FiredOutput{}, err
 			}
@@ -98,12 +100,15 @@ func NewAbletonFireClipSlot(g *genkit.Genkit, client *abletonosc.Client) ai.Tool
 			}
 			return FiredOutput{Fired: true}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonStopClip(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_stop_clip", "Ableton Live: stop a clip",
-		func(_ *ai.ToolContext, input StopClipInput) (SentOutput, error) {
+func NewAbletonStopClip(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[StopClipInput, SentOutput]{
+		Name:        "ableton_stop_clip",
+		Description: "Ableton Live: stop a clip",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input StopClipInput) (SentOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return SentOutput{}, err
 			}
@@ -112,13 +117,15 @@ func NewAbletonStopClip(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			}
 			return SentOutput{Sent: true}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonDuplicateClipTo(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_duplicate_clip_to",
-		"Ableton Live: duplicate a clip to another slot (same track by default, or cross-track when target_track_index is set)",
-		func(_ *ai.ToolContext, input DuplicateClipToInput) (SentOutput, error) {
+func NewAbletonDuplicateClipTo(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[DuplicateClipToInput, SentOutput]{
+		Name:        "ableton_duplicate_clip_to",
+		Description: "Ableton Live: duplicate a clip to another slot (same track by default, or cross-track when target_track_index is set)",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input DuplicateClipToInput) (SentOutput, error) {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return SentOutput{}, err
 			}
@@ -142,5 +149,5 @@ func NewAbletonDuplicateClipTo(g *genkit.Genkit, client *abletonosc.Client) ai.T
 			}
 			return SentOutput{Sent: true}, nil
 		},
-	)
+	})
 }

@@ -1,18 +1,17 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type AbletonTestOutput struct {
-	OK string `json:"ok" jsonschema:"description=Should be 'ok' when AbletonOSC is reachable"`
+	OK string `json:"ok" jsonschema:"Should be 'ok' when AbletonOSC is reachable"`
 }
 
 type SentOutput struct {
@@ -24,7 +23,7 @@ type TempoOutput struct {
 }
 
 type SetTempoInput struct {
-	TempoBPM float64 `json:"tempo_bpm" jsonschema:"description=Tempo in BPM,minimum=10,maximum=400"`
+	TempoBPM float64 `json:"tempo_bpm" jsonschema:"Tempo in BPM" schema:"minimum=10,maximum=400"`
 }
 
 type StopAllClipsOutput struct {
@@ -32,8 +31,8 @@ type StopAllClipsOutput struct {
 }
 
 type SetSongKeyInput struct {
-	RootNote  int    `json:"root_note" jsonschema:"description=Root note (0=C 1=C# 2=D ... 11=B),minimum=0,maximum=11"`
-	ScaleName string `json:"scale_name" jsonschema:"description=Scale name (e.g. Major Minor Dorian Mixolydian Pentatonic)"`
+	RootNote  int    `json:"root_note" jsonschema:"Root note (0=C 1=C# 2=D ... 11=B)" schema:"minimum=0,maximum=11"`
+	ScaleName string `json:"scale_name" jsonschema:"Scale name (e.g. Major Minor Dorian Mixolydian Pentatonic)"`
 }
 
 type SongKeyOutput struct {
@@ -46,16 +45,19 @@ type PlayingOutput struct {
 }
 
 type MetronomeInput struct {
-	Enabled bool `json:"enabled" jsonschema:"description=true to enable metronome; false to disable"`
+	Enabled bool `json:"enabled" jsonschema:"true to enable metronome; false to disable"`
 }
 
 type MetronomeOutput struct {
 	Enabled bool `json:"enabled"`
 }
 
-func NewAbletonTest(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_test", "AbletonOSC: test connection",
-		func(_ *ai.ToolContext, _ EmptyInput) (AbletonTestOutput, error) {
+func NewAbletonTest(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, AbletonTestOutput]{
+		Name:        "ableton_test",
+		Description: "AbletonOSC: test connection",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ EmptyInput) (AbletonTestOutput, error) {
 			res, err := client.Query("/live/test")
 			if err != nil {
 				return AbletonTestOutput{}, err
@@ -66,12 +68,15 @@ func NewAbletonTest(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			}
 			return AbletonTestOutput{OK: ok}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonGetTempo(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_tempo", "Ableton Live: get tempo",
-		func(_ *ai.ToolContext, _ EmptyInput) (TempoOutput, error) {
+func NewAbletonGetTempo(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, TempoOutput]{
+		Name:        "ableton_get_tempo",
+		Description: "Ableton Live: get tempo",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ EmptyInput) (TempoOutput, error) {
 			res, err := client.Query("/live/song/get/tempo")
 			if err != nil {
 				return TempoOutput{}, err
@@ -85,45 +90,57 @@ func NewAbletonGetTempo(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			}
 			return TempoOutput{TempoBPM: tempo}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonPlay(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_play", "Ableton Live: start playback",
-		func(_ *ai.ToolContext, _ EmptyInput) (PlayingOutput, error) {
+func NewAbletonPlay(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
+		Name:        "ableton_play",
+		Description: "Ableton Live: start playback",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, _ EmptyInput) (PlayingOutput, error) {
 			if err := client.Send("/live/song/start_playing"); err != nil {
 				return PlayingOutput{}, err
 			}
 			return PlayingOutput{IsPlaying: true}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonStop(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_stop", "Ableton Live: stop playback",
-		func(_ *ai.ToolContext, _ EmptyInput) (PlayingOutput, error) {
+func NewAbletonStop(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
+		Name:        "ableton_stop",
+		Description: "Ableton Live: stop playback",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, _ EmptyInput) (PlayingOutput, error) {
 			if err := client.Send("/live/song/stop_playing"); err != nil {
 				return PlayingOutput{}, err
 			}
 			return PlayingOutput{IsPlaying: false}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonStopAllClips(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_stop_all_clips", "Ableton Live: stop all playing clips",
-		func(_ *ai.ToolContext, _ EmptyInput) (StopAllClipsOutput, error) {
+func NewAbletonStopAllClips(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, StopAllClipsOutput]{
+		Name:        "ableton_stop_all_clips",
+		Description: "Ableton Live: stop all playing clips",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, _ EmptyInput) (StopAllClipsOutput, error) {
 			if err := client.Send("/live/song/stop_all_clips"); err != nil {
 				return StopAllClipsOutput{}, err
 			}
 			return StopAllClipsOutput{Stopped: true}, nil
 		},
-	)
+	})
 }
 
-func NewAbletonSetSongKey(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_song_key", "Ableton Live: set song root note and scale (0=C 1=C# 2=D ... 11=B)",
-		func(_ *ai.ToolContext, input SetSongKeyInput) (SongKeyOutput, error) {
+func NewAbletonSetSongKey(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetSongKeyInput, SongKeyOutput]{
+		Name:        "ableton_set_song_key",
+		Description: "Ableton Live: set song root note and scale (0=C 1=C# 2=D ... 11=B)",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetSongKeyInput) (SongKeyOutput, error) {
 			if input.RootNote < 0 || input.RootNote > 11 {
 				return SongKeyOutput{}, errors.New("root_note must be 0-11 (0=C, 1=C#, 2=D, ... 11=B)")
 			}
@@ -138,12 +155,15 @@ func NewAbletonSetSongKey(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			}
 			return SongKeyOutput(input), nil
 		},
-	)
+	})
 }
 
-func NewAbletonSetMetronome(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_metronome", "Ableton Live: enable or disable metronome",
-		func(_ *ai.ToolContext, input MetronomeInput) (MetronomeOutput, error) {
+func NewAbletonSetMetronome(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[MetronomeInput, MetronomeOutput]{
+		Name:        "ableton_set_metronome",
+		Description: "Ableton Live: enable or disable metronome",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input MetronomeInput) (MetronomeOutput, error) {
 			val := int32(0)
 			if input.Enabled {
 				val = 1
@@ -153,12 +173,15 @@ func NewAbletonSetMetronome(g *genkit.Genkit, client *abletonosc.Client) ai.Tool
 			}
 			return MetronomeOutput(input), nil
 		},
-	)
+	})
 }
 
-func NewAbletonSetTempo(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_set_tempo", "Ableton Live: set tempo",
-		func(_ *ai.ToolContext, input SetTempoInput) (TempoOutput, error) {
+func NewAbletonSetTempo(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[SetTempoInput, TempoOutput]{
+		Name:        "ableton_set_tempo",
+		Description: "Ableton Live: set tempo",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input SetTempoInput) (TempoOutput, error) {
 			if input.TempoBPM <= 0 {
 				return TempoOutput{}, errors.New("tempo_bpm must be positive")
 			}
@@ -178,5 +201,5 @@ func NewAbletonSetTempo(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
 			}
 			return TempoOutput{TempoBPM: tempo}, nil
 		},
-	)
+	})
 }

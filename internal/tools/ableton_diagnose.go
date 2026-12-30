@@ -1,15 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type DiagnoseSettings struct {
@@ -35,24 +34,24 @@ type DiagnoseCheck struct {
 type LiveVersionInfo struct {
 	Major int    `json:"major"`
 	Minor int    `json:"minor"`
-	Label string `json:"label" jsonschema:"description=e.g. 11.0 (bugfix not reported by Live's API)"`
+	Label string `json:"label" jsonschema:"e.g. 11.0 (bugfix not reported by Live's API)"`
 }
 
 type CapabilityInfo struct {
 	Name     string `json:"name"`
 	OK       bool   `json:"ok"`
 	Detail   string `json:"detail"`
-	NextStep string `json:"next_step,omitempty" jsonschema:"description=What to do when ok=false"`
+	NextStep string `json:"next_step,omitempty" jsonschema:"What to do when ok=false"`
 }
 
 type DiagnoseOutput struct {
-	Ready           bool                 `json:"ready" jsonschema:"description=true when AbletonOSC\\, browser patch\\, and master patch all respond"`
-	Connected       bool                 `json:"connected" jsonschema:"description=true when stock AbletonOSC /live/test responds"`
-	ReplyPortBusy   bool                 `json:"reply_port_busy" jsonschema:"description=true when another process holds the UDP reply port\\, so nothing about Live or the patches could be checked"`
+	Ready           bool                 `json:"ready" jsonschema:"true when AbletonOSC, browser patch, and master patch all respond"`
+	Connected       bool                 `json:"connected" jsonschema:"true when stock AbletonOSC /live/test responds"`
+	ReplyPortBusy   bool                 `json:"reply_port_busy" jsonschema:"true when another process holds the UDP reply port, so nothing about Live or the patches could be checked"`
 	BrowserPatch    bool                 `json:"browser_patch"`
 	MasterPatch     bool                 `json:"master_patch"`
 	LiveVersion     *LiveVersionInfo     `json:"live_version,omitempty"`
-	Capabilities    []CapabilityInfo     `json:"capabilities" jsonschema:"description=Feature availability so agents can avoid unsupported paths before they fail"`
+	Capabilities    []CapabilityInfo     `json:"capabilities" jsonschema:"Feature availability so agents can avoid unsupported paths before they fail"`
 	Config          DiagnoseConfigOutput `json:"config"`
 	Checks          []DiagnoseCheck      `json:"checks"`
 	Recommendations []string             `json:"recommendations"`
@@ -62,13 +61,15 @@ type diagnoseQuerier interface {
 	Query(address string, args ...interface{}) ([]interface{}, error)
 }
 
-func NewAbletonDiagnose(g *genkit.Genkit, client *abletonosc.Client, settings DiagnoseSettings) ai.Tool {
-	return genkit.DefineTool(g, "ableton_diagnose",
-		"Ableton Live: diagnose AbletonOSC connection, browser/master patches, Live version, and feature capabilities (e.g. create_audio_clip needs Live 12.0.5+)",
-		func(_ *ai.ToolContext, _ EmptyInput) (DiagnoseOutput, error) {
+func NewAbletonDiagnose(client *abletonosc.Client, settings DiagnoseSettings) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, DiagnoseOutput]{
+		Name:        "ableton_diagnose",
+		Description: "Ableton Live: diagnose AbletonOSC connection, browser/master patches, Live version, and feature capabilities (e.g. create_audio_clip needs Live 12.0.5+)",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, _ EmptyInput) (DiagnoseOutput, error) {
 			return diagnoseAbleton(client, settings), nil
 		},
-	)
+	})
 }
 
 func diagnoseAbleton(client diagnoseQuerier, settings DiagnoseSettings) DiagnoseOutput {

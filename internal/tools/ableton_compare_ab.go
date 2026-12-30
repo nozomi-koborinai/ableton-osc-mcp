@@ -1,31 +1,30 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
 type CompareABVariationInput struct {
-	Kind             string   `json:"kind" jsonschema:"description=What to compare: drum\\, bass\\, or scene"`
-	Variation        string   `json:"variation" jsonschema:"description=One-axis variation for the chosen kind"`
-	TrackIndex       *int     `json:"track_index,omitempty" jsonschema:"description=Required for drum/bass; omit for scene,minimum=0"`
-	SourceClipIndex  *int     `json:"source_clip_index,omitempty" jsonschema:"description=Required for drum/bass A clip,minimum=0"`
-	TargetClipIndex  *int     `json:"target_clip_index,omitempty" jsonschema:"description=Required for drum/bass empty B slot,minimum=0"`
-	SourceSceneIndex *int     `json:"source_scene_index,omitempty" jsonschema:"description=Required for scene A,minimum=0"`
-	TrackIndices     []int    `json:"track_indices,omitempty" jsonschema:"description=Required for scene: MIDI tracks to vary"`
-	Strength         *float64 `json:"strength,omitempty" jsonschema:"description=Drum/bass variation intensity 0-1,minimum=0,maximum=1"`
-	VelocityDelta    *int     `json:"velocity_delta,omitempty" jsonschema:"description=Scene velocity change (default 12),minimum=1,maximum=30"`
-	Seed             *int64   `json:"seed,omitempty" jsonschema:"description=Optional RNG seed for drum/bass groove or density"`
-	BarsPerVersion   *int     `json:"bars_per_version,omitempty" jsonschema:"description=Bars to hear each version (default 2),minimum=1,maximum=8"`
-	Cycles           *int     `json:"cycles,omitempty" jsonschema:"description=How many A→B cycles to play (default 1),minimum=1,maximum=4"`
-	StopAfter        bool     `json:"stop_after,omitempty" jsonschema:"description=Stop playback after the last B"`
+	Kind             string   `json:"kind" jsonschema:"What to compare: drum, bass, or scene"`
+	Variation        string   `json:"variation" jsonschema:"One-axis variation for the chosen kind"`
+	TrackIndex       *int     `json:"track_index,omitempty" jsonschema:"Required for drum/bass; omit for scene" schema:"minimum=0"`
+	SourceClipIndex  *int     `json:"source_clip_index,omitempty" jsonschema:"Required for drum/bass A clip" schema:"minimum=0"`
+	TargetClipIndex  *int     `json:"target_clip_index,omitempty" jsonschema:"Required for drum/bass empty B slot" schema:"minimum=0"`
+	SourceSceneIndex *int     `json:"source_scene_index,omitempty" jsonschema:"Required for scene A" schema:"minimum=0"`
+	TrackIndices     []int    `json:"track_indices,omitempty" jsonschema:"Required for scene: MIDI tracks to vary"`
+	Strength         *float64 `json:"strength,omitempty" jsonschema:"Drum/bass variation intensity 0-1" schema:"minimum=0,maximum=1"`
+	VelocityDelta    *int     `json:"velocity_delta,omitempty" jsonschema:"Scene velocity change (default 12)" schema:"minimum=1,maximum=30"`
+	Seed             *int64   `json:"seed,omitempty" jsonschema:"Optional RNG seed for drum/bass groove or density"`
+	BarsPerVersion   *int     `json:"bars_per_version,omitempty" jsonschema:"Bars to hear each version (default 2)" schema:"minimum=1,maximum=8"`
+	Cycles           *int     `json:"cycles,omitempty" jsonschema:"How many A→B cycles to play (default 1)" schema:"minimum=1,maximum=4"`
+	StopAfter        bool     `json:"stop_after,omitempty" jsonschema:"Stop playback after the last B"`
 }
 
 type CompareABVariationOutput struct {
@@ -55,13 +54,15 @@ const (
 	maxCompareCycles     = 4
 )
 
-func NewAbletonCompareABVariation(g *genkit.Genkit, client *abletonosc.Client) ai.Tool {
-	return genkit.DefineTool(g, "ableton_compare_ab_variation",
-		"Ableton Live: preferred entry for drum/bass/scene A/B — create one variation into an empty target, play A then B on bar lines, and return a preference prompt. Blocks in real time (cycles × 2 × bars_per_version bars), shows A or B in the name of an 'Audition' track it adds at the end of the set, and afterwards every track plays what it played before. Stop here and wait: the choice is the listener's to make, and nothing is recorded until they state one.",
-		func(_ *ai.ToolContext, input CompareABVariationInput) (CompareABVariationOutput, error) {
+func NewAbletonCompareABVariation(client *abletonosc.Client) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[CompareABVariationInput, CompareABVariationOutput]{
+		Name:        "ableton_compare_ab_variation",
+		Description: "Ableton Live: preferred entry for drum/bass/scene A/B — create one variation into an empty target, play A then B on bar lines, and return a preference prompt. Blocks in real time (cycles × 2 × bars_per_version bars), shows A or B in the name of an 'Audition' track it adds at the end of the set, and afterwards every track plays what it played before. Stop here and wait: the choice is the listener's to make, and nothing is recorded until they state one.",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input CompareABVariationInput) (CompareABVariationOutput, error) {
 			return compareABVariation(client, input, time.Sleep)
 		},
-	)
+	})
 }
 
 func compareABVariation(client compareABClient, input CompareABVariationInput, sleep auditionSleeper) (CompareABVariationOutput, error) {

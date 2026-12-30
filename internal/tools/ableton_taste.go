@@ -1,23 +1,22 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/firebase/genkit/go/ai"
-	"github.com/firebase/genkit/go/genkit"
-
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/taste"
 )
 
 type RecordVariationPreferenceInput struct {
-	Instrument string `json:"instrument" jsonschema:"description=Comparison family: drum\\, bass\\, scene\\, mix\\, or fx"`
-	Variation  string `json:"variation" jsonschema:"description=Variation that was compared (e.g. groove\\, lift\\, volume\\, bypass)"`
-	Preferred  string `json:"preferred" jsonschema:"description=Which version you preferred: source or variation"`
-	Note       string `json:"note,omitempty" jsonschema:"description=Optional short reason for the choice (max 500 characters)"`
+	Instrument string `json:"instrument" jsonschema:"Comparison family: drum, bass, scene, mix, or fx"`
+	Variation  string `json:"variation" jsonschema:"Variation that was compared (e.g. groove, lift, volume, bypass)"`
+	Preferred  string `json:"preferred" jsonschema:"Which version you preferred: source or variation"`
+	Note       string `json:"note,omitempty" jsonschema:"Optional short reason for the choice (max 500 characters)"`
 }
 
 type TastePreferenceOutput struct {
@@ -46,15 +45,15 @@ type TasteProfileOutput struct {
 }
 
 type AuditionChoiceOption struct {
-	Label       string `json:"label" jsonschema:"description=The label the listener heard\\, e.g. X or P"`
-	Description string `json:"description" jsonschema:"description=What that variant changed (1-60 characters)"`
+	Label       string `json:"label" jsonschema:"The label the listener heard, e.g. X or P"`
+	Description string `json:"description" jsonschema:"What that variant changed (1-60 characters)"`
 }
 
 type RecordAuditionChoiceInput struct {
-	Topic   string                 `json:"topic" jsonschema:"description=What the audition was about\\, in the listener's language\\, e.g. how the 808 plays (1-80 characters)"`
-	Options []AuditionChoiceOption `json:"options" jsonschema:"description=Every variant the listener heard (2-8)\\, not only the winner: a choice means something next to what it was chosen over"`
-	Chosen  string                 `json:"chosen" jsonschema:"description=Label of the variant the listener picked. X when they kept the current state"`
-	Note    string                 `json:"note,omitempty" jsonschema:"description=The listener's own words about the choice (max 500 characters)"`
+	Topic   string                 `json:"topic" jsonschema:"What the audition was about, in the listener's language, e.g. how the 808 plays (1-80 characters)"`
+	Options []AuditionChoiceOption `json:"options" jsonschema:"Every variant the listener heard (2-8), not only the winner: a choice means something next to what it was chosen over"`
+	Chosen  string                 `json:"chosen" jsonschema:"Label of the variant the listener picked. X when they kept the current state"`
+	Note    string                 `json:"note,omitempty" jsonschema:"The listener's own words about the choice (max 500 characters)"`
 }
 
 // AuditionChoiceOutput is one recorded choice, shaped for reading back.
@@ -78,10 +77,12 @@ type tasteStore interface {
 
 var tasteInstrumentOrder = []string{"bass", "drum", "fx", "mix", "scene"}
 
-func NewAbletonRecordVariationPreference(g *genkit.Genkit, store tasteStore) ai.Tool {
-	return genkit.DefineTool(g, "ableton_record_variation_preference",
-		"Ableton Live: record which side won (drum, bass, scene, mix, or fx), after the listener has actually heard an A/B comparison and said which they prefer. Never call this on your own — it writes to the taste profile on disk. Nothing to record until a preference has been stated.",
-		func(_ *ai.ToolContext, input RecordVariationPreferenceInput) (TasteProfileOutput, error) {
+func NewAbletonRecordVariationPreference(store tasteStore) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[RecordVariationPreferenceInput, TasteProfileOutput]{
+		Name:        "ableton_record_variation_preference",
+		Description: "Ableton Live: record which side won (drum, bass, scene, mix, or fx), after the listener has actually heard an A/B comparison and said which they prefer. Never call this on your own — it writes to the taste profile on disk. Nothing to record until a preference has been stated.",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, input RecordVariationPreferenceInput) (TasteProfileOutput, error) {
 			preference, err := validateTastePreference(input)
 			if err != nil {
 				return TasteProfileOutput{}, err
@@ -99,16 +100,18 @@ func NewAbletonRecordVariationPreference(g *genkit.Genkit, store tasteStore) ai.
 			}
 			return out, nil
 		},
-	)
+	})
 }
 
-func NewAbletonRecordAuditionChoice(g *genkit.Genkit, store tasteStore) ai.Tool {
-	return genkit.DefineTool(g, "ableton_record_audition_choice",
-		"Ableton Live: keep what the listener picked in an ableton_audition — the topic, every variant they heard, the label they chose and their own words. Never call this on your own: it writes to the taste profile on disk, and there is nothing to record until the listener has named a choice. Not for ableton_compare_ab_variation (ableton_record_variation_preference keeps those).",
-		func(_ *ai.ToolContext, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
+func NewAbletonRecordAuditionChoice(store tasteStore) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[RecordAuditionChoiceInput, TasteProfileOutput]{
+		Name:        "ableton_record_audition_choice",
+		Description: "Ableton Live: keep what the listener picked in an ableton_audition — the topic, every variant they heard, the label they chose and their own words. Never call this on your own: it writes to the taste profile on disk, and there is nothing to record until the listener has named a choice. Not for ableton_compare_ab_variation (ableton_record_variation_preference keeps those).",
+		Annotations: mcpserver.Mutation(),
+		Handler: func(ctx context.Context, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
 			return recordAuditionChoice(store, input)
 		},
-	)
+	})
 }
 
 func recordAuditionChoice(store tasteStore, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
@@ -184,17 +187,19 @@ func auditionChoiceOutput(choice taste.AuditionChoice) AuditionChoiceOutput {
 	return out
 }
 
-func NewAbletonGetTasteProfile(g *genkit.Genkit, store tasteStore) ai.Tool {
-	return genkit.DefineTool(g, "ableton_get_taste_profile",
-		"Ableton Live: summarize saved A/B preferences, list the last audition choices, and suggest the next comparison. Use when the listener asks what to try next; not needed when they have already said what to compare.",
-		func(_ *ai.ToolContext, _ EmptyInput) (TasteProfileOutput, error) {
+func NewAbletonGetTasteProfile(store tasteStore) mcpserver.Tool {
+	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, TasteProfileOutput]{
+		Name:        "ableton_get_taste_profile",
+		Description: "Ableton Live: summarize saved A/B preferences, list the last audition choices, and suggest the next comparison. Use when the listener asks what to try next; not needed when they have already said what to compare.",
+		Annotations: mcpserver.ReadOnly(),
+		Handler: func(ctx context.Context, _ EmptyInput) (TasteProfileOutput, error) {
 			profile, err := store.Load()
 			if err != nil {
 				return TasteProfileOutput{}, err
 			}
 			return tasteProfileOutput(profile, store.Path()), nil
 		},
-	)
+	})
 }
 
 func validateTastePreference(input RecordVariationPreferenceInput) (taste.Preference, error) {

@@ -13,12 +13,12 @@ const (
 // MixProfile is the yardstick for comparing one mix with another: how loud, how
 // squashed, where the energy sits across the spectrum, and how wide it is.
 type MixProfile struct {
-	LUFSIntegrated float64     `json:"lufs_integrated" jsonschema:"description=Integrated loudness per ITU-R BS.1770-4 (-120 when silent or shorter than 400 ms)"`
-	TruePeakDBTP   float64     `json:"true_peak_dbtp" jsonschema:"description=Inter-sample peak from 4x oversampling"`
+	LUFSIntegrated float64     `json:"lufs_integrated" jsonschema:"Integrated loudness per ITU-R BS.1770-4 (-120 when silent or shorter than 400 ms)"`
+	TruePeakDBTP   float64     `json:"true_peak_dbtp" jsonschema:"Inter-sample peak from 4x oversampling"`
 	SamplePeakDBFS float64     `json:"sample_peak_dbfs"`
-	CrestDB        float64     `json:"crest_db" jsonschema:"description=Sample peak minus RMS; below about 8 dB a full mix is being squashed"`
-	Bands          []BandLevel `json:"bands" jsonschema:"description=Nine bands from 20 Hz to 16 kHz\\, each in dB relative to their total"`
-	Width          []BandWidth `json:"width" jsonschema:"description=Stereo width in three bands"`
+	CrestDB        float64     `json:"crest_db" jsonschema:"Sample peak minus RMS; below about 8 dB a full mix is being squashed"`
+	Bands          []BandLevel `json:"bands" jsonschema:"Nine bands from 20 Hz to 16 kHz, each in dB relative to their total"`
+	Width          []BandWidth `json:"width" jsonschema:"Stereo width in three bands"`
 	AnalyzedSec    float64     `json:"analyzed_sec"`
 }
 
@@ -35,8 +35,8 @@ type BandWidth struct {
 	Label          string  `json:"label"`
 	LoHz           float64 `json:"lo_hz"`
 	HiHz           float64 `json:"hi_hz"`
-	LRCorrelation  float64 `json:"lr_correlation" jsonschema:"description=1 is mono\\, 0 is uncorrelated (wide)\\, -1 is out of phase"`
-	SideMinusMidDB float64 `json:"side_minus_mid_db" jsonschema:"description=Side energy relative to mid; larger is wider"`
+	LRCorrelation  float64 `json:"lr_correlation" jsonschema:"1 is mono, 0 is uncorrelated (wide), -1 is out of phase"`
+	SideMinusMidDB float64 `json:"side_minus_mid_db" jsonschema:"Side energy relative to mid; larger is wider"`
 }
 
 type bandEdge struct {

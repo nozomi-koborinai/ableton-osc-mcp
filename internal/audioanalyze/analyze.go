@@ -94,8 +94,8 @@ type Result struct {
 	BPMAlternatives   []TempoHypothesis `json:"bpm_alternatives,omitempty"`
 	OnsetCount        int               `json:"onset_count"`
 	Onsets            []Onset           `json:"onsets,omitempty"`
-	RhythmDensity     float64           `json:"rhythm_density,omitempty" jsonschema:"description=Onsets per bar at estimated BPM"`
-	RMSPerBeat        []float64         `json:"rms_per_beat,omitempty" jsonschema:"description=RMS level per beat for chop/energy decisions"`
+	RhythmDensity     float64           `json:"rhythm_density,omitempty" jsonschema:"Onsets per bar at estimated BPM"`
+	RMSPerBeat        []float64         `json:"rms_per_beat,omitempty" jsonschema:"RMS level per beat for chop/energy decisions"`
 	BandBalance       *BandBalance      `json:"band_balance,omitempty"`
 	SuggestedWarpMode string            `json:"suggested_warp_mode"`
 	Key               string            `json:"key,omitempty"`
@@ -110,11 +110,11 @@ type Result struct {
 	ChordProgression  []ChordSegment    `json:"chord_progression,omitempty"`
 	ChordSummary      string            `json:"chord_summary,omitempty"`
 	Sections          []Section         `json:"sections,omitempty"`
-	MatchAxes         []MatchAxis       `json:"match_axes,omitempty" jsonschema:"description=Three production axes to match when referencing this audio"`
+	MatchAxes         []MatchAxis       `json:"match_axes,omitempty" jsonschema:"Three production axes to match when referencing this audio"`
 	BrightnessHz      float64           `json:"brightness_hz,omitempty"`
 	CrestFactorDB     float64           `json:"crest_factor_db,omitempty"`
 	StereoWidth       float64           `json:"stereo_width"`
-	RangeStartSec     float64           `json:"range_start_sec,omitempty" jsonschema:"description=Set when a window was requested; everything reported describes the window"`
+	RangeStartSec     float64           `json:"range_start_sec,omitempty" jsonschema:"Set when a window was requested; everything reported describes the window"`
 	RangeEndSec       float64           `json:"range_end_sec,omitempty"`
 	MixProfile        *MixProfile       `json:"mix_profile,omitempty"`
 	LengthBarsAtBPM   float64           `json:"length_bars_at_project_tempo,omitempty"`

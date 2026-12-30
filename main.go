@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"log"
 	"os"
 
-	"github.com/firebase/genkit/go/genkit"
-
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/config"
-	mcpinternal "github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcp"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/taste"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/tools"
@@ -26,9 +23,6 @@ var (
 func main() {
 	// MCP uses stdout, so logs go to stderr.
 	log.SetOutput(os.Stderr)
-
-	ctx := context.Background()
-	g := genkit.Init(ctx)
 
 	cfg := config.Load()
 
@@ -51,7 +45,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	toolList := tools.Register(g, tools.Deps{
+	toolList := tools.Register(tools.Deps{
 		Client:         ableton,
 		TasteStore:     tasteStore,
 		ReferenceStore: referenceStore,
@@ -64,11 +58,11 @@ func main() {
 		Splice: tools.SpliceLibrarySettings{ConfiguredPath: cfg.SplicePath},
 	})
 
-	// Expose Genkit tools via MCP (stdio). The reply port is bound on the first
+	// Expose tools via MCP (stdio). The reply port is bound on the first
 	// tool call and held for the length of each call; see abletonosc.Client.Hold.
-	mcpServer := mcpinternal.NewMCPServer("ableton-osc-mcp", version, toolList,
-		mcpinternal.WithCallScope(ableton.Hold))
-	if err := mcpinternal.ServeStdio(mcpServer); err != nil {
+	s := mcpserver.New("ableton-osc-mcp", version, toolList,
+		mcpserver.WithCallScope(ableton.Hold))
+	if err := mcpserver.ServeStdio(s); err != nil {
 		log.Fatal(err)
 	}
 }
