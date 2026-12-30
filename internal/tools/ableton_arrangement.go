@@ -2,13 +2,14 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -85,90 +86,45 @@ type GetArrangementOutput struct {
 	Tracks      []ArrangementTrack   `json:"tracks" jsonschema:"Tracks that have Arrangement clips in the range"`
 }
 
-func NewAbletonWriteArrangement(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[WriteArrangementInput, WriteArrangementOutput]{
+func newAbletonWriteArrangement(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[WriteArrangementInput, WriteArrangementOutput]{
 		Name:        "ableton_write_arrangement",
 		Description: "Ableton Live: lay a song out in the Arrangement from `sections` (each a scene for so many bars): every clip of a section's scene is copied end to end until the section is full, and a MIDI track named 'Sections', added at the end of the set if missing, gets one empty clip per section with the section's name, so the shape of the song shows on the timeline. Playback is not stopped and the playhead is not moved. Refuses when Arrangement clips are in the way, on any track that holds Session clips or on the Sections track (an earlier version of the song may have used other tracks than this one); overwrite=true deletes those first, for good, so pass it only after the person has agreed. It deletes whole clips only: a clip that lies across the first or the last bar line of the song is refused either way, because Live 11 cannot cut one. A track without Session clips (a recorded vocal) is never touched. Reads the Arrangement back and reports whether it holds what was planned. A track that is playing a Session clip keeps playing that until Back to Arrangement is pressed in Live. The bounce (ableton_bounce_session_pass) records from the scenes, not from this: edits made on the timeline by hand are not in it.",
 		Annotations: mcpserver.DestructiveIdempotent(),
 		Handler: func(ctx context.Context, input WriteArrangementInput) (WriteArrangementOutput, error) {
-			return writeArrangement(client, time.Sleep, input)
+			return writeArrangement(ctx, client, time.Sleep, input)
 		},
 	})
 }
 
-func NewAbletonGetArrangement(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[GetArrangementInput, GetArrangementOutput]{
+func newAbletonGetArrangement(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[GetArrangementInput, GetArrangementOutput]{
 		Name:        "ableton_get_arrangement",
 		Description: "Ableton Live: read the Arrangement in bars — the sections shown on the 'Sections' track, locators, and for each track its clips, with copies that follow one another folded into one line. Use when the person asks what is on the timeline, or to pick up a song's structure again in a later session; not needed right after ableton_write_arrangement, which reports what it wrote.",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, input GetArrangementInput) (GetArrangementOutput, error) {
-			return getArrangement(client, input)
+			return getArrangement(ctx, client, input)
 		},
 	})
-}
-
-type arrangementClip struct {
-	Name       string
-	Start, End float64
 }
 
 var errArrangementPatchMissing = &ActionableError{
 	Code:     "arrangement_patch_missing",
 	Message:  "this AbletonOSC install cannot read the Arrangement",
 	NextStep: "Copy remote-script/abletonosc/browser.py into AbletonOSC again, then restart Live (or send /live/api/reload).",
+	Err:      live.ErrArrangementPatchMissing,
 }
 
 // queryArrangementClips lists the clips of a track that overlap [from, to) beats.
-func queryArrangementClips(c oscQuerier, track int, from, to float64) ([]arrangementClip, error) {
-	res, err := c.Query("/live/track/get/arrangement_clips", int32(track), float32(from), float32(to))
+func queryArrangementClips(ctx context.Context, c *live.Client, track int, from, to float64) ([]live.ArrangementClip, error) {
+	clips, err := c.ArrangementClips(ctx, track, from, to)
 	if err != nil {
-		if strings.Contains(err.Error(), "no response received to query") {
+		if errors.Is(err, live.ErrArrangementPatchMissing) {
 			return nil, errArrangementPatchMissing
 		}
 		return nil, err
 	}
-	if len(res) < 2 {
-		return nil, fmt.Errorf("unexpected arrangement reply: %v", res)
-	}
-	count, err := abletonosc.AsInt(res[1])
-	if err != nil || len(res) < 2+3*count {
-		return nil, fmt.Errorf("unexpected arrangement reply: %v", res)
-	}
-	clips := make([]arrangementClip, 0, count)
-	for i := 0; i < count; i++ {
-		start, err1 := abletonosc.AsFloat64(res[3+3*i])
-		end, err2 := abletonosc.AsFloat64(res[4+3*i])
-		if err1 != nil || err2 != nil {
-			return nil, fmt.Errorf("unexpected arrangement reply: %v", res)
-		}
-		clips = append(clips, arrangementClip{Name: fmt.Sprint(res[2+3*i]), Start: start, End: end})
-	}
-	sort.Slice(clips, func(i, j int) bool { return clips[i].Start < clips[j].Start })
 	return clips, nil
-}
-
-// sessionClipLengths reads the length of every Session clip in one reply:
-// [track][scene], 0 where a slot is empty.
-func sessionClipLengths(c oscQuerier, numTracks, numScenes int) ([][]float64, error) {
-	res, err := c.Query("/live/song/get/track_data", int32(0), int32(numTracks), "clip.length")
-	if err != nil {
-		return nil, fmt.Errorf("read clip lengths: %w", err)
-	}
-	if len(res) != numTracks*numScenes {
-		return nil, fmt.Errorf("unexpected clip length listing: %d values for %d tracks of %d scenes", len(res), numTracks, numScenes)
-	}
-	out := make([][]float64, numTracks)
-	for t := range out {
-		out[t] = make([]float64, numScenes)
-		for s := range out[t] {
-			if v := res[t*numScenes+s]; v != nil {
-				if out[t][s], err = abletonosc.AsFloat64(v); err != nil {
-					return nil, fmt.Errorf("clip length of track %d, scene %d: %w", t, s, err)
-				}
-			}
-		}
-	}
-	return out, nil
 }
 
 type arrangementPlacement struct {
@@ -176,7 +132,7 @@ type arrangementPlacement struct {
 	at           float64
 }
 
-func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrangementInput) (WriteArrangementOutput, error) {
+func writeArrangement(ctx context.Context, c *live.Client, sleep auditionSleeper, input WriteArrangementInput) (WriteArrangementOutput, error) {
 	if err := validateSongSections(input.Sections); err != nil {
 		return WriteArrangementOutput{}, err
 	}
@@ -187,30 +143,29 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 	if startBar < 1 {
 		return WriteArrangementOutput{}, invalidSongPlan("start_bar must be 1 or more, got %d", input.StartBar)
 	}
-	sections, err := resolveSongSections(c, input.Sections)
+	sections, err := resolveSongSections(ctx, c, input.Sections)
 	if err != nil {
 		return WriteArrangementOutput{}, err
 	}
-	tempo, err := queryAuditionTempo(c)
+	tempo, err := queryAuditionTempo(ctx, c)
 	if err != nil {
 		return WriteArrangementOutput{}, err
 	}
-	beatsPerBar, err := queryAuditionBeatsPerBar(c)
+	beatsPerBar, err := queryAuditionBeatsPerBar(ctx, c)
 	if err != nil {
 		return WriteArrangementOutput{}, err
 	}
-	names, err := c.Query("/live/song/get/track_names")
+	trackNames, err := c.TrackNames(ctx)
 	if err != nil {
 		return WriteArrangementOutput{}, fmt.Errorf("get track names: %w", err)
 	}
-	trackNames := toStringSlice(names)
-	numScenes, err := queryNumScenes(c)
+	numScenes, err := c.NumScenes(ctx)
 	if err != nil {
 		return WriteArrangementOutput{}, err
 	}
-	lengths, err := sessionClipLengths(c, len(trackNames), numScenes)
+	lengths, err := c.SessionClipLengths(ctx, len(trackNames), numScenes)
 	if err != nil {
-		return WriteArrangementOutput{}, err
+		return WriteArrangementOutput{}, fmt.Errorf("read clip lengths: %w", err)
 	}
 
 	// Work the whole song out before anything is touched.
@@ -218,7 +173,7 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 	from := float64(startBar-1) * bar
 	out := WriteArrangementOutput{StartBar: startBar, TempoBPM: tempo, SectionsTrackIndex: -1}
 	var placements []arrangementPlacement
-	expected := map[int][]arrangementClip{}
+	expected := map[int][]live.ArrangementClip{}
 	at := from
 	for _, section := range sections {
 		beats := float64(section.Bars) * bar
@@ -232,13 +187,13 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 			if copies < 1 || math.Abs(copies*length-beats) > arrangementBeatSlack {
 				return WriteArrangementOutput{}, actionable("section_not_multiple_of_clip",
 					fmt.Sprintf("section %q is %d bars, but the clip of track %d (%s) in scene %d is %s bars long and does not fill it a whole number of times",
-						section.Name, section.Bars, track, clipLabel(c, track, section.SceneIndex), section.SceneIndex, trimFloat(length/bar)),
+						section.Name, section.Bars, track, clipLabel(ctx, c, track, section.SceneIndex), section.SceneIndex, trimFloat(length/bar)),
 					"Change the section's bars to a multiple of that clip, or put a shorter version of the clip into a scene of its own. Nothing in Live was touched.")
 			}
 			for i := 0; i < int(copies); i++ {
 				start := at + float64(i)*length
 				placements = append(placements, arrangementPlacement{track, section.SceneIndex, start})
-				expected[track] = append(expected[track], arrangementClip{Start: start, End: start + length})
+				expected[track] = append(expected[track], live.ArrangementClip{Start: start, End: start + length})
 			}
 			written.ClipsPlaced += int(copies)
 		}
@@ -285,7 +240,7 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 	// play on behind a shorter rewrite (seen on a real Live).
 	clearTo := to
 	if sectionsTrack >= 0 {
-		markers, err := queryArrangementClips(c, sectionsTrack, from, 1e9)
+		markers, err := queryArrangementClips(ctx, c, sectionsTrack, from, 1e9)
 		if err != nil {
 			return WriteArrangementOutput{}, err
 		}
@@ -304,7 +259,7 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 	var inTheWay, crossing []string
 	blocked := 0
 	for _, track := range owned {
-		clips, err := queryArrangementClips(c, track, from, clearTo)
+		clips, err := queryArrangementClips(ctx, c, track, from, clearTo)
 		if err != nil {
 			return WriteArrangementOutput{}, err
 		}
@@ -347,8 +302,9 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 	wasEmpty := len(inTheWay) == 0
 	takeBack := func(cause error) (WriteArrangementOutput, error) {
 		if wasEmpty {
+			cleanupCtx := context.WithoutCancel(ctx)
 			for _, track := range owned {
-				_, _ = c.Query("/live/track/delete_arrangement_clips", int32(track), float32(from), float32(clearTo))
+				_, _ = c.DeleteArrangementClips(cleanupCtx, track, from, clearTo)
 			}
 			return WriteArrangementOutput{}, cause
 		}
@@ -358,19 +314,15 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 		if !input.Overwrite {
 			break
 		}
-		res, err := c.Query("/live/track/delete_arrangement_clips", int32(track), float32(from), float32(clearTo))
+		deleted, err := c.DeleteArrangementClips(ctx, track, from, clearTo)
 		if err != nil {
 			return takeBack(fmt.Errorf("clear track %d: %w", track, err))
 		}
-		if len(res) >= 3 {
-			if deleted, err := abletonosc.AsInt(res[2]); err == nil {
-				out.ClipsReplaced += deleted
-			}
-		}
+		out.ClipsReplaced += deleted
 	}
 
 	for i, p := range placements {
-		if err := c.Send("/live/clip_slot/duplicate_clip_to_arrangement", int32(p.track), int32(p.scene), float32(p.at)); err != nil {
+		if err := c.DuplicateClipToArrangement(ctx, p.track, p.scene, p.at); err != nil {
 			return takeBack(fmt.Errorf("copy the clip of track %d, scene %d to beat %v: %w", p.track, p.scene, p.at, err))
 		}
 		if (i+1)%arrangementBatch == 0 {
@@ -379,25 +331,26 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 	}
 
 	if sectionsTrack < 0 {
-		if sectionsTrack, err = createSectionsTrack(c, sleep, len(trackNames)); err != nil {
-			return takeBack(err)
+		sectionsTrack, err = c.AppendNamedTrack(ctx, live.TrackKindMIDI, arrangementSectionsTrack, len(trackNames), live.SleepFunc(sleep))
+		if err != nil {
+			return takeBack(fmt.Errorf("create the Sections track: %w", err))
 		}
 		owned = append(owned, sectionsTrack)
 	}
 	out.SectionsTrackIndex = sectionsTrack
-	if err := writeSectionMarkers(c, sectionsTrack, numScenes, sections, from, bar); err != nil {
+	if err := writeSectionMarkers(ctx, c, sectionsTrack, numScenes, sections, from, bar); err != nil {
 		return takeBack(err)
 	}
 	at = from
 	for _, section := range sections {
 		beats := float64(section.Bars) * bar
-		expected[sectionsTrack] = append(expected[sectionsTrack], arrangementClip{Name: section.Name, Start: at, End: at + beats})
+		expected[sectionsTrack] = append(expected[sectionsTrack], live.ArrangementClip{Name: section.Name, Start: at, End: at + beats})
 		at += beats
 	}
 
 	// Believe the Arrangement, not the sends.
 	for _, track := range owned {
-		got, err := queryArrangementClips(c, track, from, clearTo)
+		got, err := queryArrangementClips(ctx, c, track, from, clearTo)
 		if err != nil {
 			return takeBack(err)
 		}
@@ -415,7 +368,7 @@ func writeArrangement(c auditionClient, sleep auditionSleeper, input WriteArrang
 // compareArrangement checks what was read back from the song's stretch against
 // the plan. It has to be the plan and nothing else: no clip of an older version
 // may be left in there.
-func compareArrangement(got, want []arrangementClip) string {
+func compareArrangement(got, want []live.ArrangementClip) string {
 	if len(got) != len(want) {
 		return fmt.Sprintf("%d clips in the song's stretch, %d planned", len(got), len(want))
 	}
@@ -431,45 +384,13 @@ func compareArrangement(got, want []arrangementClip) string {
 	return ""
 }
 
-// createSectionsTrack appends the marker track. Live selects a track it has
-// just created; the selection goes back to where the person had it.
-func createSectionsTrack(c auditionClient, sleep auditionSleeper, tracksBefore int) (int, error) {
-	selected, selectedErr := c.Query("/live/view/get/selected_track")
-	if err := c.Send("/live/song/create_midi_track", int32(-1)); err != nil {
-		return 0, fmt.Errorf("create the Sections track: %w", err)
-	}
-	count := tracksBefore
-	for i := 0; i < 50 && count <= tracksBefore; i++ {
-		var err error
-		if count, err = queryNumTracks(c); err != nil {
-			return 0, fmt.Errorf("create the Sections track: %w", err)
-		}
-		if count <= tracksBefore {
-			sleep(auditionPollInterval)
-		}
-	}
-	if count <= tracksBefore {
-		return 0, fmt.Errorf("create the Sections track: Live did not add a track")
-	}
-	track := count - 1
-	if err := c.Send("/live/track/set/name", int32(track), arrangementSectionsTrack); err != nil {
-		return 0, fmt.Errorf("name the Sections track: %w", err)
-	}
-	if selectedErr == nil && len(selected) > 0 {
-		if previous, err := abletonosc.AsInt(selected[0]); err == nil {
-			_ = c.Send("/live/view/set/selected_track", int32(previous))
-		}
-	}
-	return track, nil
-}
-
 // writeSectionMarkers puts one empty, named clip per section on the Sections
 // track. The Arrangement only takes copies of Session clips, so each marker is
 // made in a free slot, copied over, and removed from the slot again.
-func writeSectionMarkers(c auditionClient, track, numScenes int, sections []SongSection, from, bar float64) error {
+func writeSectionMarkers(ctx context.Context, c *live.Client, track, numScenes int, sections []SongSection, from, bar float64) error {
 	slot := -1
 	for s := 0; s < numScenes && slot < 0; s++ {
-		has, err := queryBool(c, "/live/clip_slot/get/has_clip", int32(track), int32(s))
+		has, err := c.SlotHasClip(ctx, track, s)
 		if err != nil {
 			return fmt.Errorf("look for a free slot on the Sections track: %w", err)
 		}
@@ -483,21 +404,20 @@ func writeSectionMarkers(c auditionClient, track, numScenes int, sections []Song
 	at := from
 	for _, section := range sections {
 		beats := float64(section.Bars) * bar
-		for _, step := range []struct {
-			address string
-			args    []interface{}
-		}{
-			{"/live/clip_slot/create_clip", []interface{}{int32(track), int32(slot), float32(beats)}},
-			{"/live/clip/set/name", []interface{}{int32(track), int32(slot), section.Name}},
-			{"/live/clip_slot/duplicate_clip_to_arrangement", []interface{}{int32(track), int32(slot), float32(at)}},
-			{"/live/clip_slot/delete_clip", []interface{}{int32(track), int32(slot)}},
-		} {
-			if err := c.Send(step.address, step.args...); err != nil {
-				return fmt.Errorf("mark section %q: %w", section.Name, err)
-			}
+		if err := c.CreateClip(ctx, track, slot, beats); err != nil {
+			return fmt.Errorf("mark section %q: %w", section.Name, err)
+		}
+		if err := c.SetClipName(ctx, track, slot, section.Name); err != nil {
+			return fmt.Errorf("mark section %q: %w", section.Name, err)
+		}
+		if err := c.DuplicateClipToArrangement(ctx, track, slot, at); err != nil {
+			return fmt.Errorf("mark section %q: %w", section.Name, err)
+		}
+		if err := c.DeleteClip(ctx, track, slot); err != nil {
+			return fmt.Errorf("mark section %q: %w", section.Name, err)
 		}
 		// Live works through its messages in order: once this answers, the slot is free again.
-		if _, err := queryBool(c, "/live/clip_slot/get/has_clip", int32(track), int32(slot)); err != nil {
+		if _, err := c.SlotHasClip(ctx, track, slot); err != nil {
 			return fmt.Errorf("mark section %q: %w", section.Name, err)
 		}
 		at += beats
@@ -505,35 +425,34 @@ func writeSectionMarkers(c auditionClient, track, numScenes int, sections []Song
 	return nil
 }
 
-func clipLabel(c oscQuerier, track, scene int) string {
-	res, err := c.Query("/live/clip/get/name", int32(track), int32(scene))
-	if err != nil || len(res) < 3 || strings.TrimSpace(fmt.Sprint(res[2])) == "" {
+func clipLabel(ctx context.Context, c *live.Client, track, scene int) string {
+	name, err := c.ClipName(ctx, track, scene)
+	if err != nil || strings.TrimSpace(name) == "" {
 		return "unnamed clip"
 	}
-	return fmt.Sprintf("%q", fmt.Sprint(res[2]))
+	return fmt.Sprintf("%q", name)
 }
 
 func trimFloat(v float64) string {
 	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.3f", v), "0"), ".")
 }
 
-func getArrangement(c auditionClient, input GetArrangementInput) (GetArrangementOutput, error) {
+func getArrangement(ctx context.Context, c *live.Client, input GetArrangementInput) (GetArrangementOutput, error) {
 	if input.FromBar < 0 || input.ToBar < 0 || (input.ToBar > 0 && input.ToBar < max(input.FromBar, 1)) {
 		return GetArrangementOutput{}, fmt.Errorf("from_bar and to_bar must be 1 or more, and to_bar not before from_bar")
 	}
-	tempo, err := queryAuditionTempo(c)
+	tempo, err := queryAuditionTempo(ctx, c)
 	if err != nil {
 		return GetArrangementOutput{}, err
 	}
-	beatsPerBar, err := queryAuditionBeatsPerBar(c)
+	beatsPerBar, err := queryAuditionBeatsPerBar(ctx, c)
 	if err != nil {
 		return GetArrangementOutput{}, err
 	}
-	names, err := c.Query("/live/song/get/track_names")
+	trackNames, err := c.TrackNames(ctx)
 	if err != nil {
 		return GetArrangementOutput{}, fmt.Errorf("get track names: %w", err)
 	}
-	trackNames := toStringSlice(names)
 	bar := float64(beatsPerBar)
 	from, to := float64(max(input.FromBar, 1)-1)*bar, 1e9
 	if input.ToBar > 0 {
@@ -552,7 +471,7 @@ func getArrangement(c auditionClient, input GetArrangementInput) (GetArrangement
 		if len(wanted) > 0 && !wanted[track] && name != arrangementSectionsTrack {
 			continue
 		}
-		clips, err := queryArrangementClips(c, track, from, to)
+		clips, err := queryArrangementClips(ctx, c, track, from, to)
 		if err != nil {
 			return GetArrangementOutput{}, err
 		}
@@ -568,13 +487,12 @@ func getArrangement(c auditionClient, input GetArrangementInput) (GetArrangement
 		out.Tracks = append(out.Tracks, ArrangementTrack{TrackIndex: track, Name: name, Clips: spans})
 	}
 
-	if res, err := c.Query("/live/song/get/cue_points"); err == nil {
-		for i := 0; i+1 < len(res); i += 2 {
-			beat, err := abletonosc.AsFloat64(res[i+1])
-			if err != nil || beat < from || beat >= to {
+	if cues, err := c.CuePoints(ctx); err == nil {
+		for _, cue := range cues {
+			if cue.Beat < from || cue.Beat >= to {
 				continue
 			}
-			out.Locators = append(out.Locators, ArrangementLocator{Name: fmt.Sprint(res[i]), Bar: round3(beat/bar + 1)})
+			out.Locators = append(out.Locators, ArrangementLocator{Name: cue.Name, Bar: round3(cue.Beat/bar + 1)})
 		}
 		sort.Slice(out.Locators, func(i, j int) bool { return out.Locators[i].Bar < out.Locators[j].Bar }) // Live lists them in the order they were made
 	}
@@ -583,7 +501,7 @@ func getArrangement(c auditionClient, input GetArrangementInput) (GetArrangement
 
 // foldArrangementClips turns clips into spans in bars, with copies of the same
 // clip that follow one another without a gap folded into one line.
-func foldArrangementClips(clips []arrangementClip, bar float64) []ArrangementSpan {
+func foldArrangementClips(clips []live.ArrangementClip, bar float64) []ArrangementSpan {
 	var spans []ArrangementSpan
 	var lastEnd, lastLength float64
 	for _, clip := range clips {

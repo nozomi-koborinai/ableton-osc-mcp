@@ -1,11 +1,14 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 // fakeRecorder stands in for Live during a Resampling pass. Song time only
@@ -71,10 +74,10 @@ func newFakeRecorder() *fakeRecorder {
 
 type auditionCall struct {
 	address string
-	args    []interface{}
+	args    []any
 }
 
-func asTestInt(v interface{}) (int, error) {
+func asTestInt(v any) (int, error) {
 	switch n := v.(type) {
 	case int32:
 		return int(n), nil
@@ -165,8 +168,8 @@ func (f *fakeRecorder) addresses() []string {
 	return out
 }
 
-func (f *fakeRecorder) Query(address string, args ...interface{}) ([]interface{}, error) {
-	boolish := func(b bool) interface{} {
+func (f *fakeRecorder) Query(_ context.Context, address string, args ...any) ([]any, error) {
+	boolish := func(b bool) any {
 		if b {
 			return int32(1)
 		}
@@ -174,23 +177,23 @@ func (f *fakeRecorder) Query(address string, args ...interface{}) ([]interface{}
 	}
 	switch address {
 	case "/live/song/get/tempo":
-		return []interface{}{float32(f.tempo)}, nil
+		return []any{float32(f.tempo)}, nil
 	case "/live/song/get/signature_numerator":
-		return []interface{}{int32(f.signature)}, nil
+		return []any{int32(f.signature)}, nil
 	case "/live/song/get/is_playing":
-		return []interface{}{boolish(f.isPlaying)}, nil
+		return []any{boolish(f.isPlaying)}, nil
 	case "/live/song/get/clip_trigger_quantization":
-		return []interface{}{int32(f.quantization)}, nil
+		return []any{int32(f.quantization)}, nil
 	case "/live/song/get/current_song_time":
-		return []interface{}{float32(f.songTime)}, nil
+		return []any{float32(f.songTime)}, nil
 	case "/live/song/get/session_record_status":
-		return []interface{}{int32(f.recStatus)}, nil
+		return []any{int32(f.recStatus)}, nil
 	case "/live/song/get/num_scenes":
-		return []interface{}{int32(len(f.hasClip[0]))}, nil
+		return []any{int32(len(f.hasClip[0]))}, nil
 	case "/live/song/get/num_tracks":
-		return []interface{}{int32(len(f.trackNames))}, nil
+		return []any{int32(len(f.trackNames))}, nil
 	case "/live/song/get/scenes/name":
-		names := make([]interface{}, len(f.hasClip[0]))
+		names := make([]any, len(f.hasClip[0]))
 		for i := range names {
 			names[i] = ""
 			if i < len(f.sceneNames) {
@@ -199,26 +202,26 @@ func (f *fakeRecorder) Query(address string, args ...interface{}) ([]interface{}
 		}
 		return names, nil
 	case "/live/view/get/selected_scene":
-		return []interface{}{int32(f.selectedScene)}, nil
+		return []any{int32(f.selectedScene)}, nil
 	case "/live/track/get/arm":
 		track, _ := asTestInt(args[0])
-		return []interface{}{int32(track), f.armedTrack == track || f.userArmed[track]}, nil
+		return []any{int32(track), f.armedTrack == track || f.userArmed[track]}, nil
 	case "/live/song/get/track_names":
-		names := make([]interface{}, len(f.trackNames))
+		names := make([]any, len(f.trackNames))
 		for i, n := range f.trackNames {
 			names[i] = n
 		}
 		return names, nil
 	case "/live/track/get/available_input_routing_types":
 		track, _ := asTestInt(args[0])
-		return []interface{}{int32(track), "Ext. In", "Resampling", "No Input"}, nil
+		return []any{int32(track), "Ext. In", "Resampling", "No Input"}, nil
 	case "/live/song/get/track_data":
 		from, _ := asTestInt(args[0])
 		to, _ := asTestInt(args[1])
 		if to < 0 {
 			to = len(f.trackNames)
 		}
-		var out []interface{}
+		var out []any
 		for t := from; t < to; t++ {
 			switch args[2] {
 			case "clip_slot.has_clip":
@@ -239,16 +242,16 @@ func (f *fakeRecorder) Query(address string, args ...interface{}) ([]interface{}
 	case "/live/clip/get/file_path":
 		track, _ := asTestInt(args[0])
 		slot, _ := asTestInt(args[1])
-		return []interface{}{int32(track), int32(slot), f.filePath}, nil
+		return []any{int32(track), int32(slot), f.filePath}, nil
 	}
 	return nil, errors.New("unexpected query: " + address)
 }
 
-func (f *fakeRecorder) Send(address string, args ...interface{}) error {
+func (f *fakeRecorder) Send(_ context.Context, address string, args ...any) error {
 	if err := f.sendErr[address]; err != nil {
 		return err
 	}
-	f.calls = append(f.calls, auditionCall{address: address, args: append([]interface{}{}, args...)})
+	f.calls = append(f.calls, auditionCall{address: address, args: append([]any{}, args...)})
 	intArg := func(i int) int { v, _ := asTestInt(args[i]); return v }
 	switch address {
 	case "/live/song/start_playing":
@@ -322,8 +325,8 @@ func indexOf(list []string, want string) int {
 func TestRecordPassRecordsOneWindowOnSongTime(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	take, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(1), Bars: 2}}})
+	f := newFakeRecorder()
+	take, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(1), Bars: 2}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
@@ -337,11 +340,11 @@ func TestRecordPassRecordsOneWindowOnSongTime(t *testing.T) {
 		t.Errorf("recording stopped at beat %v, before the window ended at 12", take.RecordOffBeat)
 	}
 	// Scene 1 is launched, so the take goes to the last free row that is not: row 2.
-	if take.TrackIndex != 2 || len(take.Slots) != 1 || take.Slots[0] != 2 || take.FilePaths[0] != live.filePath {
+	if take.TrackIndex != 2 || len(take.Slots) != 1 || take.Slots[0] != 2 || take.FilePaths[0] != f.filePath {
 		t.Errorf("take = %+v, want the new clip in track 2, row 2", take)
 	}
 
-	order := live.addresses()
+	order := f.addresses()
 	for _, pair := range [][2]string{
 		{"/live/track/set/arm", "/live/song/set/session_record"},
 		{"/live/song/set/session_record", "/live/scene/fire"},
@@ -350,25 +353,25 @@ func TestRecordPassRecordsOneWindowOnSongTime(t *testing.T) {
 			t.Errorf("%s should come before %s in %v", pair[0], pair[1], order)
 		}
 	}
-	if live.recStatus != 0 || live.armedTrack != -1 || live.quantization != 7 {
-		t.Errorf("left behind: record status=%d armed=%d quantization=%d; want all restored", live.recStatus, live.armedTrack, live.quantization)
+	if f.recStatus != 0 || f.armedTrack != -1 || f.quantization != 7 {
+		t.Errorf("left behind: record status=%d armed=%d quantization=%d; want all restored", f.recStatus, f.armedTrack, f.quantization)
 	}
 }
 
 func TestRecordPassRecordsInARowThatIsNeverLaunched(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.stopButton[2] = []bool{true, false, true} // the listener had removed one themselves
+	f := newFakeRecorder()
+	f.stopButton[2] = []bool{true, false, true} // the listener had removed one themselves
 	var duringPass []bool
-	spy := &sendSpy{fakeRecorder: live, on: func(address string, args []interface{}) {
+	spy := &sendSpy{fakeRecorder: f, on: func(address string, args []any) {
 		if address == "/live/song/set/session_record" {
 			if v, _ := asTestInt(args[0]); v == 1 {
-				duringPass = append([]bool{}, live.stopButton[2]...)
+				duringPass = append([]bool{}, f.stopButton[2]...)
 			}
 		}
 	}}
-	take, err := recordResampledPass(spy, live.deps(), recordPlan{TrackName: "Measure",
+	take, err := recordResampledPass(context.Background(), live.New(spy), f.deps(), recordPlan{TrackName: "Measure",
 		Spans: []recordSpan{{SceneIndex: scene(0), Bars: 2}, {SceneIndex: scene(1), Bars: 2}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
@@ -384,82 +387,82 @@ func TestRecordPassRecordsInARowThatIsNeverLaunched(t *testing.T) {
 	}
 	// Afterwards the track behaves as it did before: a kept take must stop again
 	// when another scene is launched.
-	if got := live.stopButton[2]; !got[0] || got[1] || !got[2] {
+	if got := f.stopButton[2]; !got[0] || got[1] || !got[2] {
 		t.Errorf("stop buttons after the pass = %v, want them back as they were [true false true]", got)
 	}
-	if len(live.takeBeats) != 1 || live.takeBeats[0] != 16 || live.truncated {
-		t.Errorf("takes = %v truncated = %v, want one whole 16-beat take across both scenes", live.takeBeats, live.truncated)
+	if len(f.takeBeats) != 1 || f.takeBeats[0] != 16 || f.truncated {
+		t.Errorf("takes = %v truncated = %v, want one whole 16-beat take across both scenes", f.takeBeats, f.truncated)
 	}
 }
 
 func TestRecordPassAddsASceneWhenEveryRowIsTaken(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.hasClip[2][2] = true // a kept recording already sits in the only free row
-	take, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure",
+	f := newFakeRecorder()
+	f.hasClip[2][2] = true // a kept recording already sits in the only free row
+	take, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure",
 		Spans: []recordSpan{{SceneIndex: scene(0), Bars: 1}, {SceneIndex: scene(1), Bars: 1}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
-	if len(take.Slots) != 1 || take.Slots[0] != 3 || len(live.hasClip[0]) != 4 {
-		t.Errorf("slots = %v with %d scenes, want a new fourth row holding the take", take.Slots, len(live.hasClip[0]))
+	if len(take.Slots) != 1 || take.Slots[0] != 3 || len(f.hasClip[0]) != 4 {
+		t.Errorf("slots = %v with %d scenes, want a new fourth row holding the take", take.Slots, len(f.hasClip[0]))
 	}
 }
 
 func TestRecordPassWaitsForTheBarBeforeDisarming(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.selectedScene = 1
-	take, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 2}}})
+	f := newFakeRecorder()
+	f.selectedScene = 1
+	take, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 2}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
-	if live.truncated {
+	if f.truncated {
 		t.Error("the track was disarmed while Live was still recording; the take is cut short")
 	}
-	if len(live.takeBeats) != 1 || live.takeBeats[0] != 8 {
-		t.Errorf("takes = %v, want exactly the two bars that were asked for", live.takeBeats)
+	if len(f.takeBeats) != 1 || f.takeBeats[0] != 8 {
+		t.Errorf("takes = %v, want exactly the two bars that were asked for", f.takeBeats)
 	}
 	if take.RecordOffBeat != take.WindowStart+take.WindowBeats {
 		t.Errorf("record off = %v, want the window's end %v", take.RecordOffBeat, take.WindowStart+take.WindowBeats)
 	}
-	if live.selectedScene != 1 {
-		t.Errorf("selected scene = %d, want the listener's own selection (1) restored", live.selectedScene)
+	if f.selectedScene != 1 {
+		t.Errorf("selected scene = %d, want the listener's own selection (1) restored", f.selectedScene)
 	}
 }
 
 func TestRecordPassKeepsTheListenersArmedTracksOutOfIt(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.userArmed[0] = true // the track the listener is playing: Live armed it on selection
-	if _, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 1}}}); err != nil {
+	f := newFakeRecorder()
+	f.userArmed[0] = true // the track the listener is playing: Live armed it on selection
+	if _, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 1}}}); err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
-	if live.strayTakes != 0 {
-		t.Errorf("Live recorded on %d of the listener's tracks; their clips stop and empty clips pile up", live.strayTakes)
+	if f.strayTakes != 0 {
+		t.Errorf("Live recorded on %d of the listener's tracks; their clips stop and empty clips pile up", f.strayTakes)
 	}
-	if !live.userArmed[0] || live.userArmed[1] {
-		t.Errorf("arm states after the pass = %v, want the listener's own arming back (track 0 only)", live.userArmed)
+	if !f.userArmed[0] || f.userArmed[1] {
+		t.Errorf("arm states after the pass = %v, want the listener's own arming back (track 0 only)", f.userArmed)
 	}
 }
 
 func TestRecordPassDoesNotStartRightBeforeABarLine(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.songTime = 3.9 // a tenth of a beat before bar line 4: a command sent now lands after it
-	take, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(1), Bars: 1}}})
+	f := newFakeRecorder()
+	f.songTime = 3.9 // a tenth of a beat before bar line 4: a command sent now lands after it
+	take, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(1), Bars: 1}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
 	if take.WindowStart != 8 {
 		t.Errorf("window starts at beat %v, want 8: the pass should let bar line 4 go by and aim for the next", take.WindowStart)
 	}
-	if len(live.takeBeats) != 1 || live.takeBeats[0] != 4 {
-		t.Errorf("takes = %v, want one whole bar", live.takeBeats)
+	if len(f.takeBeats) != 1 || f.takeBeats[0] != 4 {
+		t.Errorf("takes = %v, want one whole bar", f.takeBeats)
 	}
 }
 
@@ -468,17 +471,17 @@ func TestRecordPassActsHalfASecondAheadAtAnyTempo(t *testing.T) {
 
 	// One beat is a full second at 60 BPM but a third of one at 180 BPM, while
 	// the time a command needs to reach Live stays the same.
-	live := newFakeRecorder()
-	live.tempo = 180
+	f := newFakeRecorder()
+	f.tempo = 180
 	var offAt float64
-	spy := &sendSpy{fakeRecorder: live, on: func(address string, args []interface{}) {
+	spy := &sendSpy{fakeRecorder: f, on: func(address string, args []any) {
 		if address == "/live/song/set/session_record" {
 			if v, _ := asTestInt(args[0]); v == 0 && offAt == 0 {
-				offAt = live.songTime
+				offAt = f.songTime
 			}
 		}
 	}}
-	take, err := recordResampledPass(spy, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 2}}})
+	take, err := recordResampledPass(context.Background(), live.New(spy), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 2}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
@@ -486,33 +489,33 @@ func TestRecordPassActsHalfASecondAheadAtAnyTempo(t *testing.T) {
 	if lead := end - offAt; lead < 1.5 {
 		t.Errorf("session record was switched off %.2f beats before the window's end; at 180 BPM half a second is 1.5 beats", lead)
 	}
-	if len(live.takeBeats) != 1 || live.takeBeats[0] != 8 {
-		t.Errorf("takes = %v, want exactly two bars", live.takeBeats)
+	if len(f.takeBeats) != 1 || f.takeBeats[0] != 8 {
+		t.Errorf("takes = %v, want exactly two bars", f.takeBeats)
 	}
 }
 
 // sendSpy reports every Send before passing it on.
 type sendSpy struct {
 	*fakeRecorder
-	on func(address string, args []interface{})
+	on func(address string, args []any)
 }
 
-func (s *sendSpy) Send(address string, args ...interface{}) error {
+func (s *sendSpy) Send(ctx context.Context, address string, args ...any) error {
 	s.on(address, args)
-	return s.fakeRecorder.Send(address, args...)
+	return s.fakeRecorder.Send(ctx, address, args...)
 }
 
 func TestRecordPassLeavesWhatIsPlayingAlone(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	if _, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 1}}}); err != nil {
+	f := newFakeRecorder()
+	if _, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 1}}}); err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
 	// Setting back_to_arranger presses Live's "Back to Arrangement" button, which
 	// stops every Session clip: the very sound a scene-less pass is there to record.
 	for _, address := range []string{"/live/song/set/back_to_arranger", "/live/song/stop_all_clips", "/live/song/stop_playing"} {
-		if indexOf(live.addresses(), address) >= 0 {
+		if indexOf(f.addresses(), address) >= 0 {
 			t.Errorf("%s was sent; a pass without a scene must not stop what is playing", address)
 		}
 	}
@@ -521,14 +524,14 @@ func TestRecordPassLeavesWhatIsPlayingAlone(t *testing.T) {
 func TestRecordPassNeedsSomethingPlayingWhenNoSceneIsGiven(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.isPlaying = false
-	_, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 2}}})
+	f := newFakeRecorder()
+	f.isPlaying = false
+	_, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 2}}})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "nothing_playing" {
 		t.Fatalf("error = %v, want nothing_playing", err)
 	}
-	if indexOf(live.addresses(), "/live/song/set/session_record") >= 0 {
+	if indexOf(f.addresses(), "/live/song/set/session_record") >= 0 {
 		t.Error("recording must not start when there is nothing to record")
 	}
 }
@@ -536,12 +539,12 @@ func TestRecordPassNeedsSomethingPlayingWhenNoSceneIsGiven(t *testing.T) {
 func TestRecordPassFiresLaterScenesJustAheadOfTheirBoundary(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	var firedAt []float64
-	deps := live.deps()
+	deps := f.deps()
 	base := deps.sleep
 	deps.sleep = func(d time.Duration) { base(d) }
-	take, err := recordResampledPass(&sceneTimeRecorder{fakeRecorder: live, firedAt: &firedAt}, deps,
+	take, err := recordResampledPass(context.Background(), live.New(&sceneTimeRecorder{fakeRecorder: f, firedAt: &firedAt}), deps,
 		recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(0), Bars: 2}, {SceneIndex: scene(1), Bars: 2}}})
 	if err != nil {
 		t.Fatalf("recordResampledPass() error = %v", err)
@@ -562,34 +565,34 @@ type sceneTimeRecorder struct {
 	firedAt *[]float64
 }
 
-func (s *sceneTimeRecorder) Send(address string, args ...interface{}) error {
+func (s *sceneTimeRecorder) Send(ctx context.Context, address string, args ...any) error {
 	if address == "/live/scene/fire" {
 		*s.firedAt = append(*s.firedAt, s.songTime)
 	}
-	return s.fakeRecorder.Send(address, args...)
+	return s.fakeRecorder.Send(ctx, address, args...)
 }
 
 func TestRecordPassRestoresLiveWhenAStepFails(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.sendErr = map[string]error{"/live/scene/fire": errors.New("boom")}
-	_, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(1), Bars: 2}}})
+	f := newFakeRecorder()
+	f.sendErr = map[string]error{"/live/scene/fire": errors.New("boom")}
+	_, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(1), Bars: 2}}})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("error = %v, want the fire failure", err)
 	}
-	if live.recStatus != 0 || live.armedTrack != -1 || live.quantization != 7 {
-		t.Errorf("left behind: record status=%d armed=%d quantization=%d; want all restored", live.recStatus, live.armedTrack, live.quantization)
+	if f.recStatus != 0 || f.armedTrack != -1 || f.quantization != 7 {
+		t.Errorf("left behind: record status=%d armed=%d quantization=%d; want all restored", f.recStatus, f.armedTrack, f.quantization)
 	}
 }
 
 func TestRecordPassReportsARecordingThatNeverAppeared(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.sendErr = map[string]error{} // arming "succeeds" but never takes: Live answers arm=false
-	refuses := &armRefusingRecorder{fakeRecorder: live}
-	_, err := recordResampledPass(refuses, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 1}}})
+	f := newFakeRecorder()
+	f.sendErr = map[string]error{} // arming "succeeds" but never takes: Live answers arm=false
+	refuses := &armRefusingRecorder{fakeRecorder: f}
+	_, err := recordResampledPass(context.Background(), live.New(refuses), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{Bars: 1}}})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "recording_missing" {
 		t.Fatalf("error = %v, want recording_missing", err)
@@ -599,17 +602,18 @@ func TestRecordPassReportsARecordingThatNeverAppeared(t *testing.T) {
 // armRefusingRecorder swallows every attempt to arm a track.
 type armRefusingRecorder struct{ *fakeRecorder }
 
-func (a *armRefusingRecorder) Send(address string, args ...interface{}) error {
+func (a *armRefusingRecorder) Send(ctx context.Context, address string, args ...any) error {
 	if address == "/live/track/set/arm" {
 		return nil
 	}
-	return a.fakeRecorder.Send(address, args...)
+	return a.fakeRecorder.Send(ctx, address, args...)
 }
 
 func TestRecordPassValidatesThePlan(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
+	c := live.New(f)
 	for name, plan := range map[string]recordPlan{
 		"no spans":       {TrackName: "Measure"},
 		"zero bars":      {TrackName: "Measure", Spans: []recordSpan{{Bars: 0}}},
@@ -617,12 +621,12 @@ func TestRecordPassValidatesThePlan(t *testing.T) {
 		"negative scene": {TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(-1), Bars: 1}}},
 		"missing scene":  {TrackName: "Measure", Spans: []recordSpan{{SceneIndex: scene(3), Bars: 1}}}, // the set has rows 0-2
 	} {
-		if _, err := recordResampledPass(live, live.deps(), plan); err == nil {
+		if _, err := recordResampledPass(context.Background(), c, f.deps(), plan); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
-	if len(live.calls) != 0 {
-		t.Errorf("calls = %v, want Live untouched by an invalid plan", live.addresses())
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %v, want Live untouched by an invalid plan", f.addresses())
 	}
 }
 
@@ -658,9 +662,9 @@ func TestLocateWindow(t *testing.T) {
 func TestRecordPassDoesNotRelaunchAfterTheListenerStopped(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.stopAt = 10.8 // scene 1 is due at beat 12 and would be launched at 11
-	_, err := recordResampledPass(live, live.deps(), recordPlan{
+	f := newFakeRecorder()
+	f.stopAt = 10.8 // scene 1 is due at beat 12 and would be launched at 11
+	_, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{
 		TrackName: "Measure",
 		Spans:     []recordSpan{{SceneIndex: scene(0), Bars: 2}, {SceneIndex: scene(1), Bars: 2}},
 	})
@@ -668,13 +672,13 @@ func TestRecordPassDoesNotRelaunchAfterTheListenerStopped(t *testing.T) {
 		t.Fatalf("error = %v, want transport_stopped", err)
 	}
 	launches := 0
-	for _, call := range live.calls {
+	for _, call := range f.calls {
 		if call.address == "/live/scene/fire" {
 			launches++
 		}
 	}
-	if launches != 1 || live.isPlaying {
-		t.Errorf("scene launches = %d, playing = %v; want only the first scene launched and playback left stopped", launches, live.isPlaying)
+	if launches != 1 || f.isPlaying {
+		t.Errorf("scene launches = %d, playing = %v; want only the first scene launched and playback left stopped", launches, f.isPlaying)
 	}
 }
 
@@ -683,9 +687,9 @@ func TestRecordPassDoesNotRelaunchAfterTheListenerStopped(t *testing.T) {
 func TestRecordPassLetsTheSongRingOut(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	spy := &sendTimeSpy{fakeRecorder: live, address: "/live/track/stop_all_clips"}
-	take, err := recordResampledPass(spy, live.deps(), recordPlan{
+	f := newFakeRecorder()
+	spy := &sendTimeSpy{fakeRecorder: f, address: "/live/track/stop_all_clips"}
+	take, err := recordResampledPass(context.Background(), live.New(spy), f.deps(), recordPlan{
 		TrackName: "Measure",
 		Spans:     []recordSpan{{SceneIndex: scene(0), Bars: 2}, {StopClips: true, Bars: 1}},
 	})
@@ -693,11 +697,11 @@ func TestRecordPassLetsTheSongRingOut(t *testing.T) {
 		t.Fatalf("recordResampledPass() error = %v", err)
 	}
 	// From beat 1.5 the window opens on beat 4; the song is two bars, the tail one.
-	if take.WindowBeats != 12 || len(live.takeBeats) != 1 || live.takeBeats[0] != 12 {
-		t.Errorf("window = %v beats, takes = %v; want one take of 12 beats", take.WindowBeats, live.takeBeats)
+	if take.WindowBeats != 12 || len(f.takeBeats) != 1 || f.takeBeats[0] != 12 {
+		t.Errorf("window = %v beats, takes = %v; want one take of 12 beats", take.WindowBeats, f.takeBeats)
 	}
 	var stopped []int
-	for _, call := range live.calls {
+	for _, call := range f.calls {
 		if call.address == "/live/track/stop_all_clips" {
 			track, _ := asTestInt(call.args[0])
 			stopped = append(stopped, track)
@@ -716,12 +720,12 @@ func TestRecordPassLetsTheSongRingOut(t *testing.T) {
 func TestRecordPassRejectsATailWithNothingBeforeIt(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	if _, err := recordResampledPass(live, live.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{StopClips: true, Bars: 1}}}); err == nil {
+	f := newFakeRecorder()
+	if _, err := recordResampledPass(context.Background(), live.New(f), f.deps(), recordPlan{TrackName: "Measure", Spans: []recordSpan{{StopClips: true, Bars: 1}}}); err == nil {
 		t.Fatal("a pass that starts by stopping everything has nothing to record")
 	}
-	if len(live.calls) != 0 {
-		t.Errorf("Live was touched: %v", live.addresses())
+	if len(f.calls) != 0 {
+		t.Errorf("Live was touched: %v", f.addresses())
 	}
 }
 
@@ -732,9 +736,9 @@ type sendTimeSpy struct {
 	times   []float64
 }
 
-func (s *sendTimeSpy) Send(address string, args ...interface{}) error {
+func (s *sendTimeSpy) Send(ctx context.Context, address string, args ...any) error {
 	if address == s.address {
 		s.times = append(s.times, s.songTime)
 	}
-	return s.fakeRecorder.Send(address, args...)
+	return s.fakeRecorder.Send(ctx, address, args...)
 }

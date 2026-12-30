@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -34,23 +34,18 @@ type MatchClipTempoOutput struct {
 	Note              string  `json:"note"`
 }
 
-type matchTempoClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-func NewAbletonMatchClipTempo(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[MatchClipTempoInput, MatchClipTempoOutput]{
+func newAbletonMatchClipTempo(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[MatchClipTempoInput, MatchClipTempoOutput]{
 		Name:        "ableton_match_clip_tempo",
 		Description: "Ableton Live: enable Warp on an audio clip so it follows the project tempo (useful after loading a Splice sample)",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input MatchClipTempoInput) (MatchClipTempoOutput, error) {
-			return matchClipTempo(client, input)
+			return matchClipTempo(ctx, client, input)
 		},
 	})
 }
 
-func matchClipTempo(client matchTempoClient, input MatchClipTempoInput) (MatchClipTempoOutput, error) {
+func matchClipTempo(ctx context.Context, client *live.Client, input MatchClipTempoInput) (MatchClipTempoOutput, error) {
 	if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 		return MatchClipTempoOutput{}, err
 	}
@@ -59,7 +54,7 @@ func matchClipTempo(client matchTempoClient, input MatchClipTempoInput) (MatchCl
 		return MatchClipTempoOutput{}, err
 	}
 
-	hasClip, err := queryMatchTempoHasClip(client, input.TrackIndex, input.ClipIndex)
+	hasClip, err := client.SlotHasClip(ctx, input.TrackIndex, input.ClipIndex)
 	if err != nil {
 		return MatchClipTempoOutput{}, fmt.Errorf("check clip slot: %w", err)
 	}
@@ -67,37 +62,37 @@ func matchClipTempo(client matchTempoClient, input MatchClipTempoInput) (MatchCl
 		return MatchClipTempoOutput{}, errors.New("clip slot is empty")
 	}
 
-	isAudio, err := queryClipIsAudio(client, input.TrackIndex, input.ClipIndex)
+	isAudio, err := client.ClipIsAudio(ctx, input.TrackIndex, input.ClipIndex)
 	if err != nil {
-		return MatchClipTempoOutput{}, err
+		return MatchClipTempoOutput{}, fmt.Errorf("get is_audio_clip: %w", err)
 	}
 	if !isAudio {
 		return MatchClipTempoOutput{}, errors.New("match tempo only works on audio clips")
 	}
 
-	tempo, err := queryAuditionTempo(client)
+	tempo, err := queryAuditionTempo(ctx, client)
 	if err != nil {
 		return MatchClipTempoOutput{}, err
 	}
 
-	lengthBefore := queryMatchTempoClipLength(client, input.TrackIndex, input.ClipIndex)
+	lengthBefore := positiveClipLength(ctx, client, input.TrackIndex, input.ClipIndex)
 
-	if err := client.Send("/live/clip/set/warping", int32(input.TrackIndex), int32(input.ClipIndex), int32(1)); err != nil {
+	if err := client.SetClipWarping(ctx, input.TrackIndex, input.ClipIndex, true); err != nil {
 		return MatchClipTempoOutput{}, fmt.Errorf("enable warping: %w", err)
 	}
-	if err := client.Send("/live/clip/set/warp_mode", int32(input.TrackIndex), int32(input.ClipIndex), int32(warpModeValue)); err != nil {
+	if err := client.SetClipWarpMode(ctx, input.TrackIndex, input.ClipIndex, warpModeValue); err != nil {
 		return MatchClipTempoOutput{}, fmt.Errorf("set warp mode: %w", err)
 	}
 
-	warping, err := queryClipWarping(client, input.TrackIndex, input.ClipIndex)
+	warping, err := client.ClipWarping(ctx, input.TrackIndex, input.ClipIndex)
 	if err != nil {
-		return MatchClipTempoOutput{}, err
+		return MatchClipTempoOutput{}, fmt.Errorf("get warping: %w", err)
 	}
-	lengthAfter := queryMatchTempoClipLength(client, input.TrackIndex, input.ClipIndex)
+	lengthAfter := positiveClipLength(ctx, client, input.TrackIndex, input.ClipIndex)
 
 	fired := false
 	if input.Fire {
-		if err := client.Send("/live/clip_slot/fire", int32(input.TrackIndex), int32(input.ClipIndex)); err != nil {
+		if err := client.FireClipSlot(ctx, input.TrackIndex, input.ClipIndex); err != nil {
 			return MatchClipTempoOutput{}, fmt.Errorf("fire clip: %w", err)
 		}
 		fired = true
@@ -131,54 +126,8 @@ func resolveWarpMode(raw string) (string, int, error) {
 	}
 }
 
-func queryMatchTempoHasClip(client matchTempoClient, trackIndex, clipIndex int) (bool, error) {
-	res, err := client.Query("/live/clip_slot/get/has_clip", int32(trackIndex), int32(clipIndex))
-	if err != nil {
-		return false, err
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, err
-	}
-	return abletonosc.AsBool(res[2])
-}
-
-func queryClipIsAudio(client matchTempoClient, trackIndex, clipIndex int) (bool, error) {
-	res, err := client.Query("/live/clip/get/is_audio_clip", int32(trackIndex), int32(clipIndex))
-	if err != nil {
-		return false, fmt.Errorf("get is_audio_clip: %w", err)
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, fmt.Errorf("get is_audio_clip: %w", err)
-	}
-	isAudio, err := abletonosc.AsBool(res[2])
-	if err != nil {
-		return false, fmt.Errorf("get is_audio_clip: %w", err)
-	}
-	return isAudio, nil
-}
-
-func queryClipWarping(client matchTempoClient, trackIndex, clipIndex int) (bool, error) {
-	res, err := client.Query("/live/clip/get/warping", int32(trackIndex), int32(clipIndex))
-	if err != nil {
-		return false, fmt.Errorf("get warping: %w", err)
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, fmt.Errorf("get warping: %w", err)
-	}
-	warping, err := abletonosc.AsBool(res[2])
-	if err != nil {
-		return false, fmt.Errorf("get warping: %w", err)
-	}
-	return warping, nil
-}
-
-func queryMatchTempoClipLength(client matchTempoClient, trackIndex, clipIndex int) float64 {
-	res, err := client.Query("/live/clip/get/length", int32(trackIndex), int32(clipIndex))
-	if err != nil || len(res) == 0 {
-		return 0
-	}
-	value := res[len(res)-1]
-	length, err := abletonosc.AsFloat64(value)
+func positiveClipLength(ctx context.Context, client *live.Client, trackIndex, clipIndex int) float64 {
+	length, err := client.ClipLength(ctx, trackIndex, clipIndex)
 	if err != nil || length < 0 {
 		return 0
 	}

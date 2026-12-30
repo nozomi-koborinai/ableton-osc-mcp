@@ -58,8 +58,8 @@ type AnalyzeAudioURLOutput struct {
 	NextStep          string                         `json:"next_step"`
 }
 
-func NewAbletonAnalyzeAudioURL(store referenceStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[AnalyzeAudioURLInput, AnalyzeAudioURLOutput]{
+func newAbletonAnalyzeAudioURL(store ReferenceStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[AnalyzeAudioURLInput, AnalyzeAudioURLOutput]{
 		Name:        "ableton_analyze_audio_url",
 		Description: "Reference-analyze audio at an http(s) URL (e.g. YouTube) for tempo (+ half/double alternatives), key/scale (+ alternative), chords, section map, rhythm_density, rms_per_beat, band_balance, match_axes, texture, and mix_profile (integrated LUFS, true peak, crest, 9-band spectrum in dB, per-band stereo width). Key and chords are corrected for the track's tuning (`tuning`: cents away from A=440), which pitched-down references need. `deep` adds what one takes from a reference: a beat and bar `grid`, `harmony` (extended chords with bass, degree against the key, and the loop they make) and a `drum_grid` (kick/808, snare/clap, hats on sixteenths over two bars) — statistics folded over the track, from the full mix without stem separation, each with a confidence or a note on what blurs it; not a transcription. Streams via yt-dlp+ffmpeg in memory and never saves audio or extracts melodies/notes. `save_reference_as` writes the numbers to the reference profile file on disk — set it only when the person asked to keep this track as a reference. Requires yt-dlp and ffmpeg on PATH; you are responsible for your right to access the URL.",
 		Annotations: mcpserver.Idempotent(),

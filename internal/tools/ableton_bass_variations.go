@@ -1,12 +1,15 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"math/rand"
 	"strings"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 const defaultBassVariationStrength = 0.6
@@ -38,7 +41,7 @@ type bassVariationOptions struct {
 	Seed     int64
 }
 
-func createBassVariation(client variationClient, input CreateBassVariationInput) (CreateBassVariationOutput, error) {
+func createBassVariation(ctx context.Context, client *live.Client, input CreateBassVariationInput) (CreateBassVariationOutput, error) {
 	if err := validateTrackClipIndices(input.TrackIndex, input.SourceClipIndex); err != nil {
 		return CreateBassVariationOutput{}, err
 	}
@@ -58,7 +61,7 @@ func createBassVariation(client variationClient, input CreateBassVariationInput)
 		return CreateBassVariationOutput{}, err
 	}
 
-	targetHasClip, err := queryClipHasClip(client, input.TrackIndex, input.TargetClipIndex)
+	targetHasClip, err := client.SlotHasClip(ctx, input.TrackIndex, input.TargetClipIndex)
 	if err != nil {
 		return CreateBassVariationOutput{}, fmt.Errorf("check target slot: %w", err)
 	}
@@ -66,19 +69,16 @@ func createBassVariation(client variationClient, input CreateBassVariationInput)
 		return CreateBassVariationOutput{}, errors.New("target_clip_index must be an empty slot to preserve A/B comparison")
 	}
 
-	sourceRes, err := client.Query("/live/clip/get/notes", int32(input.TrackIndex), int32(input.SourceClipIndex))
+	rawNotes, err := client.ClipNotes(ctx, input.TrackIndex, input.SourceClipIndex)
 	if err != nil {
 		return CreateBassVariationOutput{}, fmt.Errorf("get source notes: %w", err)
 	}
-	_, _, sourceNotes, err := parseClipNotesResponse(sourceRes)
-	if err != nil {
-		return CreateBassVariationOutput{}, fmt.Errorf("get source notes: %w", err)
-	}
+	sourceNotes := midiNotesFromLive(rawNotes)
 	if len(sourceNotes) == 0 {
 		return CreateBassVariationOutput{}, errors.New("source clip has no notes to vary")
 	}
 
-	clipLength := queryClipLength(client, input.TrackIndex, input.SourceClipIndex)
+	clipLength := queryClipLength(ctx, client, input.TrackIndex, input.SourceClipIndex)
 	if clipLength <= 0 {
 		clipLength = inferredClipLength(sourceNotes)
 	}
@@ -93,30 +93,19 @@ func createBassVariation(client variationClient, input CreateBassVariationInput)
 		return CreateBassVariationOutput{}, errors.New("variation would not change the source clip")
 	}
 
-	if err := client.Send(
-		"/live/clip_slot/duplicate_clip_to",
-		int32(input.TrackIndex),
-		int32(input.SourceClipIndex),
-		int32(input.TrackIndex),
-		int32(input.TargetClipIndex),
-	); err != nil {
+	if err := client.DuplicateClipTo(ctx, input.TrackIndex, input.SourceClipIndex, input.TrackIndex, input.TargetClipIndex); err != nil {
 		return CreateBassVariationOutput{}, fmt.Errorf("duplicate source clip: %w", err)
 	}
-	if err := replaceVariationNotes(client, input.TrackIndex, input.TargetClipIndex, sourceNotes, varied); err != nil {
+	if err := replaceVariationNotes(ctx, client, input.TrackIndex, input.TargetClipIndex, sourceNotes, varied); err != nil {
 		return CreateBassVariationOutput{}, err
 	}
-	if err := client.Send(
-		"/live/clip/set/name",
-		int32(input.TrackIndex),
-		int32(input.TargetClipIndex),
-		"Variation: bass "+variation,
-	); err != nil {
+	if err := client.SetClipName(ctx, input.TrackIndex, input.TargetClipIndex, "Variation: bass "+variation); err != nil {
 		return CreateBassVariationOutput{}, fmt.Errorf("set variation clip name: %w", err)
 	}
 
 	fired := false
 	if input.Fire {
-		if err := client.Send("/live/clip_slot/fire", int32(input.TrackIndex), int32(input.TargetClipIndex)); err != nil {
+		if err := client.FireClipSlot(ctx, input.TrackIndex, input.TargetClipIndex); err != nil {
 			return CreateBassVariationOutput{}, fmt.Errorf("fire variation clip: %w", err)
 		}
 		fired = true

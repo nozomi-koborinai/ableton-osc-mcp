@@ -1,8 +1,11 @@
 package tools
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type fakeSceneClient struct {
@@ -14,7 +17,7 @@ type fakeSceneClient struct {
 	createFails bool
 }
 
-func (f *fakeSceneClient) Send(address string, args ...interface{}) error {
+func (f *fakeSceneClient) Send(_ context.Context, address string, args ...any) error {
 	f.sent = append(f.sent, address)
 	switch address {
 	case "/live/song/create_scene":
@@ -42,28 +45,28 @@ func (f *fakeSceneClient) Send(address string, args ...interface{}) error {
 	return nil
 }
 
-func (f *fakeSceneClient) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (f *fakeSceneClient) Query(_ context.Context, address string, args ...any) ([]any, error) {
 	switch address {
 	case "/live/song/get/num_scenes":
-		return []interface{}{int32(f.numScenes)}, nil
+		return []any{int32(f.numScenes)}, nil
 	case "/live/song/get/scenes/name":
-		out := make([]interface{}, len(f.sceneNames))
+		out := make([]any, len(f.sceneNames))
 		for i, n := range f.sceneNames {
 			out[i] = n
 		}
 		return out, nil
 	case "/live/song/get/num_tracks":
-		return []interface{}{int32(f.numTracks)}, nil
+		return []any{int32(f.numTracks)}, nil
 	case "/live/clip_slot/get/has_clip":
 		key := [2]int{int(args[0].(int32)), int(args[1].(int32))}
-		return []interface{}{args[0], args[1], f.hasClip[key]}, nil
+		return []any{args[0], args[1], f.hasClip[key]}, nil
 	}
 	return nil, nil
 }
 
 func TestCreateNamedScenes(t *testing.T) {
-	c := &fakeSceneClient{numScenes: 1, sceneNames: []string{"Untitled"}}
-	out, err := createNamedScenes(c, []string{"Intro", "Verse", "Hook"})
+	f := &fakeSceneClient{numScenes: 1, sceneNames: []string{"Untitled"}}
+	out, err := createNamedScenes(context.Background(), live.New(f), []string{"Intro", "Verse", "Hook"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -79,14 +82,14 @@ func TestCreateNamedScenes(t *testing.T) {
 }
 
 func TestCreateNamedScenesRejectsEmpty(t *testing.T) {
-	c := &fakeSceneClient{}
-	if _, err := createNamedScenes(c, []string{"Intro", "  "}); err == nil {
+	f := &fakeSceneClient{}
+	if _, err := createNamedScenes(context.Background(), live.New(f), []string{"Intro", "  "}); err == nil {
 		t.Fatal("expected error for blank name")
 	}
 }
 
 func TestSetSceneClipPresenceDelete(t *testing.T) {
-	c := &fakeSceneClient{
+	f := &fakeSceneClient{
 		numTracks: 3,
 		numScenes: 2,
 		hasClip: map[[2]int]bool{
@@ -95,7 +98,7 @@ func TestSetSceneClipPresenceDelete(t *testing.T) {
 			{2, 1}: false,
 		},
 	}
-	out, err := setSceneClipPresence(c, SetSceneClipPresenceInput{
+	out, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{
 		SceneIndex: 1,
 		Present:    false,
 		Confirm:    true,
@@ -110,14 +113,14 @@ func TestSetSceneClipPresenceDelete(t *testing.T) {
 	if actions[0] != "deleted" || actions[1] != "deleted" || actions[2] != "skipped_empty" {
 		t.Errorf("actions = %v", actions)
 	}
-	if c.hasClip[[2]int{0, 1}] || c.hasClip[[2]int{1, 1}] {
+	if f.hasClip[[2]int{0, 1}] || f.hasClip[[2]int{1, 1}] {
 		t.Error("clips should be deleted")
 	}
 }
 
 func TestSetSceneClipPresenceRestore(t *testing.T) {
 	src := 0
-	c := &fakeSceneClient{
+	f := &fakeSceneClient{
 		numTracks: 2,
 		numScenes: 2,
 		hasClip: map[[2]int]bool{
@@ -127,7 +130,7 @@ func TestSetSceneClipPresenceRestore(t *testing.T) {
 			{1, 1}: true, // already present → skip
 		},
 	}
-	out, err := setSceneClipPresence(c, SetSceneClipPresenceInput{
+	out, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{
 		SceneIndex:       1,
 		Present:          true,
 		SourceSceneIndex: &src,
@@ -142,26 +145,26 @@ func TestSetSceneClipPresenceRestore(t *testing.T) {
 	if actions[0] != "restored" || actions[1] != "skipped_already_present" {
 		t.Errorf("actions = %v", actions)
 	}
-	if !c.hasClip[[2]int{0, 1}] {
+	if !f.hasClip[[2]int{0, 1}] {
 		t.Error("track 0 scene 1 should have been restored")
 	}
 }
 
 func TestSetSceneClipPresenceRequiresSource(t *testing.T) {
-	c := &fakeSceneClient{numTracks: 1}
-	_, err := setSceneClipPresence(c, SetSceneClipPresenceInput{SceneIndex: 0, Present: true})
+	f := &fakeSceneClient{numTracks: 1}
+	_, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{SceneIndex: 0, Present: true})
 	if err == nil || !strings.Contains(err.Error(), "source_scene_index") {
 		t.Fatalf("expected source_scene_index error, got %v", err)
 	}
 }
 
 func TestSetSceneClipPresenceRequiresConfirm(t *testing.T) {
-	c := &fakeSceneClient{numTracks: 1, hasClip: map[[2]int]bool{{0, 0}: true}}
-	_, err := setSceneClipPresence(c, SetSceneClipPresenceInput{SceneIndex: 0, Present: false})
+	f := &fakeSceneClient{numTracks: 1, hasClip: map[[2]int]bool{{0, 0}: true}}
+	_, err := setSceneClipPresence(context.Background(), live.New(f), SetSceneClipPresenceInput{SceneIndex: 0, Present: false})
 	if err == nil || !strings.Contains(err.Error(), "confirm_required") {
 		t.Fatalf("expected confirm_required, got %v", err)
 	}
-	if c.hasClip[[2]int{0, 0}] != true {
+	if f.hasClip[[2]int{0, 0}] != true {
 		t.Error("clip should not be deleted without confirm")
 	}
 }

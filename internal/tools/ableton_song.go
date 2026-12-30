@@ -3,10 +3,9 @@ package tools
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -52,39 +51,28 @@ type MetronomeOutput struct {
 	Enabled bool `json:"enabled"`
 }
 
-func NewAbletonTest(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, AbletonTestOutput]{
+func newAbletonTest(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, AbletonTestOutput]{
 		Name:        "ableton_test",
 		Description: "AbletonOSC: test connection",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ EmptyInput) (AbletonTestOutput, error) {
-			res, err := client.Query("/live/test")
+			ok, err := client.Test(ctx)
 			if err != nil {
 				return AbletonTestOutput{}, err
-			}
-			ok := "ok"
-			if len(res) > 0 {
-				ok = fmt.Sprint(res[0])
 			}
 			return AbletonTestOutput{OK: ok}, nil
 		},
 	})
 }
 
-func NewAbletonGetTempo(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, TempoOutput]{
+func newAbletonGetTempo(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, TempoOutput]{
 		Name:        "ableton_get_tempo",
 		Description: "Ableton Live: get tempo",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ EmptyInput) (TempoOutput, error) {
-			res, err := client.Query("/live/song/get/tempo")
-			if err != nil {
-				return TempoOutput{}, err
-			}
-			if err := ensureResponseLen(res, 1); err != nil {
-				return TempoOutput{}, err
-			}
-			tempo, err := abletonosc.AsFloat64(res[0])
+			tempo, err := client.Tempo(ctx)
 			if err != nil {
 				return TempoOutput{}, err
 			}
@@ -93,13 +81,13 @@ func NewAbletonGetTempo(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonPlay(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
+func newAbletonPlay(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
 		Name:        "ableton_play",
 		Description: "Ableton Live: start playback",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, _ EmptyInput) (PlayingOutput, error) {
-			if err := client.Send("/live/song/start_playing"); err != nil {
+			if err := client.StartPlaying(ctx); err != nil {
 				return PlayingOutput{}, err
 			}
 			return PlayingOutput{IsPlaying: true}, nil
@@ -107,13 +95,13 @@ func NewAbletonPlay(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonStop(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
+func newAbletonStop(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
 		Name:        "ableton_stop",
 		Description: "Ableton Live: stop playback",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, _ EmptyInput) (PlayingOutput, error) {
-			if err := client.Send("/live/song/stop_playing"); err != nil {
+			if err := client.StopPlaying(ctx); err != nil {
 				return PlayingOutput{}, err
 			}
 			return PlayingOutput{IsPlaying: false}, nil
@@ -121,13 +109,13 @@ func NewAbletonStop(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonStopAllClips(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, StopAllClipsOutput]{
+func newAbletonStopAllClips(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, StopAllClipsOutput]{
 		Name:        "ableton_stop_all_clips",
 		Description: "Ableton Live: stop all playing clips",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, _ EmptyInput) (StopAllClipsOutput, error) {
-			if err := client.Send("/live/song/stop_all_clips"); err != nil {
+			if err := client.StopAllClips(ctx); err != nil {
 				return StopAllClipsOutput{}, err
 			}
 			return StopAllClipsOutput{Stopped: true}, nil
@@ -135,8 +123,8 @@ func NewAbletonStopAllClips(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonSetSongKey(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetSongKeyInput, SongKeyOutput]{
+func newAbletonSetSongKey(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetSongKeyInput, SongKeyOutput]{
 		Name:        "ableton_set_song_key",
 		Description: "Ableton Live: set song root note and scale (0=C 1=C# 2=D ... 11=B)",
 		Annotations: mcpserver.Idempotent(),
@@ -147,10 +135,7 @@ func NewAbletonSetSongKey(client *abletonosc.Client) mcpserver.Tool {
 			if strings.TrimSpace(input.ScaleName) == "" {
 				return SongKeyOutput{}, errors.New("scale_name is required")
 			}
-			if err := client.Send("/live/song/set/root_note", int32(input.RootNote)); err != nil {
-				return SongKeyOutput{}, err
-			}
-			if err := client.Send("/live/song/set/scale_name", input.ScaleName); err != nil {
+			if err := client.SetSongKey(ctx, input.RootNote, input.ScaleName); err != nil {
 				return SongKeyOutput{}, err
 			}
 			return SongKeyOutput(input), nil
@@ -158,17 +143,13 @@ func NewAbletonSetSongKey(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonSetMetronome(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[MetronomeInput, MetronomeOutput]{
+func newAbletonSetMetronome(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[MetronomeInput, MetronomeOutput]{
 		Name:        "ableton_set_metronome",
 		Description: "Ableton Live: enable or disable metronome",
 		Annotations: mcpserver.Idempotent(),
 		Handler: func(ctx context.Context, input MetronomeInput) (MetronomeOutput, error) {
-			val := int32(0)
-			if input.Enabled {
-				val = 1
-			}
-			if err := client.Send("/live/song/set/metronome", val); err != nil {
+			if err := client.SetMetronome(ctx, input.Enabled); err != nil {
 				return MetronomeOutput{}, err
 			}
 			return MetronomeOutput(input), nil
@@ -176,8 +157,8 @@ func NewAbletonSetMetronome(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonSetTempo(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetTempoInput, TempoOutput]{
+func newAbletonSetTempo(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetTempoInput, TempoOutput]{
 		Name:        "ableton_set_tempo",
 		Description: "Ableton Live: set tempo",
 		Annotations: mcpserver.Idempotent(),
@@ -185,17 +166,7 @@ func NewAbletonSetTempo(client *abletonosc.Client) mcpserver.Tool {
 			if input.TempoBPM <= 0 {
 				return TempoOutput{}, errors.New("tempo_bpm must be positive")
 			}
-			if err := client.Send("/live/song/set/tempo", float32(input.TempoBPM)); err != nil {
-				return TempoOutput{}, err
-			}
-			res, err := client.Query("/live/song/get/tempo")
-			if err != nil {
-				return TempoOutput{}, err
-			}
-			if err := ensureResponseLen(res, 1); err != nil {
-				return TempoOutput{}, err
-			}
-			tempo, err := abletonosc.AsFloat64(res[0])
+			tempo, err := client.SetTempo(ctx, input.TempoBPM)
 			if err != nil {
 				return TempoOutput{}, err
 			}

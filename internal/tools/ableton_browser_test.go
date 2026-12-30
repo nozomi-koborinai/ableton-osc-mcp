@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestParseLoadBrowserItemResponse(t *testing.T) {
@@ -11,7 +13,7 @@ func TestParseLoadBrowserItemResponse(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		res        []interface{}
+		res        []any
 		wantStatus string
 		wantItem   string
 		wantBefore int
@@ -21,7 +23,7 @@ func TestParseLoadBrowserItemResponse(t *testing.T) {
 	}{
 		{
 			name:       "loaded_with_device_counts",
-			res:        []interface{}{int32(4), "loaded", "Street Kit", int32(0), int32(1)},
+			res:        []any{int32(4), "loaded", "Street Kit", int32(0), int32(1)},
 			wantStatus: "loaded",
 			wantItem:   "Street Kit",
 			wantBefore: 0,
@@ -31,7 +33,7 @@ func TestParseLoadBrowserItemResponse(t *testing.T) {
 		},
 		{
 			name:       "loaded_without_device_counts",
-			res:        []interface{}{int32(0), "loaded", "Drum Rack"},
+			res:        []any{int32(0), "loaded", "Drum Rack"},
 			wantStatus: "loaded",
 			wantItem:   "Drum Rack",
 			wantCounts: false,
@@ -39,14 +41,14 @@ func TestParseLoadBrowserItemResponse(t *testing.T) {
 		},
 		{
 			name:       "not_found",
-			res:        []interface{}{int32(1), "not_found", "Missing Kit"},
+			res:        []any{int32(1), "not_found", "Missing Kit"},
 			wantStatus: "not_found",
 			wantItem:   "Missing Kit",
 			wantErr:    true,
 		},
 		{
 			name:    "too_short",
-			res:     []interface{}{int32(0), "loaded"},
+			res:     []any{int32(0), "loaded"},
 			wantErr: true,
 		},
 	}
@@ -84,35 +86,35 @@ func TestParseLoadDevicePresetResponse(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		res        []interface{}
+		res        []any
 		wantStatus string
 		wantPreset string
 		wantErr    bool
 	}{
 		{
 			name:       "loaded",
-			res:        []interface{}{int32(2), int32(0), "loaded", "Glocken Pluck"},
+			res:        []any{int32(2), int32(0), "loaded", "Glocken Pluck"},
 			wantStatus: "loaded",
 			wantPreset: "Glocken Pluck",
 			wantErr:    false,
 		},
 		{
 			name:       "not_found",
-			res:        []interface{}{int32(2), int32(0), "not_found", "Missing"},
+			res:        []any{int32(2), int32(0), "not_found", "Missing"},
 			wantStatus: "not_found",
 			wantPreset: "Missing",
 			wantErr:    true,
 		},
 		{
 			name:       "invalid_device_index",
-			res:        []interface{}{int32(2), int32(9), "invalid_device_index", "Any"},
+			res:        []any{int32(2), int32(9), "invalid_device_index", "Any"},
 			wantStatus: "invalid_device_index",
 			wantPreset: "Any",
 			wantErr:    true,
 		},
 		{
 			name:    "too_short",
-			res:     []interface{}{int32(0), int32(0), "loaded"},
+			res:     []any{int32(0), int32(0), "loaded"},
 			wantErr: true,
 		},
 	}
@@ -140,10 +142,10 @@ func TestParseLoadDevicePresetResponse(t *testing.T) {
 func TestParseBrowserListEntry(t *testing.T) {
 	t.Parallel()
 
-	got := parseBrowserListEntry("Street Kit|loadable=True|folder=False")
-	want := BrowserFolderItem{Name: "Street Kit", Loadable: true, Folder: false}
+	got := live.ParseBrowserListEntry("Street Kit|loadable=True|folder=False")
+	want := live.BrowserFolderItem{Name: "Street Kit", Loadable: true, Folder: false}
 	if got != want {
-		t.Errorf("parseBrowserListEntry() = %#v, want %#v", got, want)
+		t.Errorf("ParseBrowserListEntry() = %#v, want %#v", got, want)
 	}
 }
 
@@ -152,7 +154,7 @@ func TestParseListBrowserFolderResponse(t *testing.T) {
 
 	t.Run("roots", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseListBrowserFolderResponse([]interface{}{
+		got, err := parseListBrowserFolderResponse([]any{
 			"roots",
 			"Drums|loadable=False|folder=True",
 			"Instruments|loadable=False|folder=True",
@@ -173,7 +175,7 @@ func TestParseListBrowserFolderResponse(t *testing.T) {
 
 	t.Run("folder_children", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseListBrowserFolderResponse([]interface{}{
+		got, err := parseListBrowserFolderResponse([]any{
 			"Drums",
 			"Kits",
 			"Street Kit|loadable=True|folder=False",
@@ -197,7 +199,7 @@ func TestParseListBrowserFolderResponse(t *testing.T) {
 
 	t.Run("root_not_found", func(t *testing.T) {
 		t.Parallel()
-		_, err := parseListBrowserFolderResponse([]interface{}{"root_not_found", "Missing"}, "Missing", nil)
+		_, err := parseListBrowserFolderResponse([]any{"root_not_found", "Missing"}, "Missing", nil)
 		if err == nil {
 			t.Fatal("parseListBrowserFolderResponse() error = nil, want error")
 		}
@@ -212,11 +214,11 @@ func TestParseLoadAtPathResponse(t *testing.T) {
 
 	t.Run("loaded", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseLoadAtPathResponse([]interface{}{int32(3), "loaded", "Street Kit", int32(0), int32(1)})
+		got, err := parseLoadAtPathResponse([]any{int32(3), "loaded", "Street Kit", int32(0), int32(1)})
 		if err != nil {
 			t.Fatalf("parseLoadAtPathResponse() error = %v", err)
 		}
-		want := loadAtPathResult{
+		want := live.LoadAtPathResult{
 			TrackIndex:    3,
 			Status:        "loaded",
 			Loaded:        "Street Kit",
@@ -230,7 +232,7 @@ func TestParseLoadAtPathResponse(t *testing.T) {
 
 	t.Run("item_not_found", func(t *testing.T) {
 		t.Parallel()
-		_, err := parseLoadAtPathResponse([]interface{}{int32(0), "item_not_found", "Missing"})
+		_, err := parseLoadAtPathResponse([]any{int32(0), "item_not_found", "Missing"})
 		if err == nil {
 			t.Fatal("parseLoadAtPathResponse() error = nil, want error")
 		}
@@ -243,9 +245,9 @@ func TestParseLoadAtPathResponse(t *testing.T) {
 func TestLoadAtPathArgs(t *testing.T) {
 	t.Parallel()
 
-	got := loadAtPathArgs(2, "Drums", []string{"Kits"}, "Street Kit")
-	want := []interface{}{int32(2), int32(-1), "Drums", "Kits", "Street Kit"}
+	got := live.LoadAtPathArgs(2, "Drums", []string{"Kits"}, "Street Kit")
+	want := []any{int32(2), int32(-1), "Drums", "Kits", "Street Kit"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("loadAtPathArgs() = %#v, want %#v", got, want)
+		t.Errorf("LoadAtPathArgs() = %#v, want %#v", got, want)
 	}
 }

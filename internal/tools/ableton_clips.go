@@ -3,9 +3,8 @@ package tools
 import (
 	"context"
 	"errors"
-	"fmt"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -34,60 +33,45 @@ type FiredOutput struct {
 	Fired bool `json:"fired"`
 }
 
-func parseClipNotesResponse(res []interface{}) (int, int, []MidiNote, error) {
-	if err := ensureResponseLen(res, 2); err != nil {
-		return 0, 0, nil, err
-	}
-	trackIndex, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	clipIndex, err := abletonosc.AsInt(res[1])
-	if err != nil {
-		return 0, 0, nil, err
-	}
-
-	payload := res[2:]
-	if len(payload)%5 != 0 {
-		return 0, 0, nil, fmt.Errorf("unexpected notes payload: %v", payload)
-	}
-
-	notes := make([]MidiNote, 0, len(payload)/5)
-	for i := 0; i < len(payload); i += 5 {
-		pitch, err := abletonosc.AsInt(payload[i])
-		if err != nil {
-			return 0, 0, nil, err
-		}
-		startTime, err := abletonosc.AsFloat64(payload[i+1])
-		if err != nil {
-			return 0, 0, nil, err
-		}
-		duration, err := abletonosc.AsFloat64(payload[i+2])
-		if err != nil {
-			return 0, 0, nil, err
-		}
-		velocity, err := abletonosc.AsInt(payload[i+3])
-		if err != nil {
-			return 0, 0, nil, err
-		}
-		mute, err := abletonosc.AsBool(payload[i+4])
-		if err != nil {
-			return 0, 0, nil, err
-		}
-		m := mute
-		notes = append(notes, MidiNote{
-			Pitch:     pitch,
-			StartTime: startTime,
-			Duration:  duration,
-			Velocity:  velocity,
+func midiNotesFromLive(in []live.Note) []MidiNote {
+	out := make([]MidiNote, 0, len(in))
+	for _, n := range in {
+		m := n.Mute
+		out = append(out, MidiNote{
+			Pitch:     n.Pitch,
+			StartTime: n.StartTime,
+			Duration:  n.Duration,
+			Velocity:  n.Velocity,
 			Mute:      &m,
 		})
 	}
-	return trackIndex, clipIndex, notes, nil
+	return out
 }
 
-func NewAbletonFireClipSlot(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[FireClipSlotInput, FiredOutput]{
+func liveNotesFromMidi(in []MidiNote) []live.Note {
+	out := make([]live.Note, 0, len(in))
+	for _, n := range in {
+		out = append(out, live.Note{
+			Pitch:     n.Pitch,
+			StartTime: n.StartTime,
+			Duration:  n.Duration,
+			Velocity:  n.Velocity,
+			Mute:      n.Mute != nil && *n.Mute,
+		})
+	}
+	return out
+}
+
+func parseClipNotesResponse(res []any) (int, int, []MidiNote, error) {
+	trackIndex, clipIndex, raw, err := live.ParseClipNotes(res)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	return trackIndex, clipIndex, midiNotesFromLive(raw), nil
+}
+
+func newAbletonFireClipSlot(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[FireClipSlotInput, FiredOutput]{
 		Name:        "ableton_fire_clip_slot",
 		Description: "Ableton Live: fire clip slot",
 		Annotations: mcpserver.Mutation(),
@@ -95,7 +79,7 @@ func NewAbletonFireClipSlot(client *abletonosc.Client) mcpserver.Tool {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return FiredOutput{}, err
 			}
-			if err := client.Send("/live/clip_slot/fire", int32(input.TrackIndex), int32(input.ClipIndex)); err != nil {
+			if err := client.FireClipSlot(ctx, input.TrackIndex, input.ClipIndex); err != nil {
 				return FiredOutput{}, err
 			}
 			return FiredOutput{Fired: true}, nil
@@ -103,8 +87,8 @@ func NewAbletonFireClipSlot(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonStopClip(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[StopClipInput, SentOutput]{
+func newAbletonStopClip(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[StopClipInput, SentOutput]{
 		Name:        "ableton_stop_clip",
 		Description: "Ableton Live: stop a clip",
 		Annotations: mcpserver.Idempotent(),
@@ -112,7 +96,7 @@ func NewAbletonStopClip(client *abletonosc.Client) mcpserver.Tool {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return SentOutput{}, err
 			}
-			if err := client.Send("/live/clip/stop", int32(input.TrackIndex), int32(input.ClipIndex)); err != nil {
+			if err := client.StopClip(ctx, input.TrackIndex, input.ClipIndex); err != nil {
 				return SentOutput{}, err
 			}
 			return SentOutput{Sent: true}, nil
@@ -120,8 +104,8 @@ func NewAbletonStopClip(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonDuplicateClipTo(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DuplicateClipToInput, SentOutput]{
+func newAbletonDuplicateClipTo(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DuplicateClipToInput, SentOutput]{
 		Name:        "ableton_duplicate_clip_to",
 		Description: "Ableton Live: duplicate a clip to another slot (same track by default, or cross-track when target_track_index is set)",
 		Annotations: mcpserver.Mutation(),
@@ -139,12 +123,7 @@ func NewAbletonDuplicateClipTo(client *abletonosc.Client) mcpserver.Tool {
 				}
 				targetTrack = *input.TargetTrackIndex
 			}
-			if err := client.Send("/live/clip_slot/duplicate_clip_to",
-				int32(input.TrackIndex),
-				int32(input.ClipIndex),
-				int32(targetTrack),
-				int32(input.TargetClipIndex),
-			); err != nil {
+			if err := client.DuplicateClipTo(ctx, input.TrackIndex, input.ClipIndex, targetTrack, input.TargetClipIndex); err != nil {
 				return SentOutput{}, err
 			}
 			return SentOutput{Sent: true}, nil

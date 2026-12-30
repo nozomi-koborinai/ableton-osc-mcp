@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
@@ -57,16 +57,16 @@ type measureDeps struct {
 	record   recordDeps
 	analyze  func(path string, opts audioanalyze.Options) (audioanalyze.Result, error)
 	duration func(path string) (float64, error)
-	store    referenceStore
+	store    ReferenceStore
 }
 
-func NewAbletonMeasureMix(client *abletonosc.Client, store referenceStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[MeasureMixInput, MeasureMixOutput]{
+func newAbletonMeasureMix(client *live.Client, store ReferenceStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[MeasureMixInput, MeasureMixOutput]{
 		Name:        "ableton_measure_mix",
 		Description: "Ableton Live: record what Live is putting out (Resampling onto a muted 'Measure' audio track) and measure it — integrated LUFS, true peak, crest, 9-band spectrum, per-band stereo width — optionally against saved reference profiles and per track group. Runs in real time: `bars` bars (bar to bar, so up to one bar of waiting first), plus one more pass per group. It creates the Measure track if missing, leaves the audio files in the Live project's recordings folder, and deletes its own clips unless keep_recording is set. For the length of a pass it disarms any other armed track, selects an unused scene row (adding an empty scene at the end if there is none) and removes the stop buttons on its own track's other rows (Session Record would otherwise record on those tracks too, and a launched scene would stop the take); arming, selection and stop buttons are put back afterwards. Use when the listener asks to measure the mix, or to check a mix change against the references; not for a level check of one track (ableton_get_track_meter). It reports differences and never moves a fader or an EQ.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input MeasureMixInput) (MeasureMixOutput, error) {
-			return measureMixTool(client, measureDeps{
+			return measureMixTool(ctx, client, measureDeps{
 				record: recordDeps{
 					sleep: time.Sleep,
 					fileSize: func(path string) (int64, error) {
@@ -85,7 +85,7 @@ func NewAbletonMeasureMix(client *abletonosc.Client, store referenceStore) mcpse
 	})
 }
 
-func measureMixTool(c recordClient, deps measureDeps, input MeasureMixInput) (MeasureMixOutput, error) {
+func measureMixTool(ctx context.Context, c *live.Client, deps measureDeps, input MeasureMixInput) (MeasureMixOutput, error) {
 	bars := input.Bars
 	if bars == 0 {
 		bars = measureDefaultBars
@@ -116,14 +116,14 @@ func measureMixTool(c recordClient, deps measureDeps, input MeasureMixInput) (Me
 	}
 	// Nor should a window the analysis will refuse: at fast tempos, or in 2/4, a
 	// bar or two can be shorter than the second it needs.
-	if err := checkMeasureWindow(c, bars); err != nil {
+	if err := checkMeasureWindow(ctx, c, bars); err != nil {
 		return MeasureMixOutput{}, err
 	}
 
 	started := time.Now()
 	out := MeasureMixOutput{RecordedFiles: []string{}}
 	pass := func(sceneIndex *int) (audioanalyze.MixProfile, error) {
-		mix, path, err := measureOnePass(c, deps, sceneIndex, bars, input.KeepRecording)
+		mix, path, err := measureOnePass(ctx, c, deps, sceneIndex, bars, input.KeepRecording)
 		if path != "" {
 			out.RecordedFiles = append(out.RecordedFiles, path)
 		}
@@ -137,7 +137,7 @@ func measureMixTool(c recordClient, deps measureDeps, input MeasureMixInput) (Me
 	out.Mix = mix
 
 	if len(input.Groups) > 0 {
-		groups, err := measureGroups(c, input, pass)
+		groups, err := measureGroups(ctx, c, input, pass)
 		if err != nil {
 			return MeasureMixOutput{}, err
 		}
@@ -158,12 +158,12 @@ func measureMixTool(c recordClient, deps measureDeps, input MeasureMixInput) (Me
 
 // checkMeasureWindow refuses, before anything is recorded, a number of bars that
 // is too short to analyze at the current tempo and time signature.
-func checkMeasureWindow(c recordClient, bars int) error {
-	tempo, err := queryAuditionTempo(c)
+func checkMeasureWindow(ctx context.Context, c *live.Client, bars int) error {
+	tempo, err := queryAuditionTempo(ctx, c)
 	if err != nil {
 		return err
 	}
-	beatsPerBar, err := queryAuditionBeatsPerBar(c)
+	beatsPerBar, err := queryAuditionBeatsPerBar(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -180,15 +180,16 @@ func checkMeasureWindow(c recordClient, bars int) error {
 
 // measureOnePass records one window, measures it, and deletes the clip again
 // (unless asked to keep it) whether or not the measurement worked.
-func measureOnePass(c recordClient, deps measureDeps, sceneIndex *int, bars int, keep bool) (audioanalyze.MixProfile, string, error) {
-	take, err := recordResampledPass(c, deps.record, recordPlan{
+func measureOnePass(ctx context.Context, c *live.Client, deps measureDeps, sceneIndex *int, bars int, keep bool) (audioanalyze.MixProfile, string, error) {
+	take, err := recordResampledPass(ctx, c, deps.record, recordPlan{
 		TrackName: measureTrackName,
 		Spans:     []recordSpan{{SceneIndex: sceneIndex, Bars: bars}},
 	})
 	if !keep {
 		defer func() {
+			cleanupCtx := context.WithoutCancel(ctx)
 			for _, slot := range take.Slots {
-				_ = c.Send("/live/clip_slot/delete_clip", int32(take.TrackIndex), int32(slot))
+				_ = c.DeleteClip(cleanupCtx, take.TrackIndex, slot)
 			}
 		}()
 	}
@@ -224,26 +225,16 @@ func measureOnePass(c recordClient, deps measureDeps, sceneIndex *int, bars int,
 
 // measureGroups solos each group in turn and measures it, then puts every solo
 // switch back the way the listener had it.
-func measureGroups(c recordClient, input MeasureMixInput, pass func(*int) (audioanalyze.MixProfile, error)) ([]MeasuredGroup, error) {
-	res, err := c.Query("/live/song/get/track_data", int32(0), int32(-1), "track.solo")
+func measureGroups(ctx context.Context, c *live.Client, input MeasureMixInput, pass func(*int) (audioanalyze.MixProfile, error)) ([]MeasuredGroup, error) {
+	original, err := c.AllTrackSoloStates(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read solo states: %w", err)
 	}
-	original := make([]bool, len(res))
-	for i, v := range res {
-		if original[i], err = asBoolish(v); err != nil {
-			return nil, err
-		}
-	}
 	current := append([]bool{}, original...)
-	setSolo := func(want func(track int) bool) error {
+	setSolo := func(callCtx context.Context, want func(track int) bool) error {
 		for track := range current {
 			if w := want(track); w != current[track] {
-				value := int32(0)
-				if w {
-					value = 1
-				}
-				if err := c.Send("/live/track/set/solo", int32(track), value); err != nil {
+				if err := c.SetTrackSolo(callCtx, track, w); err != nil {
 					return err
 				}
 				current[track] = w
@@ -251,7 +242,7 @@ func measureGroups(c recordClient, input MeasureMixInput, pass func(*int) (audio
 		}
 		return nil
 	}
-	defer func() { _ = setSolo(func(track int) bool { return original[track] }) }()
+	defer func() { _ = setSolo(context.WithoutCancel(ctx), func(track int) bool { return original[track] }) }()
 
 	groups := make([]MeasuredGroup, 0, len(input.Groups))
 	for _, g := range input.Groups {
@@ -262,7 +253,7 @@ func measureGroups(c recordClient, input MeasureMixInput, pass func(*int) (audio
 			}
 			members[t] = true
 		}
-		if err := setSolo(func(track int) bool { return members[track] }); err != nil {
+		if err := setSolo(ctx, func(track int) bool { return members[track] }); err != nil {
 			return nil, err
 		}
 		mix, err := pass(input.SceneIndex)

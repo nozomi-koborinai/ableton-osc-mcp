@@ -1,52 +1,57 @@
 package tools
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
 type diagnoseQuerierStub struct {
 	results map[string]struct {
-		values []interface{}
+		values []any
 		err    error
 	}
 }
 
-func (s diagnoseQuerierStub) Query(address string, _ ...interface{}) ([]interface{}, error) {
+func (s diagnoseQuerierStub) Send(_ context.Context, _ string, _ ...any) error {
+	return nil
+}
+
+func (s diagnoseQuerierStub) Query(_ context.Context, address string, _ ...any) ([]any, error) {
 	result, ok := s.results[address]
 	if !ok {
 		// Unknown address → simulate missing handler (no response).
-		return nil, errors.New("no response received to query: " + address)
+		return nil, fmt.Errorf("%w: %s", osc.ErrQueryTimeout, address)
 	}
 	return result.values, result.err
 }
 
 func readyDiagnoseStub() diagnoseQuerierStub {
-	missingArgs := []interface{}{"error", "missing_args"}
+	missingArgs := []any{"error", "missing_args"}
 	return diagnoseQuerierStub{results: map[string]struct {
-		values []interface{}
+		values []any
 		err    error
 	}{
-		"/live/test": {values: []interface{}{"ok"}},
-		"/live/browser/list_folder": {values: []interface{}{
+		"/live/test": {values: []any{"ok"}},
+		"/live/browser/list_folder": {values: []any{
 			"roots",
 			"Drums|loadable=False|folder=True",
 			"Instruments|loadable=False|folder=True",
 		}},
-		"/live/master/get/volume":                        {values: []interface{}{float32(0.85)}},
-		"/live/application/get/version":                  {values: []interface{}{int32(11), int32(0)}},
+		"/live/master/get/volume":                        {values: []any{float32(0.85)}},
+		"/live/application/get/version":                  {values: []any{int32(11), int32(0)}},
 		"/live/clip_slot/create_audio_clip":              {values: missingArgs},
 		"/live/device/get/parameters/value_string":       {values: missingArgs},
 		"/live/device/set/parameter/string":              {values: missingArgs},
 		"/live/device/delete":                            {values: missingArgs},
 		"/live/device/simpler/get":                       {values: missingArgs},
 		"/live/device/simpler/set/slices":                {values: missingArgs},
-		"/live/song/get/return_tracks":                   {values: []interface{}{int32(0)}},
+		"/live/song/get/return_tracks":                   {values: []any{int32(0)}},
 		"/live/device/get/available_input_routing_types": {values: missingArgs},
 		"/live/clip/envelope/get":                        {values: missingArgs},
 		"/live/track/get/volume_db":                      {values: missingArgs},
@@ -56,7 +61,7 @@ func readyDiagnoseStub() diagnoseQuerierStub {
 func TestDiagnoseAbletonReady(t *testing.T) {
 	t.Parallel()
 
-	got := diagnoseAbleton(readyDiagnoseStub(), DiagnoseSettings{
+	got := diagnoseAbleton(context.Background(), live.New(readyDiagnoseStub()), DiagnoseSettings{
 		Host:       "127.0.0.1",
 		Port:       11000,
 		ClientPort: 11001,
@@ -104,20 +109,20 @@ func TestDiagnoseAbletonReportsMissingPieces(t *testing.T) {
 	t.Parallel()
 
 	client := diagnoseQuerierStub{results: map[string]struct {
-		values []interface{}
+		values []any
 		err    error
 	}{
-		"/live/test": {values: []interface{}{"ok"}},
+		"/live/test": {values: []any{"ok"}},
 		"/live/browser/list_folder": {
-			err: errors.New("no response received to query: /live/browser/list_folder"),
+			err: fmt.Errorf("%w: /live/browser/list_folder", osc.ErrQueryTimeout),
 		},
 		"/live/master/get/volume": {
-			err: errors.New("no response received to query: /live/master/get/volume"),
+			err: fmt.Errorf("%w: /live/master/get/volume", osc.ErrQueryTimeout),
 		},
-		"/live/application/get/version": {values: []interface{}{int32(11), int32(0)}},
+		"/live/application/get/version": {values: []any{int32(11), int32(0)}},
 	}}
 
-	got := diagnoseAbleton(client, DiagnoseSettings{
+	got := diagnoseAbleton(context.Background(), live.New(client), DiagnoseSettings{
 		Host:       "127.0.0.1",
 		Port:       11000,
 		ClientPort: 11001,
@@ -150,19 +155,19 @@ func TestDiagnoseAbletonConnectionFailure(t *testing.T) {
 	t.Parallel()
 
 	client := diagnoseQuerierStub{results: map[string]struct {
-		values []interface{}
+		values []any
 		err    error
 	}{
-		"/live/test": {err: errors.New("no response received to query: /live/test")},
+		"/live/test": {err: fmt.Errorf("%w: /live/test", osc.ErrQueryTimeout)},
 		"/live/browser/list_folder": {
-			err: errors.New("no response received to query: /live/browser/list_folder"),
+			err: fmt.Errorf("%w: /live/browser/list_folder", osc.ErrQueryTimeout),
 		},
 		"/live/master/get/volume": {
-			err: errors.New("no response received to query: /live/master/get/volume"),
+			err: fmt.Errorf("%w: /live/master/get/volume", osc.ErrQueryTimeout),
 		},
 	}}
 
-	got := diagnoseAbleton(client, DiagnoseSettings{
+	got := diagnoseAbleton(context.Background(), live.New(client), DiagnoseSettings{
 		Host:       "127.0.0.1",
 		Port:       11000,
 		ClientPort: 11001,
@@ -182,11 +187,11 @@ func TestDiagnoseCreateAudioClipOnLive12(t *testing.T) {
 	t.Parallel()
 	stub := readyDiagnoseStub()
 	stub.results["/live/application/get/version"] = struct {
-		values []interface{}
+		values []any
 		err    error
-	}{values: []interface{}{int32(12), int32(1)}}
+	}{values: []any{int32(12), int32(1)}}
 
-	got := diagnoseAbleton(stub, DiagnoseSettings{Timeout: 500 * time.Millisecond})
+	got := diagnoseAbleton(context.Background(), live.New(stub), DiagnoseSettings{Timeout: 500 * time.Millisecond})
 	for _, c := range got.Capabilities {
 		if c.Name == "create_audio_clip" && !c.OK {
 			t.Fatalf("create_audio_clip should be ok on Live 12: %+v", c)
@@ -194,18 +199,22 @@ func TestDiagnoseCreateAudioClipOnLive12(t *testing.T) {
 	}
 }
 
-// busyReplyPortQuerier fails every query the way abletonosc.Client does while
+// busyReplyPortQuerier fails every query the way osc.Client does while
 // another process holds the reply port.
 type busyReplyPortQuerier struct{}
 
-func (busyReplyPortQuerier) Query(string, ...interface{}) ([]interface{}, error) {
-	return nil, fmt.Errorf("%w: UDP 127.0.0.1:11001 is held by another process", abletonosc.ErrReplyPortInUse)
+func (busyReplyPortQuerier) Send(context.Context, string, ...any) error {
+	return nil
+}
+
+func (busyReplyPortQuerier) Query(context.Context, string, ...any) ([]any, error) {
+	return nil, fmt.Errorf("%w: UDP 127.0.0.1:11001 is held by another process", osc.ErrReplyPortInUse)
 }
 
 func TestDiagnoseBusyReplyPortDoesNotBlameLiveOrPatches(t *testing.T) {
 	t.Parallel()
 
-	got := diagnoseAbleton(busyReplyPortQuerier{}, DiagnoseSettings{
+	got := diagnoseAbleton(context.Background(), live.New(busyReplyPortQuerier{}), DiagnoseSettings{
 		Host:       "127.0.0.1",
 		Port:       11000,
 		ClientPort: 11001,
@@ -248,14 +257,14 @@ func TestDiagnoseReportsTheDBMixerCapability(t *testing.T) {
 	}
 	settings := DiagnoseSettings{Host: "127.0.0.1", Port: 11000, ClientPort: 11001, Timeout: 500 * time.Millisecond}
 
-	ready := find(diagnoseAbleton(readyDiagnoseStub(), settings))
+	ready := find(diagnoseAbleton(context.Background(), live.New(readyDiagnoseStub()), settings))
 	if ready == nil || !ready.OK {
 		t.Fatalf("mixer_db with the handlers installed = %+v, want ok", ready)
 	}
 
 	old := readyDiagnoseStub()
 	delete(old.results, "/live/track/get/volume_db")
-	missing := find(diagnoseAbleton(old, settings))
+	missing := find(diagnoseAbleton(context.Background(), live.New(old), settings))
 	if missing == nil || missing.OK || !strings.Contains(missing.NextStep, "master.py") {
 		t.Fatalf("mixer_db on an old patch = %+v, want not ok with a next step naming both patch files", missing)
 	}

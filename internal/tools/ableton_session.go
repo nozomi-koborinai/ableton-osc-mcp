@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -20,63 +20,34 @@ type SessionSnapshotOutput struct {
 	Tracks    []SessionTrack `json:"tracks"`
 }
 
-type sessionQuerier interface {
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-func NewAbletonGetSessionSnapshot(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, SessionSnapshotOutput]{
+func newAbletonGetSessionSnapshot(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, SessionSnapshotOutput]{
 		Name:        "ableton_get_session_snapshot",
 		Description: "Ableton Live: get tempo, playback state, scenes, and indexed track names. Use when you need track or scene indices you do not already have; a request that names its own target does not need this first.",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ EmptyInput) (SessionSnapshotOutput, error) {
-			return getSessionSnapshot(client)
+			return getSessionSnapshot(ctx, client)
 		},
 	})
 }
 
-func getSessionSnapshot(client sessionQuerier) (SessionSnapshotOutput, error) {
-	tempoRes, err := client.Query("/live/song/get/tempo")
+func getSessionSnapshot(ctx context.Context, client *live.Client) (SessionSnapshotOutput, error) {
+	tempo, err := client.Tempo(ctx)
 	if err != nil {
 		return SessionSnapshotOutput{}, fmt.Errorf("get tempo: %w", err)
 	}
-	if err := ensureResponseLen(tempoRes, 1); err != nil {
-		return SessionSnapshotOutput{}, fmt.Errorf("get tempo: %w", err)
-	}
-	tempo, err := abletonosc.AsFloat64(tempoRes[0])
-	if err != nil {
-		return SessionSnapshotOutput{}, fmt.Errorf("get tempo: %w", err)
-	}
-
-	playingRes, err := client.Query("/live/song/get/is_playing")
+	isPlaying, err := client.IsPlaying(ctx)
 	if err != nil {
 		return SessionSnapshotOutput{}, fmt.Errorf("get playback state: %w", err)
 	}
-	if err := ensureResponseLen(playingRes, 1); err != nil {
-		return SessionSnapshotOutput{}, fmt.Errorf("get playback state: %w", err)
-	}
-	isPlaying, err := abletonosc.AsBool(playingRes[0])
-	if err != nil {
-		return SessionSnapshotOutput{}, fmt.Errorf("get playback state: %w", err)
-	}
-
-	scenesRes, err := client.Query("/live/song/get/num_scenes")
+	numScenes, err := client.NumScenes(ctx)
 	if err != nil {
 		return SessionSnapshotOutput{}, fmt.Errorf("get scene count: %w", err)
 	}
-	if err := ensureResponseLen(scenesRes, 1); err != nil {
-		return SessionSnapshotOutput{}, fmt.Errorf("get scene count: %w", err)
-	}
-	numScenes, err := abletonosc.AsInt(scenesRes[0])
-	if err != nil {
-		return SessionSnapshotOutput{}, fmt.Errorf("get scene count: %w", err)
-	}
-
-	trackNamesRes, err := client.Query("/live/song/get/track_names")
+	trackNames, err := client.TrackNames(ctx)
 	if err != nil {
 		return SessionSnapshotOutput{}, fmt.Errorf("get track names: %w", err)
 	}
-	trackNames := toStringSlice(trackNamesRes)
 	tracks := make([]SessionTrack, 0, len(trackNames))
 	for index, name := range trackNames {
 		tracks = append(tracks, SessionTrack{Index: index, Name: name})

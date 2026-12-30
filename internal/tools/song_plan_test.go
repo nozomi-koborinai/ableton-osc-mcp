@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestValidateSongSections(t *testing.T) {
@@ -42,9 +45,10 @@ func TestValidateSongSections(t *testing.T) {
 func TestResolveSongSectionsNamesThemAfterTheirScenes(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.sceneNames = []string{"Hook", "", "Intro"}
-	got, err := resolveSongSections(live, []SongSection{{SceneIndex: 2, Bars: 4}, {SceneIndex: 0, Bars: 8, Name: "Hook 1"}, {SceneIndex: 1, Bars: 2}})
+	f := newFakeRecorder()
+	f.sceneNames = []string{"Hook", "", "Intro"}
+	c := live.New(f)
+	got, err := resolveSongSections(context.Background(), c, []SongSection{{SceneIndex: 2, Bars: 4}, {SceneIndex: 0, Bars: 8, Name: "Hook 1"}, {SceneIndex: 1, Bars: 2}})
 	if err != nil {
 		t.Fatalf("resolveSongSections() error = %v", err)
 	}
@@ -52,7 +56,7 @@ func TestResolveSongSectionsNamesThemAfterTheirScenes(t *testing.T) {
 		t.Errorf("names = %q %q %q; want the scene's name, the given name, and a numbered fallback", got[0].Name, got[1].Name, got[2].Name)
 	}
 
-	_, err = resolveSongSections(live, []SongSection{{SceneIndex: 7, Bars: 4}})
+	_, err = resolveSongSections(context.Background(), c, []SongSection{{SceneIndex: 7, Bars: 4}})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "song_target_missing" {
 		t.Errorf("scene 7 of 3: error = %v, want song_target_missing", err)

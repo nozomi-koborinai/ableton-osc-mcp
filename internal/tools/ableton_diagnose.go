@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
 type DiagnoseSettings struct {
@@ -57,22 +57,18 @@ type DiagnoseOutput struct {
 	Recommendations []string             `json:"recommendations"`
 }
 
-type diagnoseQuerier interface {
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-func NewAbletonDiagnose(client *abletonosc.Client, settings DiagnoseSettings) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, DiagnoseOutput]{
+func newAbletonDiagnose(client *live.Client, settings DiagnoseSettings) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, DiagnoseOutput]{
 		Name:        "ableton_diagnose",
 		Description: "Ableton Live: diagnose AbletonOSC connection, browser/master patches, Live version, and feature capabilities (e.g. create_audio_clip needs Live 12.0.5+)",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, _ EmptyInput) (DiagnoseOutput, error) {
-			return diagnoseAbleton(client, settings), nil
+			return diagnoseAbleton(ctx, client, settings), nil
 		},
 	})
 }
 
-func diagnoseAbleton(client diagnoseQuerier, settings DiagnoseSettings) DiagnoseOutput {
+func diagnoseAbleton(ctx context.Context, client *live.Client, settings DiagnoseSettings) DiagnoseOutput {
 	timeout := settings.Timeout
 	if timeout <= 0 {
 		timeout = 500 * time.Millisecond
@@ -90,10 +86,10 @@ func diagnoseAbleton(client diagnoseQuerier, settings DiagnoseSettings) Diagnose
 		Recommendations: []string{},
 	}
 
-	oscCheck, oscErr := probeAbletonOSC(client)
-	out.Checks = append(out.Checks, oscCheck)
-	out.Connected = oscCheck.OK
-	if errors.Is(oscErr, abletonosc.ErrReplyPortInUse) {
+	oscProbe, oscErr := client.ProbeAbletonOSC(ctx)
+	out.Checks = append(out.Checks, DiagnoseCheck{Name: "ableton_osc", OK: oscProbe.OK, Detail: oscProbe.Detail})
+	out.Connected = oscProbe.OK
+	if errors.Is(oscErr, osc.ErrReplyPortInUse) {
 		// Replies cannot arrive, so nothing below could tell a missing patch
 		// from a busy port. Stop here rather than advise reinstalling things.
 		out.ReplyPortBusy = true
@@ -104,151 +100,34 @@ func diagnoseAbleton(client diagnoseQuerier, settings DiagnoseSettings) Diagnose
 		return out
 	}
 
-	browserCheck := probeBrowserPatch(client)
-	out.Checks = append(out.Checks, browserCheck)
-	out.BrowserPatch = browserCheck.OK
+	browserProbe := client.ProbeBrowserPatch(ctx)
+	out.Checks = append(out.Checks, DiagnoseCheck{Name: "browser_patch", OK: browserProbe.OK, Detail: browserProbe.Detail})
+	out.BrowserPatch = browserProbe.OK
 
-	masterCheck := probeMasterPatch(client)
-	out.Checks = append(out.Checks, masterCheck)
-	out.MasterPatch = masterCheck.OK
+	masterProbe := client.ProbeMasterPatch(ctx)
+	out.Checks = append(out.Checks, DiagnoseCheck{Name: "master_patch", OK: masterProbe.OK, Detail: masterProbe.Detail})
+	out.MasterPatch = masterProbe.OK
 
 	if out.Connected {
-		if ver, check := probeLiveVersion(client); ver != nil {
-			out.LiveVersion = ver
-			out.Checks = append(out.Checks, check)
-		} else {
-			out.Checks = append(out.Checks, check)
+		ver, verProbe := client.LiveVersion(ctx)
+		if ver != nil {
+			out.LiveVersion = &LiveVersionInfo{Major: ver.Major, Minor: ver.Minor, Label: ver.Label}
 		}
+		out.Checks = append(out.Checks, DiagnoseCheck{Name: "live_version", OK: verProbe.OK, Detail: verProbe.Detail})
 	}
 
-	out.Capabilities = probeCapabilities(client, out)
+	out.Capabilities = probeCapabilities(ctx, client, out)
 	out.Ready = out.Connected && out.BrowserPatch && out.MasterPatch
 	out.Recommendations = buildDiagnoseRecommendations(out)
 	return out
 }
 
-func probeAbletonOSC(client diagnoseQuerier) (DiagnoseCheck, error) {
-	res, err := client.Query("/live/test")
-	if err != nil {
-		return DiagnoseCheck{
-			Name:   "ableton_osc",
-			OK:     false,
-			Detail: formatProbeError(err),
-		}, err
-	}
-	detail := "ok"
-	if len(res) > 0 {
-		detail = fmt.Sprint(res[0])
-	}
-	return DiagnoseCheck{Name: "ableton_osc", OK: true, Detail: detail}, nil
-}
-
-func probeBrowserPatch(client diagnoseQuerier) DiagnoseCheck {
-	res, err := client.Query("/live/browser/list_folder")
-	if err != nil {
-		return DiagnoseCheck{
-			Name:   "browser_patch",
-			OK:     false,
-			Detail: formatProbeError(err),
-		}
-	}
-	if len(res) == 0 {
-		return DiagnoseCheck{
-			Name:   "browser_patch",
-			OK:     false,
-			Detail: "empty reply from /live/browser/list_folder",
-		}
-	}
-	if fmt.Sprint(res[0]) != "roots" {
-		return DiagnoseCheck{
-			Name:   "browser_patch",
-			OK:     false,
-			Detail: fmt.Sprintf("unexpected reply: %v", res),
-		}
-	}
-	return DiagnoseCheck{
-		Name:   "browser_patch",
-		OK:     true,
-		Detail: fmt.Sprintf("roots=%d", len(res)-1),
-	}
-}
-
-func probeMasterPatch(client diagnoseQuerier) DiagnoseCheck {
-	res, err := client.Query("/live/master/get/volume")
-	if err != nil {
-		return DiagnoseCheck{
-			Name:   "master_patch",
-			OK:     false,
-			Detail: formatProbeError(err),
-		}
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return DiagnoseCheck{
-			Name:   "master_patch",
-			OK:     false,
-			Detail: err.Error(),
-		}
-	}
-	volume, err := abletonosc.AsFloat64(res[0])
-	if err != nil {
-		return DiagnoseCheck{
-			Name:   "master_patch",
-			OK:     false,
-			Detail: err.Error(),
-		}
-	}
-	return DiagnoseCheck{
-		Name:   "master_patch",
-		OK:     true,
-		Detail: fmt.Sprintf("volume=%.3f", volume),
-	}
-}
-
-func probeLiveVersion(client diagnoseQuerier) (*LiveVersionInfo, DiagnoseCheck) {
-	res, err := client.Query("/live/application/get/version")
-	if err != nil {
-		return nil, DiagnoseCheck{
-			Name:   "live_version",
-			OK:     false,
-			Detail: formatProbeError(err),
-		}
-	}
-	if err := ensureResponseLen(res, 2); err != nil {
-		return nil, DiagnoseCheck{Name: "live_version", OK: false, Detail: err.Error()}
-	}
-	major, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return nil, DiagnoseCheck{Name: "live_version", OK: false, Detail: err.Error()}
-	}
-	minor, err := abletonosc.AsInt(res[1])
-	if err != nil {
-		return nil, DiagnoseCheck{Name: "live_version", OK: false, Detail: err.Error()}
-	}
-	ver := &LiveVersionInfo{
-		Major: major,
-		Minor: minor,
-		Label: fmt.Sprintf("%d.%d", major, minor),
-	}
-	return ver, DiagnoseCheck{Name: "live_version", OK: true, Detail: ver.Label}
-}
-
-// handlerPresent treats a quick reply (including missing_args / error) as proof
-// the OSC handler is registered. Timeout/no-response means missing.
-func handlerPresent(client diagnoseQuerier, address string) bool {
-	_, err := client.Query(address)
-	if err == nil {
-		return true
-	}
-	msg := err.Error()
-	return !strings.Contains(msg, "no response received to query")
-}
-
-func probeCapabilities(client diagnoseQuerier, diag DiagnoseOutput) []CapabilityInfo {
-	caps := make([]CapabilityInfo, 0, 8)
+func probeCapabilities(ctx context.Context, client *live.Client, diag DiagnoseOutput) []CapabilityInfo {
+	caps := make([]CapabilityInfo, 0, len(live.PatchCapabilities)+2)
 
 	// create_audio_clip: handler in browser patch; Live API only on 12.0.5+.
 	// Live only reports major.minor, so we treat major>=12 as "likely".
-	createHandler := diag.BrowserPatch && handlerPresent(client, "/live/clip_slot/create_audio_clip")
+	createHandler := diag.BrowserPatch && client.HasCreateAudioClipHandler(ctx)
 	createAPI := diag.LiveVersion != nil && diag.LiveVersion.Major >= 12
 	switch {
 	case createHandler && createAPI:
@@ -277,28 +156,14 @@ func probeCapabilities(client diagnoseQuerier, diag DiagnoseOutput) []Capability
 		})
 	}
 
-	type patchCap struct {
-		name, address, next string
-	}
-	for _, p := range []patchCap{
-		{"parameter_value_string", "/live/device/get/parameters/value_string", "Install/update the browser patch (value_string handler), then restart Live."},
-		{"parameter_set_string", "/live/device/set/parameter/string", "Install/update the browser patch (set/parameter/string), then restart Live."},
-		{"delete_device_confirmed", "/live/device/delete", "Install/update the browser patch (device/delete), then restart Live."},
-		{"simpler_control", "/live/device/simpler/get", "Install/update the browser patch (simpler handlers), then restart Live."},
-		{"slice_preset_restore", "/live/device/simpler/set/slices", "Install/update the browser patch (simpler/set/slices), then restart Live."},
-		{"return_tracks_list", "/live/song/get/return_tracks", "Install/update the browser patch (return_tracks handler), then restart or hot-reload AbletonOSC."},
-		{"device_sidechain", "/live/device/get/available_input_routing_types", "Install/update the browser patch (device sidechain handlers), then restart or hot-reload AbletonOSC."},
-		{"clip_envelope", "/live/clip/envelope/get", "Install/update the browser patch (clip envelope handlers), then restart or hot-reload AbletonOSC."},
-		{"arrangement_clips", "/live/track/get/arrangement_clips", "Copy remote-script/abletonosc/browser.py into AbletonOSC again (Arrangement handlers), then restart or hot-reload AbletonOSC."},
-		{"mixer_db", "/live/track/get/volume_db", "Copy remote-script/abletonosc/browser.py and master.py into AbletonOSC again (dB mixer handlers), then restart or hot-reload AbletonOSC."},
-	} {
-		ok := diag.BrowserPatch && handlerPresent(client, p.address)
-		info := CapabilityInfo{Name: p.name, OK: ok}
+	for _, p := range live.PatchCapabilities {
+		ok := diag.BrowserPatch && client.HandlerPresent(ctx, p.Address)
+		info := CapabilityInfo{Name: p.Name, OK: ok}
 		if ok {
 			info.Detail = "handler present"
 		} else {
 			info.Detail = "handler missing or patch not loaded"
-			info.NextStep = p.next
+			info.NextStep = p.NextStep
 		}
 		caps = append(caps, info)
 	}
@@ -312,14 +177,6 @@ func probeCapabilities(client diagnoseQuerier, diag DiagnoseOutput) []Capability
 	})
 
 	return caps
-}
-
-func formatProbeError(err error) string {
-	msg := err.Error()
-	if strings.Contains(msg, "no response received to query") {
-		return "no response (timeout or endpoint missing)"
-	}
-	return msg
 }
 
 func buildDiagnoseRecommendations(out DiagnoseOutput) []string {

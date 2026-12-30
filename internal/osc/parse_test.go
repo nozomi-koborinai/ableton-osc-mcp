@@ -1,4 +1,4 @@
-package abletonosc
+package osc
 
 import (
 	"testing"
@@ -8,7 +8,7 @@ func TestParseArg(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
-		want  interface{}
+		want  any
 	}{
 		{"empty", "", ""},
 		{"whitespace_only", "   ", ""},

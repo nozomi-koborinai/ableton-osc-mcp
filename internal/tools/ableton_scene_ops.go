@@ -6,22 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
-
-type sceneOpsClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-func querySceneNames(client oscQuerier) ([]string, error) {
-	res, err := client.Query("/live/song/get/scenes/name")
-	if err != nil {
-		return nil, err
-	}
-	return toStringSlice(res), nil
-}
 
 type GetSceneNamesOutput struct {
 	Scenes []SceneNameEntry `json:"scenes"`
@@ -32,13 +19,13 @@ type SceneNameEntry struct {
 	Name  string `json:"name"`
 }
 
-func NewAbletonGetSceneNames(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, GetSceneNamesOutput]{
+func newAbletonGetSceneNames(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, GetSceneNamesOutput]{
 		Name:        "ableton_get_scene_names",
 		Description: "Ableton Live: list scene names with indices (Intro/Verse/Hook anchors)",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, _ struct{}) (GetSceneNamesOutput, error) {
-			names, err := querySceneNames(client)
+			names, err := client.SceneNames(ctx)
 			if err != nil {
 				return GetSceneNamesOutput{}, fmt.Errorf("get scene names: %w", err)
 			}
@@ -56,8 +43,8 @@ type SetSceneNameInput struct {
 	Name       string `json:"name" jsonschema:"New scene name (e.g. Intro, Verse, Hook)"`
 }
 
-func NewAbletonSetSceneName(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetSceneNameInput, SentOutput]{
+func newAbletonSetSceneName(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetSceneNameInput, SentOutput]{
 		Name:        "ableton_set_scene_name",
 		Description: "Ableton Live: rename a scene (e.g. Intro, Verse, Hook)",
 		Annotations: mcpserver.Idempotent(),
@@ -69,7 +56,7 @@ func NewAbletonSetSceneName(client *abletonosc.Client) mcpserver.Tool {
 			if name == "" {
 				return SentOutput{}, errors.New("name is required")
 			}
-			if err := client.Send("/live/scene/set/name", int32(input.SceneIndex), name); err != nil {
+			if err := client.SetSceneName(ctx, input.SceneIndex, name); err != nil {
 				return SentOutput{}, err
 			}
 			return SentOutput{Sent: true}, nil
@@ -86,7 +73,7 @@ type CreateNamedScenesOutput struct {
 	ScenesAfter int              `json:"scenes_after"`
 }
 
-func createNamedScenes(client sceneOpsClient, names []string) (CreateNamedScenesOutput, error) {
+func createNamedScenes(ctx context.Context, client *live.Client, names []string) (CreateNamedScenesOutput, error) {
 	cleaned := make([]string, 0, len(names))
 	for _, n := range names {
 		n = strings.TrimSpace(n)
@@ -99,24 +86,24 @@ func createNamedScenes(client sceneOpsClient, names []string) (CreateNamedScenes
 		return CreateNamedScenesOutput{}, errors.New("names is required")
 	}
 
-	before, err := queryNumScenes(client)
+	before, err := client.NumScenes(ctx)
 	if err != nil {
 		return CreateNamedScenesOutput{}, fmt.Errorf("get num scenes: %w", err)
 	}
 
 	created := make([]SceneNameEntry, 0, len(cleaned))
 	for i, name := range cleaned {
-		if err := client.Send("/live/song/create_scene", int32(-1)); err != nil {
+		if err := client.CreateScene(ctx, -1); err != nil {
 			return CreateNamedScenesOutput{}, fmt.Errorf("create scene %q: %w", name, err)
 		}
 		index := before + i
-		if err := client.Send("/live/scene/set/name", int32(index), name); err != nil {
+		if err := client.SetSceneName(ctx, index, name); err != nil {
 			return CreateNamedScenesOutput{}, fmt.Errorf("name scene %q: %w", name, err)
 		}
 		created = append(created, SceneNameEntry{Index: index, Name: name})
 	}
 
-	after, err := queryNumScenes(client)
+	after, err := client.NumScenes(ctx)
 	if err != nil {
 		return CreateNamedScenesOutput{}, fmt.Errorf("verify scenes: %w", err)
 	}
@@ -126,13 +113,13 @@ func createNamedScenes(client sceneOpsClient, names []string) (CreateNamedScenes
 	return CreateNamedScenesOutput{Created: created, ScenesAfter: after}, nil
 }
 
-func NewAbletonCreateNamedScenes(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[CreateNamedScenesInput, CreateNamedScenesOutput]{
+func newAbletonCreateNamedScenes(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[CreateNamedScenesInput, CreateNamedScenesOutput]{
 		Name:        "ableton_create_named_scenes",
 		Description: "Ableton Live: append empty named scenes (e.g. Intro, Verse, Hook) for section structure. Fill clips afterward, or use ableton_set_scene_clip_presence for subtractive arrangement from a full source scene.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input CreateNamedScenesInput) (CreateNamedScenesOutput, error) {
-			return createNamedScenes(client, input.Names)
+			return createNamedScenes(ctx, client, input.Names)
 		},
 	})
 }
@@ -156,7 +143,7 @@ type SetSceneClipPresenceOutput struct {
 	Changes    []SceneClipPresenceChange `json:"changes"`
 }
 
-func setSceneClipPresence(client sceneOpsClient, input SetSceneClipPresenceInput) (SetSceneClipPresenceOutput, error) {
+func setSceneClipPresence(ctx context.Context, client *live.Client, input SetSceneClipPresenceInput) (SetSceneClipPresenceOutput, error) {
 	if input.SceneIndex < 0 {
 		return SetSceneClipPresenceOutput{}, errors.New("scene_index must be >= 0")
 	}
@@ -175,7 +162,7 @@ func setSceneClipPresence(client sceneOpsClient, input SetSceneClipPresenceInput
 		return SetSceneClipPresenceOutput{}, err
 	}
 
-	numTracks, err := queryNumTracks(client)
+	numTracks, err := client.NumTracks(ctx)
 	if err != nil {
 		return SetSceneClipPresenceOutput{}, fmt.Errorf("get num tracks: %w", err)
 	}
@@ -200,15 +187,15 @@ func setSceneClipPresence(client sceneOpsClient, input SetSceneClipPresenceInput
 
 	for _, track := range tracks {
 		if !input.Present {
-			has, err := queryHasClip(client, track, input.SceneIndex)
+			has, err := client.SlotHasClip(ctx, track, input.SceneIndex)
 			if err != nil {
-				return SetSceneClipPresenceOutput{}, err
+				return SetSceneClipPresenceOutput{}, fmt.Errorf("has_clip track %d clip %d: %w", track, input.SceneIndex, err)
 			}
 			if !has {
 				out.Changes = append(out.Changes, SceneClipPresenceChange{TrackIndex: track, Action: "skipped_empty"})
 				continue
 			}
-			if err := client.Send("/live/clip_slot/delete_clip", int32(track), int32(input.SceneIndex)); err != nil {
+			if err := client.DeleteClip(ctx, track, input.SceneIndex); err != nil {
 				return SetSceneClipPresenceOutput{}, fmt.Errorf("delete clip track %d: %w", track, err)
 			}
 			out.Changes = append(out.Changes, SceneClipPresenceChange{TrackIndex: track, Action: "deleted"})
@@ -216,25 +203,23 @@ func setSceneClipPresence(client sceneOpsClient, input SetSceneClipPresenceInput
 		}
 
 		src := *input.SourceSceneIndex
-		srcHas, err := queryHasClip(client, track, src)
+		srcHas, err := client.SlotHasClip(ctx, track, src)
 		if err != nil {
-			return SetSceneClipPresenceOutput{}, err
+			return SetSceneClipPresenceOutput{}, fmt.Errorf("has_clip track %d clip %d: %w", track, src, err)
 		}
 		if !srcHas {
 			out.Changes = append(out.Changes, SceneClipPresenceChange{TrackIndex: track, Action: "skipped_no_source"})
 			continue
 		}
-		dstHas, err := queryHasClip(client, track, input.SceneIndex)
+		dstHas, err := client.SlotHasClip(ctx, track, input.SceneIndex)
 		if err != nil {
-			return SetSceneClipPresenceOutput{}, err
+			return SetSceneClipPresenceOutput{}, fmt.Errorf("has_clip track %d clip %d: %w", track, input.SceneIndex, err)
 		}
 		if dstHas {
 			out.Changes = append(out.Changes, SceneClipPresenceChange{TrackIndex: track, Action: "skipped_already_present"})
 			continue
 		}
-		if err := client.Send("/live/clip_slot/duplicate_clip_to",
-			int32(track), int32(src), int32(track), int32(input.SceneIndex),
-		); err != nil {
+		if err := client.DuplicateClipTo(ctx, track, src, track, input.SceneIndex); err != nil {
 			return SetSceneClipPresenceOutput{}, fmt.Errorf("restore clip track %d: %w", track, err)
 		}
 		out.Changes = append(out.Changes, SceneClipPresenceChange{TrackIndex: track, Action: "restored"})
@@ -242,24 +227,13 @@ func setSceneClipPresence(client sceneOpsClient, input SetSceneClipPresenceInput
 	return out, nil
 }
 
-func queryHasClip(client oscQuerier, track, clip int) (bool, error) {
-	res, err := client.Query("/live/clip_slot/get/has_clip", int32(track), int32(clip))
-	if err != nil {
-		return false, fmt.Errorf("has_clip track %d clip %d: %w", track, clip, err)
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, err
-	}
-	return abletonosc.AsBool(res[2])
-}
-
-func NewAbletonSetSceneClipPresence(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetSceneClipPresenceInput, SetSceneClipPresenceOutput]{
+func newAbletonSetSceneClipPresence(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetSceneClipPresenceInput, SetSceneClipPresenceOutput]{
 		Name:        "ableton_set_scene_clip_presence",
 		Description: "Ableton Live: subtractive arrangement helper — hide (delete) or restore clips on a scene row. present=false clears the scene; present=true copies from source_scene_index into empty slots. Use track_indices to affect a subset of tracks.",
 		Annotations: mcpserver.DestructiveIdempotent(),
 		Handler: func(ctx context.Context, input SetSceneClipPresenceInput) (SetSceneClipPresenceOutput, error) {
-			return setSceneClipPresence(client, input)
+			return setSceneClipPresence(ctx, client, input)
 		},
 	})
 }

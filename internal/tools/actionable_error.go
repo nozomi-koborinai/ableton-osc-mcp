@@ -14,6 +14,15 @@ type ActionableError struct {
 	Code     string // stable machine-readable code, e.g. "unsupported_live_version"
 	Message  string // what failed
 	NextStep string // one concrete action a human (or agent) should take next
+	Err      error  // optional underlying cause for errors.Is / errors.As
+}
+
+// Unwrap returns the underlying error wrapped by this ActionableError, if any.
+func (e *ActionableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 // ErrorPayload exposes ActionableError's structured fields to mcpserver so
@@ -51,7 +60,7 @@ func actionable(code, message, next string) error {
 }
 
 // wrapActionable upgrades a plain error with a code and next step when the
-// underlying error is not already actionable.
+// underlying error is not already actionable, preserving err for Unwrap.
 func wrapActionable(err error, code, next string) error {
 	if err == nil {
 		return nil
@@ -60,7 +69,7 @@ func wrapActionable(err error, code, next string) error {
 	if errors.As(err, &ae) {
 		return err
 	}
-	return &ActionableError{Code: code, Message: err.Error(), NextStep: next}
+	return &ActionableError{Code: code, Message: err.Error(), NextStep: next, Err: err}
 }
 
 // requireConfirm returns a preview-style actionable error when confirm is false.

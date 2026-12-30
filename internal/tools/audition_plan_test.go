@@ -13,7 +13,22 @@ func describeCommands(cmds []auditionCommand) []string {
 		if c.quantized {
 			when = "ahead"
 		}
-		out = append(out, fmt.Sprintf("%s %v (%s)", c.address, c.args, when))
+		var desc string
+		switch c.kind {
+		case auditionCmdStopTrack:
+			desc = fmt.Sprintf("stop_track [%d]", c.trackIndex)
+		case auditionCmdFireClip:
+			desc = fmt.Sprintf("fire_clip [%d %d]", c.trackIndex, c.slotIndex)
+		case auditionCmdSetVolume:
+			desc = fmt.Sprintf("set_volume [%d %g]", c.trackIndex, c.volume)
+		case auditionCmdSetDeviceActive:
+			v := 0
+			if c.active {
+				v = 1
+			}
+			desc = fmt.Sprintf("set_device_active [%d %d %d]", c.trackIndex, c.deviceIndex, v)
+		}
+		out = append(out, fmt.Sprintf("%s (%s)", desc, when))
 	}
 	return out
 }
@@ -57,26 +72,26 @@ func TestCommandsBetweenSendsOnlyWhatDiffers(t *testing.T) {
 
 	// X -> B: one clip and one fader.
 	if got, want := describeCommands(commandsBetween(base, b)), []string{
-		"/live/clip_slot/fire [2 1] (ahead)",
-		"/live/track/set/volume [3 0.6] (just before the line)",
+		"fire_clip [2 1] (ahead)",
+		"set_volume [3 0.6] (just before the line)",
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("X -> B = %v, want %v", got, want)
 	}
 
 	// B -> C: B's clip and fader go back to the baseline, C's own changes come in.
 	if got, want := describeCommands(commandsBetween(b, c)), []string{
-		"/live/clip_slot/fire [2 0] (ahead)",
-		"/live/clip_slot/fire [5 2] (ahead)",
-		"/live/track/set/volume [3 0.85] (just before the line)",
-		"/live/device/set/parameter/value [3 1 0 0] (just before the line)",
+		"fire_clip [2 0] (ahead)",
+		"fire_clip [5 2] (ahead)",
+		"set_volume [3 0.85] (just before the line)",
+		"set_device_active [3 1 0] (just before the line)",
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("B -> C = %v, want %v", got, want)
 	}
 
 	// C -> X: track 5 was silent before the audition, so it is stopped rather than fired.
 	if got, want := describeCommands(commandsBetween(c, base)), []string{
-		"/live/track/stop_all_clips [5] (ahead)",
-		"/live/device/set/parameter/value [3 1 0 1] (just before the line)",
+		"stop_track [5] (ahead)",
+		"set_device_active [3 1 1] (just before the line)",
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("C -> X = %v, want %v", got, want)
 	}

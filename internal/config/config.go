@@ -19,6 +19,7 @@ const (
 type Config struct {
 	AbletonHost           string
 	AbletonPort           int
+	AbletonClientHost     string // optional; empty auto-selects loopback vs 0.0.0.0 from AbletonHost
 	AbletonClientPort     int
 	Timeout               time.Duration
 	TasteProfilePath      string
@@ -35,6 +36,7 @@ func Load() Config {
 	return Config{
 		AbletonHost:           host,
 		AbletonPort:           envInt("ABLETON_OSC_PORT", defaultAbletonPort),
+		AbletonClientHost:     strings.TrimSpace(os.Getenv("ABLETON_OSC_CLIENT_HOST")),
 		AbletonClientPort:     envInt("ABLETON_OSC_CLIENT_PORT", defaultAbletonClientPort),
 		Timeout:               envDurationMs("ABLETON_OSC_TIMEOUT_MS", defaultTimeoutMs),
 		TasteProfilePath:      envString("ABLETON_OSC_TASTE_PROFILE_PATH", defaultTasteProfilePath()),

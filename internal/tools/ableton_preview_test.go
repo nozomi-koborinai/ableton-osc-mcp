@@ -1,8 +1,12 @@
 package tools
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type previewFakeClient struct {
@@ -13,25 +17,29 @@ type previewFakeClient struct {
 	numTracks int
 }
 
-func (f *previewFakeClient) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (f *previewFakeClient) Send(_ context.Context, _ string, _ ...any) error {
+	return nil
+}
+
+func (f *previewFakeClient) Query(_ context.Context, address string, args ...any) ([]any, error) {
 	switch address {
 	case "/live/track/get/name":
-		return []interface{}{args[0], f.trackName}, nil
+		return []any{args[0], f.trackName}, nil
 	case "/live/track/get/devices/name":
-		out := []interface{}{args[0]}
+		out := []any{args[0]}
 		for _, d := range f.devices {
 			out = append(out, d)
 		}
 		return out, nil
 	case "/live/song/get/num_tracks":
-		return []interface{}{int32(f.numTracks)}, nil
+		return []any{int32(f.numTracks)}, nil
 	case "/live/clip_slot/get/has_clip":
-		return []interface{}{args[0], args[1], f.hasClip}, nil
+		return []any{args[0], args[1], f.hasClip}, nil
 	case "/live/clip/get/name":
-		return []interface{}{args[0], args[1], f.clipName}, nil
+		return []any{args[0], args[1], f.clipName}, nil
 	case "/live/clip/get/notes":
 		// track, clip, + 2 notes × 5 fields
-		return []interface{}{args[0], args[1],
+		return []any{args[0], args[1],
 			int32(60), float32(0), float32(0.5), int32(100), false,
 			int32(62), float32(1), float32(0.5), int32(90), false,
 		}, nil
@@ -40,9 +48,9 @@ func (f *previewFakeClient) Query(address string, args ...interface{}) ([]interf
 }
 
 func TestPreviewDeleteTrack(t *testing.T) {
-	c := &previewFakeClient{trackName: "Drums", devices: []string{"Kit", "EQ"}, numTracks: 4}
+	c := live.New(&previewFakeClient{trackName: "Drums", devices: []string{"Kit", "EQ"}, numTracks: 4})
 	idx := 0
-	out, err := previewDestructive(c, PreviewDestructiveInput{Action: "delete_track", TrackIndex: &idx})
+	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{Action: "delete_track", TrackIndex: &idx})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,9 +63,9 @@ func TestPreviewDeleteTrack(t *testing.T) {
 }
 
 func TestPreviewDeleteClipEmpty(t *testing.T) {
-	c := &previewFakeClient{hasClip: false}
+	c := live.New(&previewFakeClient{hasClip: false})
 	tIdx, cIdx := 0, 1
-	out, err := previewDestructive(c, PreviewDestructiveInput{
+	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{
 		Action: "delete_clip", TrackIndex: &tIdx, ClipIndex: &cIdx,
 	})
 	if err != nil {
@@ -69,9 +77,9 @@ func TestPreviewDeleteClipEmpty(t *testing.T) {
 }
 
 func TestPreviewDeleteDevice(t *testing.T) {
-	c := &previewFakeClient{devices: []string{"EQ Eight", "Reverb"}}
+	c := live.New(&previewFakeClient{devices: []string{"EQ Eight", "Reverb"}})
 	tIdx, dIdx := 0, 1
-	out, err := previewDestructive(c, PreviewDestructiveInput{
+	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{
 		Action: "delete_device", TrackIndex: &tIdx, DeviceIndex: &dIdx,
 	})
 	if err != nil {
@@ -83,9 +91,9 @@ func TestPreviewDeleteDevice(t *testing.T) {
 }
 
 func TestPreviewClearScene(t *testing.T) {
-	c := &previewFakeClient{numTracks: 2, hasClip: true, trackName: "A"}
+	c := live.New(&previewFakeClient{numTracks: 2, hasClip: true, trackName: "A"})
 	scene := 3
-	out, err := previewDestructive(c, PreviewDestructiveInput{
+	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{
 		Action: "clear_scene_clips", SceneIndex: &scene,
 	})
 	if err != nil {
@@ -97,7 +105,7 @@ func TestPreviewClearScene(t *testing.T) {
 }
 
 func TestPreviewUnknownAction(t *testing.T) {
-	_, err := previewDestructive(&previewFakeClient{}, PreviewDestructiveInput{Action: "explode"})
+	_, err := previewDestructive(context.Background(), live.New(&previewFakeClient{}), PreviewDestructiveInput{Action: "explode"})
 	if err == nil || !strings.Contains(err.Error(), "unknown_action") {
 		t.Fatalf("got %v", err)
 	}
@@ -125,5 +133,16 @@ func TestActionableErrorFormat(t *testing.T) {
 	got := err.Error()
 	if !strings.Contains(got, "no_clip:") || !strings.Contains(got, "next: Create a clip first.") {
 		t.Errorf("format = %q", got)
+	}
+}
+
+func TestActionableErrorUnwrap(t *testing.T) {
+	sentinel := errors.New("underlying cause")
+	wrapped := wrapActionable(sentinel, "query_failed", "Retry.")
+	if !errors.Is(wrapped, sentinel) {
+		t.Errorf("errors.Is(wrapActionable(sentinel), sentinel) = false, want true")
+	}
+	if wrapActionable(nil, "query_failed", "Retry.") != nil {
+		t.Errorf("wrapActionable(nil) should return nil")
 	}
 }

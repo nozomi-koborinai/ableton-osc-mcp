@@ -1,12 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 const (
@@ -15,11 +16,6 @@ const (
 	recordFileSettleWait = 150 * time.Millisecond
 	recordFileSettleMax  = 20
 )
-
-type recordClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
 
 // recordSpan is one stretch of a pass: fire a scene (or keep what is playing)
 // and let it run for Bars. A StopClips span is how a song ends: on its
@@ -73,7 +69,7 @@ type recordDeps struct {
 //     itself when it is selected. Left alone, the listener's armed tracks would
 //     get stray clips and stop playing, so they are disarmed for the pass and
 //     re-armed afterwards.
-func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take recordedTake, err error) {
+func recordResampledPass(ctx context.Context, c *live.Client, deps recordDeps, plan recordPlan) (take recordedTake, err error) {
 	if len(plan.Spans) == 0 {
 		return recordedTake{}, errors.New("at least one span is required")
 	}
@@ -93,17 +89,17 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 		}
 	}
 
-	tempo, err := queryAuditionTempo(c)
+	tempo, err := queryAuditionTempo(ctx, c)
 	if err != nil {
 		return recordedTake{}, err
 	}
-	beatsPerBar, err := queryAuditionBeatsPerBar(c)
+	beatsPerBar, err := queryAuditionBeatsPerBar(ctx, c)
 	if err != nil {
 		return recordedTake{}, err
 	}
 	leadBeats := barLeadBeats(tempo, beatsPerBar)
 	if plan.Spans[0].SceneIndex == nil {
-		playing, err := queryAuditionIsPlaying(c)
+		playing, err := queryAuditionIsPlaying(ctx, c)
 		if err != nil {
 			return recordedTake{}, err
 		}
@@ -115,7 +111,7 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 	}
 
 	// Refuse a scene that does not exist before anything in the set is touched.
-	numScenes, err := queryNumScenes(c)
+	numScenes, err := c.NumScenes(ctx)
 	if err != nil {
 		return recordedTake{}, err
 	}
@@ -125,17 +121,17 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 		}
 	}
 
-	trackIndex, err := ensureNamedAudioTrack(c, plan.TrackName)
+	trackIndex, err := ensureNamedAudioTrack(ctx, c, plan.TrackName, deps.sleep)
 	if err != nil {
 		return recordedTake{}, err
 	}
-	routing, err := pickResamplingRouting(c, trackIndex)
+	routing, err := pickResamplingRouting(ctx, c, trackIndex)
 	if err != nil {
 		return recordedTake{}, err
 	}
-	occupied, err := occupiedSlots(c, trackIndex)
+	occupied, err := c.TrackClipSlotHasClip(ctx, trackIndex)
 	if err != nil {
-		return recordedTake{}, err
+		return recordedTake{}, fmt.Errorf("list clip slots: %w", err)
 	}
 	// The last row that is neither launched nor taken; a new scene if there is none.
 	row := -1
@@ -146,7 +142,7 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 		}
 	}
 	if row < 0 {
-		if err := c.Send("/live/song/create_scene", int32(-1)); err != nil {
+		if err := c.CreateScene(ctx, -1); err != nil {
 			return recordedTake{}, err
 		}
 		deps.sleep(200 * time.Millisecond)
@@ -154,68 +150,72 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 		occupied = append(occupied, false)
 	}
 
-	prevQuant, err := queryClipTriggerQuantization(c)
+	prevQuant, err := queryClipTriggerQuantization(ctx, c)
 	if err != nil {
 		return recordedTake{}, err
 	}
 	prevSelected := -1
-	if res, err := c.Query("/live/view/get/selected_scene"); err == nil && len(res) > 0 {
-		if v, err := abletonosc.AsInt(res[0]); err == nil {
-			prevSelected = v
-		}
+	if v, err := c.SelectedScene(ctx); err == nil {
+		prevSelected = v
 	}
 
-	othersArmed, err := armedTracksExcept(c, trackIndex)
+	othersArmed, err := armedTracksExcept(ctx, c, trackIndex)
 	if err != nil {
 		return recordedTake{}, err
 	}
-	stopButtons, err := trackStopButtons(c, trackIndex, len(occupied))
+	stopButtons, err := c.TrackClipSlotStopButtons(ctx, trackIndex, len(occupied))
 	if err != nil {
-		return recordedTake{}, err
+		return recordedTake{}, fmt.Errorf("read stop buttons: %w", err)
 	}
 	var stopButtonsChanged []int
 
 	armed, recording := false, false
 	defer func() {
+		cleanupCtx := context.WithoutCancel(ctx)
 		if recording {
-			_ = c.Send("/live/song/set/session_record", int32(0))
-			_ = waitForRecordStatus(c, deps, 0, tempo, beatsPerBar)
+			_ = c.SetSessionRecord(cleanupCtx, false)
+			_ = waitForRecordStatus(cleanupCtx, c, deps, 0, tempo, beatsPerBar)
 		}
 		if armed {
-			_ = c.Send("/live/track/set/arm", int32(trackIndex), int32(0))
+			_ = c.SetTrackArm(cleanupCtx, trackIndex, false)
 		}
 		for _, track := range othersArmed {
-			_ = c.Send("/live/track/set/arm", int32(track), int32(1))
+			_ = c.SetTrackArm(cleanupCtx, track, true)
 		}
 		// The track goes back to how scene launches treated it before the pass:
 		// a take that is kept must stop again when another scene is launched.
 		for _, slot := range stopButtonsChanged {
-			_ = c.Send("/live/clip_slot/set/has_stop_button", int32(trackIndex), int32(slot), boolInt32(stopButtons[slot]))
+			_ = c.SetClipSlotHasStopButton(cleanupCtx, trackIndex, slot, stopButtons[slot])
 		}
-		_ = c.Send("/live/song/set/clip_trigger_quantization", int32(prevQuant))
+		_ = c.SetClipTriggerQuantization(cleanupCtx, prevQuant)
 		if prevSelected >= 0 {
-			_ = c.Send("/live/view/set/selected_scene", int32(prevSelected))
+			_ = c.SetSelectedScene(cleanupCtx, prevSelected)
 		}
 	}()
 
 	// Monitoring In and muted: Resampling carries the master without feeding back.
-	setup := [][]interface{}{
-		{"/live/track/set/input_routing_type", int32(trackIndex), routing},
-		{"/live/track/set/current_monitoring_state", int32(trackIndex), int32(0)},
-		{"/live/track/set/mute", int32(trackIndex), int32(1)},
-		{"/live/song/set/clip_trigger_quantization", int32(auditionBarQuantization)},
+	if err := c.SetTrackInputRouting(ctx, trackIndex, routing); err != nil {
+		return recordedTake{}, err
+	}
+	if err := c.SetTrackMonitoring(ctx, trackIndex, 0); err != nil {
+		return recordedTake{}, err
+	}
+	if err := c.SetTrackMute(ctx, trackIndex, true); err != nil {
+		return recordedTake{}, err
+	}
+	if err := c.SetClipTriggerQuantization(ctx, auditionBarQuantization); err != nil {
+		return recordedTake{}, err
 	}
 	for i := range occupied {
 		if want := i == row; want != stopButtons[i] {
 			stopButtonsChanged = append(stopButtonsChanged, i)
-			setup = append(setup, []interface{}{"/live/clip_slot/set/has_stop_button", int32(trackIndex), int32(i), boolInt32(want)})
+			if err := c.SetClipSlotHasStopButton(ctx, trackIndex, i, want); err != nil {
+				return recordedTake{}, err
+			}
 		}
 	}
 	for _, track := range othersArmed {
-		setup = append(setup, []interface{}{"/live/track/set/arm", int32(track), int32(0)})
-	}
-	for _, step := range setup {
-		if err := c.Send(step[0].(string), step[1:]...); err != nil {
+		if err := c.SetTrackArm(ctx, track, false); err != nil {
 			return recordedTake{}, err
 		}
 	}
@@ -223,37 +223,37 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 		// A bounce starts from a clean slate. Setting back_to_arranger presses
 		// Live's "Back to Arrangement" button, which stops every Session clip, so
 		// it has no place in a pass that records what is already playing.
-		if err := c.Send("/live/song/set/back_to_arranger", int32(0)); err != nil {
+		if err := c.SetBackToArranger(ctx, false); err != nil {
 			return recordedTake{}, err
 		}
-		if err := c.Send("/live/song/stop_all_clips"); err != nil {
+		if err := c.StopAllClips(ctx); err != nil {
 			return recordedTake{}, err
 		}
 		deps.sleep(300 * time.Millisecond)
 	}
 	if plan.Spans[0].SceneIndex != nil {
-		if _, err := ensureAuditionPlayback(c, false); err != nil {
+		if _, err := ensureAuditionPlayback(ctx, c, false); err != nil {
 			return recordedTake{}, err
 		}
 	}
 
-	if err := c.Send("/live/track/set/arm", int32(trackIndex), int32(1)); err != nil {
+	if err := c.SetTrackArm(ctx, trackIndex, true); err != nil {
 		return recordedTake{}, err
 	}
 	armed = true
-	if err := waitForArm(c, deps, trackIndex); err != nil {
+	if err := waitForArm(ctx, c, deps, trackIndex); err != nil {
 		return recordedTake{}, err
 	}
-	if err := c.Send("/live/view/set/selected_scene", int32(row)); err != nil {
+	if err := c.SetSelectedScene(ctx, row); err != nil {
 		return recordedTake{}, err
 	}
 	// Commands take a moment to reach Live. Sent just before a bar line they
 	// land after it and wait a whole bar more, so let a close bar line go by.
-	recordOn, windowStart, err := nextSafeBarLine(c, deps.sleep, tempo, beatsPerBar)
+	recordOn, windowStart, err := nextSafeBarLine(ctx, c, deps.sleep, tempo, beatsPerBar)
 	if err != nil {
 		return recordedTake{}, err
 	}
-	if err := c.Send("/live/song/set/session_record", int32(1)); err != nil {
+	if err := c.SetSessionRecord(ctx, true); err != nil {
 		return recordedTake{}, err
 	}
 	recording = true
@@ -263,23 +263,23 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 	for i, span := range plan.Spans {
 		if span.SceneIndex != nil || span.StopClips {
 			if i > 0 {
-				if err := waitUntilSongTime(c, deps.sleep, boundary-leadBeats, tempo); err != nil {
+				if err := waitUntilSongTime(ctx, c, deps.sleep, boundary-leadBeats, tempo); err != nil {
 					return recordedTake{}, err
 				}
-				if err := ensureStillPlaying(c); err != nil {
+				if err := ensureStillPlaying(ctx, c); err != nil {
 					return recordedTake{}, err
 				}
 			}
 		}
 		switch {
 		case span.SceneIndex != nil:
-			if err := c.Send("/live/scene/fire", int32(*span.SceneIndex)); err != nil {
+			if err := c.FireScene(ctx, *span.SceneIndex); err != nil {
 				return recordedTake{}, fmt.Errorf("fire scene %d: %w", *span.SceneIndex, err)
 			}
 		case span.StopClips:
 			// Track by track, and never the recording one: "stop all clips" would
 			// stop the take as well. A track stop waits for the bar line like a launch.
-			numTracks, err := queryNumTracks(c)
+			numTracks, err := c.NumTracks(ctx)
 			if err != nil {
 				return recordedTake{}, err
 			}
@@ -287,20 +287,20 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 				if track == trackIndex {
 					continue
 				}
-				if err := c.Send("/live/track/stop_all_clips", int32(track)); err != nil {
+				if err := c.StopTrackClips(ctx, track); err != nil {
 					return recordedTake{}, fmt.Errorf("stop track %d: %w", track, err)
 				}
 			}
 		}
 		if i == 0 {
 			// Fail now rather than after the whole pass if Live did not start recording.
-			if err := waitUntilSongTime(c, deps.sleep, windowStart+recordCheckBeats, tempo); err != nil {
+			if err := waitUntilSongTime(ctx, c, deps.sleep, windowStart+recordCheckBeats, tempo); err != nil {
 				return recordedTake{}, err
 			}
-			if status, err := queryRecordStatus(c); err != nil {
-				return recordedTake{}, err
+			if status, err := c.SessionRecordStatus(ctx); err != nil {
+				return recordedTake{}, fmt.Errorf("get session record status: %w", err)
 			} else if status != 1 {
-				now, _ := queryCurrentSongTime(c)
+				now, _ := queryCurrentSongTime(ctx, c)
 				return recordedTake{}, recordingMissing(plan.TrackName,
 					fmt.Sprintf("session record status is %d at beat %.2f; record went on at beat %.2f and should have started on beat %.0f", status, now, recordOn, windowStart))
 			}
@@ -309,27 +309,27 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 	}
 
 	// Switch off inside the last bar: the recording then ends on the window's end.
-	if err := waitUntilSongTime(c, deps.sleep, boundary-leadBeats, tempo); err != nil {
+	if err := waitUntilSongTime(ctx, c, deps.sleep, boundary-leadBeats, tempo); err != nil {
 		return recordedTake{}, err
 	}
-	if err := c.Send("/live/song/set/session_record", int32(0)); err != nil {
+	if err := c.SetSessionRecord(ctx, false); err != nil {
 		return recordedTake{}, err
 	}
-	if err := waitForRecordStatus(c, deps, 0, tempo, beatsPerBar); err != nil {
+	if err := waitForRecordStatus(ctx, c, deps, 0, tempo, beatsPerBar); err != nil {
 		return recordedTake{}, err
 	}
 	recording = false
-	if err := c.Send("/live/track/set/arm", int32(trackIndex), int32(0)); err != nil {
+	if err := c.SetTrackArm(ctx, trackIndex, false); err != nil {
 		return recordedTake{}, err
 	}
 	armed = false
 	if plan.StopClipsAtEnds {
-		_ = c.Send("/live/song/stop_all_clips")
+		_ = c.StopAllClips(ctx)
 	}
 
-	after, err := occupiedSlots(c, trackIndex)
+	after, err := c.TrackClipSlotHasClip(ctx, trackIndex)
 	if err != nil {
-		return recordedTake{}, err
+		return recordedTake{}, fmt.Errorf("list clip slots: %w", err)
 	}
 	take = recordedTake{
 		TrackIndex: trackIndex, RoutingType: routing, TempoBPM: tempo, BeatsPerBar: beatsPerBar,
@@ -345,8 +345,8 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 	}
 	for _, slot := range take.Slots {
 		// Once recording ends the new clip starts looping; it is muted, but stop it anyway.
-		_ = c.Send("/live/clip/stop", int32(trackIndex), int32(slot))
-		path, err := recordedFilePath(c, deps, trackIndex, slot)
+		_ = c.StopClip(ctx, trackIndex, slot)
+		path, err := recordedFilePath(ctx, c, deps, trackIndex, slot)
 		if err != nil {
 			return take, err
 		}
@@ -355,45 +355,14 @@ func recordResampledPass(c recordClient, deps recordDeps, plan recordPlan) (take
 	return take, nil
 }
 
-// trackStopButtons reports, per scene, whether the track's slot has a stop
-// button. Rows Live has not told us about (a scene added a moment ago) count as
-// having one, which is Live's default.
-func trackStopButtons(c recordClient, trackIndex, rows int) ([]bool, error) {
-	res, err := c.Query("/live/song/get/track_data", int32(trackIndex), int32(trackIndex+1), "clip_slot.has_stop_button")
-	if err != nil {
-		return nil, fmt.Errorf("read stop buttons: %w", err)
-	}
-	buttons := make([]bool, rows)
-	for i := range buttons {
-		buttons[i] = true
-		if i < len(res) {
-			if buttons[i], err = asBoolish(res[i]); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return buttons, nil
-}
-
-func boolInt32(b bool) int32 {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // armedTracksExcept lists the armed tracks other than the recording track.
-func armedTracksExcept(c recordClient, recordingTrack int) ([]int, error) {
-	res, err := c.Query("/live/song/get/track_data", int32(0), int32(-1), "track.arm")
+func armedTracksExcept(ctx context.Context, c *live.Client, recordingTrack int) ([]int, error) {
+	states, err := c.AllTrackArmStates(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read arm states: %w", err)
 	}
 	var armed []int
-	for track, v := range res {
-		on, err := asBoolish(v)
-		if err != nil {
-			return nil, err
-		}
+	for track, on := range states {
 		if on && track != recordingTrack {
 			armed = append(armed, track)
 		}
@@ -407,25 +376,17 @@ func recordingMissing(trackName, detail string) error {
 		"Check that the track is an audio track Live can arm and that its input shows Resampling, then try again.")
 }
 
-func queryRecordStatus(c recordClient) (int, error) {
-	res, err := c.Query("/live/song/get/session_record_status")
-	if err != nil {
-		return 0, fmt.Errorf("get session record status: %w", err)
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, err
-	}
-	return abletonosc.AsInt(res[0])
-}
-
 // waitForRecordStatus polls until Session Record reports want. Switching it off
 // only takes effect on the next bar line, so allow two bars and a little more.
-func waitForRecordStatus(c recordClient, deps recordDeps, want int, tempo float64, beatsPerBar int) error {
+func waitForRecordStatus(ctx context.Context, c *live.Client, deps recordDeps, want int, tempo float64, beatsPerBar int) error {
 	polls := int((2*float64(beatsPerBar)*60/tempo+2)/auditionPollInterval.Seconds()) + 1
 	for i := 0; i < polls; i++ {
-		status, err := queryRecordStatus(c)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
+		}
+		status, err := c.SessionRecordStatus(ctx)
+		if err != nil {
+			return fmt.Errorf("get session record status: %w", err)
 		}
 		if status == want {
 			return nil
@@ -437,16 +398,17 @@ func waitForRecordStatus(c recordClient, deps recordDeps, want int, tempo float6
 
 // waitForArm waits until Live reports the track as armed; Session Record
 // switched on before that records nothing.
-func waitForArm(c recordClient, deps recordDeps, trackIndex int) error {
+func waitForArm(ctx context.Context, c *live.Client, deps recordDeps, trackIndex int) error {
 	for i := 0; i < 50; i++ {
-		res, err := c.Query("/live/track/get/arm", int32(trackIndex))
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		on, err := c.TrackArm(ctx, trackIndex)
 		if err != nil {
 			return err
 		}
-		if len(res) >= 2 {
-			if on, err := asBoolish(res[1]); err == nil && on {
-				return nil
-			}
+		if on {
+			return nil
 		}
 		deps.sleep(auditionPollInterval)
 	}
@@ -455,36 +417,18 @@ func waitForArm(c recordClient, deps recordDeps, trackIndex int) error {
 		"Check that the track is an audio track and not frozen, then try again.")
 }
 
-// occupiedSlots reports, per scene, whether the track has a clip.
-func occupiedSlots(c recordClient, trackIndex int) ([]bool, error) {
-	res, err := c.Query("/live/song/get/track_data", int32(trackIndex), int32(trackIndex+1), "clip_slot.has_clip")
-	if err != nil {
-		return nil, fmt.Errorf("list clip slots: %w", err)
-	}
-	slots := make([]bool, 0, len(res))
-	for _, v := range res {
-		has, err := asBoolish(v)
-		if err != nil {
-			return nil, err
-		}
-		slots = append(slots, has)
-	}
-	return slots, nil
-}
-
-func recordedFilePath(c recordClient, deps recordDeps, trackIndex, slot int) (string, error) {
+func recordedFilePath(ctx context.Context, c *live.Client, deps recordDeps, trackIndex, slot int) (string, error) {
 	unreadable := func(detail string) error {
 		return actionable("recorded_file_unreadable", detail,
 			"Save the Live set once (an unsaved set records into a temporary folder), then try again.")
 	}
-	res, err := c.Query("/live/clip/get/file_path", int32(trackIndex), int32(slot))
+	path, err := c.ClipFilePath(ctx, trackIndex, slot)
 	if err != nil {
 		return "", err
 	}
-	if len(res) < 3 || fmt.Sprint(res[2]) == "" {
+	if path == "" {
 		return "", unreadable("Live did not report a file for the recorded clip")
 	}
-	path := fmt.Sprint(res[2])
 	// Live may still be flushing the file: wait until its size stops changing.
 	last := int64(-1)
 	for i := 0; i < recordFileSettleMax; i++ {

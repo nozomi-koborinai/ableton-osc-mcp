@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -24,51 +23,18 @@ type DuplicateTrackForProcessingOutput struct {
 	WetName  string `json:"wet_name"`
 }
 
-type oscQuerier interface {
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
-
-type trackDupeClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-	QueryWithTimeout(timeout time.Duration, address string, args ...interface{}) ([]interface{}, error)
-}
-
-func queryTrackName(client oscQuerier, trackIndex int) (string, error) {
-	res, err := client.Query("/live/track/get/name", int32(trackIndex))
-	if err != nil {
-		return "", err
-	}
-	if err := ensureResponseLen(res, 2); err != nil {
-		return "", err
-	}
-	return fmt.Sprint(res[1]), nil
-}
-
-func queryNumTracks(client oscQuerier) (int, error) {
-	res, err := client.Query("/live/song/get/num_tracks")
-	if err != nil {
-		return 0, err
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, err
-	}
-	return abletonosc.AsInt(res[0])
-}
-
 // duplicateTrackForProcessing duplicates a track so the original stays dry and
 // the copy (inserted right after) becomes the processed/wet version. Both start
-// identical; the caller then adds/removes effects on one. Uses stock
-// /live/song/duplicate_track.
-func duplicateTrackForProcessing(client trackDupeClient, input DuplicateTrackForProcessingInput) (DuplicateTrackForProcessingOutput, error) {
+// identical; the caller then adds/removes effects on one.
+func duplicateTrackForProcessing(ctx context.Context, client *live.Client, input DuplicateTrackForProcessingInput) (DuplicateTrackForProcessingOutput, error) {
 	if input.TrackIndex < 0 {
 		return DuplicateTrackForProcessingOutput{}, errors.New("track_index must be >= 0")
 	}
-	origName, err := queryTrackName(client, input.TrackIndex)
+	origName, err := client.TrackName(ctx, input.TrackIndex)
 	if err != nil {
 		return DuplicateTrackForProcessingOutput{}, fmt.Errorf("get track name: %w", err)
 	}
-	before, err := queryNumTracks(client)
+	before, err := client.NumTracks(ctx)
 	if err != nil {
 		return DuplicateTrackForProcessingOutput{}, fmt.Errorf("get num tracks: %w", err)
 	}
@@ -76,12 +42,12 @@ func duplicateTrackForProcessing(client trackDupeClient, input DuplicateTrackFor
 		return DuplicateTrackForProcessingOutput{}, fmt.Errorf("track_index %d out of range (%d tracks)", input.TrackIndex, before)
 	}
 
-	if err := client.Send("/live/song/duplicate_track", int32(input.TrackIndex)); err != nil {
+	if err := client.DuplicateTrack(ctx, input.TrackIndex); err != nil {
 		return DuplicateTrackForProcessingOutput{}, fmt.Errorf("duplicate track: %w", err)
 	}
 
 	// duplicate_track is fire-and-forget; confirm a track was actually added.
-	after, err := queryNumTracks(client)
+	after, err := client.NumTracks(ctx)
 	if err != nil {
 		return DuplicateTrackForProcessingOutput{}, fmt.Errorf("verify duplicate: %w", err)
 	}
@@ -96,14 +62,14 @@ func duplicateTrackForProcessing(client trackDupeClient, input DuplicateTrackFor
 	if wetName == "" {
 		wetName = strings.TrimSpace(origName + " wet")
 	}
-	if err := client.Send("/live/track/set/name", int32(wetIndex), wetName); err != nil {
+	if err := client.SetTrackName(ctx, wetIndex, wetName); err != nil {
 		return DuplicateTrackForProcessingOutput{}, fmt.Errorf("name wet track: %w", err)
 	}
 
 	dryName := origName
 	if suffix := input.DrySuffix; suffix != "" {
 		dryName = origName + suffix
-		if err := client.Send("/live/track/set/name", int32(dryIndex), dryName); err != nil {
+		if err := client.SetTrackName(ctx, dryIndex, dryName); err != nil {
 			return DuplicateTrackForProcessingOutput{}, fmt.Errorf("name dry track: %w", err)
 		}
 	}
@@ -116,13 +82,13 @@ func duplicateTrackForProcessing(client trackDupeClient, input DuplicateTrackFor
 	}, nil
 }
 
-func NewAbletonDuplicateTrackForProcessing(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DuplicateTrackForProcessingInput, DuplicateTrackForProcessingOutput]{
+func newAbletonDuplicateTrackForProcessing(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DuplicateTrackForProcessingInput, DuplicateTrackForProcessingOutput]{
 		Name:        "ableton_duplicate_track_for_processing",
 		Description: "Ableton Live: duplicate a track into a dry/wet pair. The original stays as the dry track (optionally suffixed) and the copy right after it becomes the processed 'wet' track. Both start identical (same clips and devices) so you can process one; returns both indices and names.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input DuplicateTrackForProcessingInput) (DuplicateTrackForProcessingOutput, error) {
-			return duplicateTrackForProcessing(client, input)
+			return duplicateTrackForProcessing(ctx, client, input)
 		},
 	})
 }
@@ -139,8 +105,8 @@ type DuplicateTrackOutput struct {
 	TracksAfter int    `json:"tracks_after"`
 }
 
-func NewAbletonDuplicateTrack(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DuplicateTrackInput, DuplicateTrackOutput]{
+func newAbletonDuplicateTrack(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DuplicateTrackInput, DuplicateTrackOutput]{
 		Name:        "ableton_duplicate_track",
 		Description: "Ableton Live: duplicate a track (clips + devices). The copy is inserted right after the source; confirms success via track count before/after.",
 		Annotations: mcpserver.Mutation(),
@@ -148,17 +114,17 @@ func NewAbletonDuplicateTrack(client *abletonosc.Client) mcpserver.Tool {
 			if input.TrackIndex < 0 {
 				return DuplicateTrackOutput{}, errors.New("track_index must be >= 0")
 			}
-			before, err := queryNumTracks(client)
+			before, err := client.NumTracks(ctx)
 			if err != nil {
 				return DuplicateTrackOutput{}, fmt.Errorf("get num tracks: %w", err)
 			}
 			if input.TrackIndex >= before {
 				return DuplicateTrackOutput{}, fmt.Errorf("track_index %d out of range (%d tracks)", input.TrackIndex, before)
 			}
-			if err := client.Send("/live/song/duplicate_track", int32(input.TrackIndex)); err != nil {
+			if err := client.DuplicateTrack(ctx, input.TrackIndex); err != nil {
 				return DuplicateTrackOutput{}, fmt.Errorf("duplicate track: %w", err)
 			}
-			after, err := queryNumTracks(client)
+			after, err := client.NumTracks(ctx)
 			if err != nil {
 				return DuplicateTrackOutput{}, fmt.Errorf("verify duplicate: %w", err)
 			}
@@ -168,11 +134,11 @@ func NewAbletonDuplicateTrack(client *abletonosc.Client) mcpserver.Tool {
 			newIndex := input.TrackIndex + 1
 			name := strings.TrimSpace(input.Name)
 			if name != "" {
-				if err := client.Send("/live/track/set/name", int32(newIndex), name); err != nil {
+				if err := client.SetTrackName(ctx, newIndex, name); err != nil {
 					return DuplicateTrackOutput{}, fmt.Errorf("set track name: %w", err)
 				}
 			} else {
-				name, _ = queryTrackName(client, newIndex)
+				name, _ = client.TrackName(ctx, newIndex)
 			}
 			return DuplicateTrackOutput{
 				SourceIndex: input.TrackIndex,
@@ -196,8 +162,8 @@ type DeleteTrackOutput struct {
 	TracksAfter  int    `json:"tracks_after"`
 }
 
-func NewAbletonDeleteTrack(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DeleteTrackInput, DeleteTrackOutput]{
+func newAbletonDeleteTrack(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DeleteTrackInput, DeleteTrackOutput]{
 		Name:        "ableton_delete_track",
 		Description: "Ableton Live: delete a track by index (destructive). Requires confirm=true. Without confirm, returns a preview. Confirms success via track count before/after. Prefer mute or dry/wet duplicate when you only need to park material.",
 		Annotations: mcpserver.DestructiveIdempotent(),
@@ -205,22 +171,22 @@ func NewAbletonDeleteTrack(client *abletonosc.Client) mcpserver.Tool {
 			if input.TrackIndex < 0 {
 				return DeleteTrackOutput{}, errors.New("track_index must be >= 0")
 			}
-			before, err := queryNumTracks(client)
+			before, err := client.NumTracks(ctx)
 			if err != nil {
 				return DeleteTrackOutput{}, fmt.Errorf("get num tracks: %w", err)
 			}
 			if input.TrackIndex >= before {
 				return DeleteTrackOutput{}, fmt.Errorf("track_index %d out of range (%d tracks)", input.TrackIndex, before)
 			}
-			name, _ := queryTrackName(client, input.TrackIndex)
+			name, _ := client.TrackName(ctx, input.TrackIndex)
 			if err := requireConfirm(input.Confirm, "delete_track",
 				fmt.Sprintf("track %d %q (%d total tracks → %d)", input.TrackIndex, name, before, before-1)); err != nil {
 				return DeleteTrackOutput{}, err
 			}
-			if err := client.Send("/live/song/delete_track", int32(input.TrackIndex)); err != nil {
+			if err := client.DeleteTrack(ctx, input.TrackIndex); err != nil {
 				return DeleteTrackOutput{}, fmt.Errorf("delete track: %w", err)
 			}
-			after, err := queryNumTracks(client)
+			after, err := client.NumTracks(ctx)
 			if err != nil {
 				return DeleteTrackOutput{}, fmt.Errorf("verify delete: %w", err)
 			}
@@ -250,8 +216,8 @@ type DeleteClipOutput struct {
 	Deleted    bool `json:"deleted"`
 }
 
-func NewAbletonDeleteClip(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DeleteClipInput, DeleteClipOutput]{
+func newAbletonDeleteClip(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DeleteClipInput, DeleteClipOutput]{
 		Name:        "ableton_delete_clip",
 		Description: "Ableton Live: delete the clip in a clip slot (leaves the slot empty). Requires confirm=true when a clip is present. Confirms via has_clip before/after. Idempotent when the slot is already empty.",
 		Annotations: mcpserver.DestructiveIdempotent(),
@@ -259,7 +225,7 @@ func NewAbletonDeleteClip(client *abletonosc.Client) mcpserver.Tool {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return DeleteClipOutput{}, err
 			}
-			had, err := slotHasClip(client, input.TrackIndex, input.ClipIndex)
+			had, err := client.SlotHasClip(ctx, input.TrackIndex, input.ClipIndex)
 			if err != nil {
 				return DeleteClipOutput{}, fmt.Errorf("check has_clip: %w", err)
 			}
@@ -271,10 +237,10 @@ func NewAbletonDeleteClip(client *abletonosc.Client) mcpserver.Tool {
 				fmt.Sprintf("clip on track %d slot %d", input.TrackIndex, input.ClipIndex)); err != nil {
 				return DeleteClipOutput{}, err
 			}
-			if err := client.Send("/live/clip_slot/delete_clip", int32(input.TrackIndex), int32(input.ClipIndex)); err != nil {
+			if err := client.DeleteClip(ctx, input.TrackIndex, input.ClipIndex); err != nil {
 				return DeleteClipOutput{}, fmt.Errorf("delete clip: %w", err)
 			}
-			still, err := slotHasClip(client, input.TrackIndex, input.ClipIndex)
+			still, err := client.SlotHasClip(ctx, input.TrackIndex, input.ClipIndex)
 			if err != nil {
 				return DeleteClipOutput{}, fmt.Errorf("verify delete: %w", err)
 			}

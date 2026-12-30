@@ -3,11 +3,9 @@ package tools
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
-	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -76,179 +74,57 @@ type LoadBrowserPathOutput struct {
 	DevicesAfter  int    `json:"devices_after"`
 }
 
-type loadAtPathResult struct {
-	TrackIndex    int
-	Status        string
-	Loaded        string
-	DevicesBefore int
-	DevicesAfter  int
-}
-
-func parseLoadBrowserItemResponse(res []interface{}) (LoadBrowserItemOutput, error) {
-	if err := ensureResponseLen(res, 3); err != nil {
-		return LoadBrowserItemOutput{}, err
-	}
-	trackIndex, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return LoadBrowserItemOutput{}, fmt.Errorf("parse track_index: %w", err)
-	}
-	status := fmt.Sprint(res[1])
-	out := LoadBrowserItemOutput{
-		TrackIndex: trackIndex,
-		Status:     status,
-		ItemName:   fmt.Sprint(res[2]),
-	}
-	if len(res) >= 5 {
-		before, err1 := abletonosc.AsInt(res[3])
-		after, err2 := abletonosc.AsInt(res[4])
-		if err1 == nil && err2 == nil {
-			out.DevicesBefore = &before
-			out.DevicesAfter = &after
-		}
-	}
-	if status != "loaded" {
-		return out, fmt.Errorf("browser item not loaded: status=%s item=%s", status, out.ItemName)
-	}
-	return out, nil
-}
-
-func parseLoadDevicePresetResponse(res []interface{}) (LoadDevicePresetOutput, error) {
-	if err := ensureResponseLen(res, 4); err != nil {
-		return LoadDevicePresetOutput{}, err
-	}
-	trackIndex, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return LoadDevicePresetOutput{}, fmt.Errorf("parse track_index: %w", err)
-	}
-	deviceIndex, err := abletonosc.AsInt(res[1])
-	if err != nil {
-		return LoadDevicePresetOutput{}, fmt.Errorf("parse device_index: %w", err)
-	}
-	status := fmt.Sprint(res[2])
-	out := LoadDevicePresetOutput{
-		TrackIndex:  trackIndex,
-		DeviceIndex: deviceIndex,
-		Status:      status,
-		PresetName:  fmt.Sprint(res[3]),
-	}
-	if status != "loaded" {
-		return out, fmt.Errorf("preset not loaded: status=%s preset=%s", status, out.PresetName)
-	}
-	return out, nil
-}
-
-func parseBrowserListEntry(raw string) BrowserFolderItem {
-	parts := strings.Split(raw, "|")
-	item := BrowserFolderItem{Name: parts[0]}
-	for _, part := range parts[1:] {
-		key, value, ok := strings.Cut(part, "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "loadable":
-			item.Loadable = parsePythonBool(value)
-		case "folder":
-			item.Folder = parsePythonBool(value)
-		}
-	}
-	return item
-}
-
-func parsePythonBool(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "true", "1":
-		return true
-	default:
-		return false
-	}
-}
-
-func parseListBrowserFolderResponse(res []interface{}, rootName string, pathParts []string) (ListBrowserFolderOutput, error) {
-	if len(res) == 0 {
-		return ListBrowserFolderOutput{Items: []BrowserFolderItem{}}, nil
-	}
-
-	first := fmt.Sprint(res[0])
-	switch first {
-	case "root_not_found", "path_not_found":
-		return ListBrowserFolderOutput{}, fmt.Errorf("browser folder list failed: status=%s reply=%v", first, res)
-	case "roots":
-		items := make([]BrowserFolderItem, 0, len(res)-1)
-		for _, v := range res[1:] {
-			items = append(items, parseBrowserListEntry(fmt.Sprint(v)))
-		}
-		return ListBrowserFolderOutput{Items: items}, nil
-	}
-
-	prefixLen := 1 + len(pathParts)
-	if len(res) < prefixLen {
-		return ListBrowserFolderOutput{}, fmt.Errorf("unexpected browser folder reply: %v", res)
-	}
-	if fmt.Sprint(res[0]) != rootName {
-		return ListBrowserFolderOutput{}, fmt.Errorf("unexpected browser folder root: got %q want %q", res[0], rootName)
-	}
-	for i, part := range pathParts {
-		if fmt.Sprint(res[1+i]) != part {
-			return ListBrowserFolderOutput{}, fmt.Errorf("unexpected browser folder path at %d: got %q want %q", i, res[1+i], part)
-		}
-	}
-
-	items := make([]BrowserFolderItem, 0, len(res)-prefixLen)
-	for _, v := range res[prefixLen:] {
-		items = append(items, parseBrowserListEntry(fmt.Sprint(v)))
+func convertBrowserFolderListing(in live.BrowserFolderListing) ListBrowserFolderOutput {
+	items := make([]BrowserFolderItem, 0, len(in.Items))
+	for _, it := range in.Items {
+		items = append(items, BrowserFolderItem{
+			Name:     it.Name,
+			Loadable: it.Loadable,
+			Folder:   it.Folder,
+		})
 	}
 	return ListBrowserFolderOutput{
-		RootName:  rootName,
-		PathParts: append([]string(nil), pathParts...),
+		RootName:  in.RootName,
+		PathParts: in.PathParts,
 		Items:     items,
-	}, nil
+	}
 }
 
-func parseLoadAtPathResponse(res []interface{}) (loadAtPathResult, error) {
-	if err := ensureResponseLen(res, 3); err != nil {
-		return loadAtPathResult{}, err
-	}
-	trackIndex, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return loadAtPathResult{}, fmt.Errorf("parse track_index: %w", err)
-	}
-	status := fmt.Sprint(res[1])
-	out := loadAtPathResult{
-		TrackIndex: trackIndex,
-		Status:     status,
-		Loaded:     fmt.Sprint(res[2]),
-	}
-	if status != "loaded" {
-		return out, fmt.Errorf("load failed: status=%s reply=%v", status, res)
-	}
-	if err := ensureResponseLen(res, 5); err != nil {
-		return out, err
-	}
-	before, err := abletonosc.AsInt(res[3])
-	if err != nil {
-		return out, fmt.Errorf("parse devices_before: %w", err)
-	}
-	after, err := abletonosc.AsInt(res[4])
-	if err != nil {
-		return out, fmt.Errorf("parse devices_after: %w", err)
-	}
-	out.DevicesBefore = before
-	out.DevicesAfter = after
-	return out, nil
+func parseLoadBrowserItemResponse(res []any) (LoadBrowserItemOutput, error) {
+	r, err := live.ParseLoadBrowserItem(res)
+	return LoadBrowserItemOutput{
+		TrackIndex:    r.TrackIndex,
+		Status:        r.Status,
+		ItemName:      r.ItemName,
+		DevicesBefore: r.DevicesBefore,
+		DevicesAfter:  r.DevicesAfter,
+	}, err
 }
 
-func loadAtPathArgs(trackIndex int, rootName string, pathParts []string, itemName string) []interface{} {
-	args := []interface{}{int32(trackIndex), int32(-1), rootName}
-	for _, p := range pathParts {
-		args = append(args, p)
-	}
-	args = append(args, itemName)
-	return args
+func parseLoadDevicePresetResponse(res []any) (LoadDevicePresetOutput, error) {
+	r, err := live.ParseLoadDevicePreset(res)
+	return LoadDevicePresetOutput{
+		TrackIndex:  r.TrackIndex,
+		DeviceIndex: r.DeviceIndex,
+		Status:      r.Status,
+		PresetName:  r.PresetName,
+	}, err
 }
 
-func NewAbletonFindBrowserItem(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[FindBrowserItemInput, FindBrowserItemOutput]{
+func parseListBrowserFolderResponse(res []any, rootName string, pathParts []string) (ListBrowserFolderOutput, error) {
+	r, err := live.ParseBrowserFolderListing(res, rootName, pathParts)
+	if err != nil {
+		return ListBrowserFolderOutput{}, err
+	}
+	return convertBrowserFolderListing(r), nil
+}
+
+func parseLoadAtPathResponse(res []any) (live.LoadAtPathResult, error) {
+	return live.ParseLoadAtPath(res)
+}
+
+func newAbletonFindBrowserItem(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[FindBrowserItemInput, FindBrowserItemOutput]{
 		Name:        "ableton_find_browser_item",
 		Description: "Ableton Live: search Browser for loadable items (requires browser patch)",
 		Annotations: mcpserver.ReadOnly(),
@@ -257,17 +133,17 @@ func NewAbletonFindBrowserItem(client *abletonosc.Client) mcpserver.Tool {
 			if query == "" {
 				return FindBrowserItemOutput{}, errors.New("query is required")
 			}
-			res, err := client.Query("/live/browser/find", query)
+			matches, err := client.FindBrowserItems(ctx, query)
 			if err != nil {
-				return FindBrowserItemOutput{}, fmt.Errorf("browser find failed (abletonosc browser patch required): %w", err)
+				return FindBrowserItemOutput{}, err
 			}
-			return FindBrowserItemOutput{Matches: toStringSlice(res)}, nil
+			return FindBrowserItemOutput{Matches: matches}, nil
 		},
 	})
 }
 
-func NewAbletonListBrowserFolder(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[ListBrowserFolderInput, ListBrowserFolderOutput]{
+func newAbletonListBrowserFolder(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ListBrowserFolderInput, ListBrowserFolderOutput]{
 		Name:        "ableton_list_browser_folder",
 		Description: "Ableton Live: list Browser roots or folder children (requires browser patch)",
 		Annotations: mcpserver.ReadOnly(),
@@ -284,26 +160,17 @@ func NewAbletonListBrowserFolder(client *abletonosc.Client) mcpserver.Tool {
 			if rootName == "" && len(pathParts) > 0 {
 				return ListBrowserFolderOutput{}, errors.New("root_name is required when path_parts is set")
 			}
-
-			var args []interface{}
-			if rootName != "" {
-				args = append(args, rootName)
-				for _, part := range pathParts {
-					args = append(args, part)
-				}
-			}
-
-			res, err := client.Query("/live/browser/list_folder", args...)
+			listing, err := client.ListBrowserFolder(ctx, rootName, pathParts)
 			if err != nil {
-				return ListBrowserFolderOutput{}, fmt.Errorf("browser list failed (abletonosc browser patch required): %w", err)
+				return ListBrowserFolderOutput{}, err
 			}
-			return parseListBrowserFolderResponse(res, rootName, pathParts)
+			return convertBrowserFolderListing(listing), nil
 		},
 	})
 }
 
-func NewAbletonLoadBrowserItem(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[LoadBrowserItemInput, LoadBrowserItemOutput]{
+func newAbletonLoadBrowserItem(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[LoadBrowserItemInput, LoadBrowserItemOutput]{
 		Name:        "ableton_load_browser_item",
 		Description: "Ableton Live: load a Browser item (e.g. Drum Rack kit) onto a track",
 		Annotations: mcpserver.Mutation(),
@@ -315,17 +182,20 @@ func NewAbletonLoadBrowserItem(client *abletonosc.Client) mcpserver.Tool {
 			if itemName == "" {
 				return LoadBrowserItemOutput{}, errors.New("item_name is required")
 			}
-			res, err := client.Query("/live/track/load/browser_item", int32(input.TrackIndex), itemName)
-			if err != nil {
-				return LoadBrowserItemOutput{}, fmt.Errorf("browser load failed (abletonosc browser patch required): %w", err)
-			}
-			return parseLoadBrowserItemResponse(res)
+			r, err := client.LoadBrowserItem(ctx, input.TrackIndex, itemName)
+			return LoadBrowserItemOutput{
+				TrackIndex:    r.TrackIndex,
+				Status:        r.Status,
+				ItemName:      r.ItemName,
+				DevicesBefore: r.DevicesBefore,
+				DevicesAfter:  r.DevicesAfter,
+			}, err
 		},
 	})
 }
 
-func NewAbletonLoadBrowserPath(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[LoadBrowserPathInput, LoadBrowserPathOutput]{
+func newAbletonLoadBrowserPath(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[LoadBrowserPathInput, LoadBrowserPathOutput]{
 		Name:        "ableton_load_browser_path",
 		Description: "Ableton Live: load a Browser item onto a track by exact path (requires browser patch)",
 		Annotations: mcpserver.Mutation(),
@@ -347,15 +217,7 @@ func NewAbletonLoadBrowserPath(client *abletonosc.Client) mcpserver.Tool {
 				pathParts = append(pathParts, trimmed)
 			}
 
-			res, err := client.QueryWithTimeout(
-				10*time.Second,
-				"/live/browser/load_at_path",
-				loadAtPathArgs(input.TrackIndex, rootName, pathParts, itemName)...,
-			)
-			if err != nil {
-				return LoadBrowserPathOutput{}, fmt.Errorf("browser path load failed (abletonosc browser patch required): %w", err)
-			}
-			parsed, err := parseLoadAtPathResponse(res)
+			parsed, err := client.LoadBrowserPath(ctx, input.TrackIndex, rootName, pathParts, itemName)
 			if err != nil {
 				return LoadBrowserPathOutput{}, err
 			}
@@ -369,8 +231,8 @@ func NewAbletonLoadBrowserPath(client *abletonosc.Client) mcpserver.Tool {
 	})
 }
 
-func NewAbletonLoadDevicePreset(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[LoadDevicePresetInput, LoadDevicePresetOutput]{
+func newAbletonLoadDevicePreset(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[LoadDevicePresetInput, LoadDevicePresetOutput]{
 		Name:        "ableton_load_device_preset",
 		Description: "Ableton Live: hotswap a preset onto an existing device",
 		Annotations: mcpserver.Mutation(),
@@ -385,16 +247,13 @@ func NewAbletonLoadDevicePreset(client *abletonosc.Client) mcpserver.Tool {
 			if presetName == "" {
 				return LoadDevicePresetOutput{}, errors.New("preset_name is required")
 			}
-			res, err := client.Query(
-				"/live/device/load/preset",
-				int32(input.TrackIndex),
-				int32(input.DeviceIndex),
-				presetName,
-			)
-			if err != nil {
-				return LoadDevicePresetOutput{}, fmt.Errorf("preset load failed (abletonosc browser patch required): %w", err)
-			}
-			return parseLoadDevicePresetResponse(res)
+			r, err := client.LoadDevicePreset(ctx, input.TrackIndex, input.DeviceIndex, presetName)
+			return LoadDevicePresetOutput{
+				TrackIndex:  r.TrackIndex,
+				DeviceIndex: r.DeviceIndex,
+				Status:      r.Status,
+				PresetName:  r.PresetName,
+			}, err
 		},
 	})
 }

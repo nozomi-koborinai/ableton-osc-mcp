@@ -5,45 +5,20 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
-// clipWarpModes indexes the Live Object Model Clip.warp_mode enum.
-var clipWarpModes = []string{"Beats", "Tones", "Texture", "Re-Pitch", "Complex", "REX", "Complex Pro"}
-
-func clipGet(client *abletonosc.Client, track, clip int, prop string) (interface{}, error) {
-	res, err := client.Query("/live/clip/get/"+prop, int32(track), int32(clip))
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return nil, err
-	}
-	return res[2], nil
-}
-
-func requireAudioClip(client *abletonosc.Client, track, clip int) error {
-	v, err := clipGet(client, track, clip, "is_audio_clip")
+func requireAudioClip(ctx context.Context, client *live.Client, track, clip int) error {
+	isAudio, err := client.ClipIsAudio(ctx, track, clip)
 	if err != nil {
 		return fmt.Errorf("clip not found or slot empty: %w", err)
 	}
-	isAudio, _ := abletonosc.AsBool(v)
 	if !isAudio {
 		return errors.New("clip is not an audio clip (pitch/warp apply to audio clips only)")
 	}
 	return nil
-}
-
-func slotHasClip(client *abletonosc.Client, track, clip int) (bool, error) {
-	res, err := client.Query("/live/clip_slot/get/has_clip", int32(track), int32(clip))
-	if err != nil {
-		return false, err
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return false, err
-	}
-	return abletonosc.AsBool(res[2])
 }
 
 type ClipPropertiesInput struct {
@@ -70,8 +45,8 @@ type ClipProperties struct {
 	LoopEnd      *float64 `json:"loop_end,omitempty"`
 }
 
-func NewAbletonGetClipProperties(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[ClipPropertiesInput, ClipProperties]{
+func newAbletonGetClipProperties(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ClipPropertiesInput, ClipProperties]{
 		Name:        "ableton_get_clip_properties",
 		Description: "Ableton Live: get a clip's edit state. Audio clips: pitch_coarse (transpose semitones), pitch_fine (detune cents), warp_mode/warping, gain, file_path. Both: length, start/end markers, loop. Uses stock AbletonOSC",
 		Annotations: mcpserver.ReadOnly(),
@@ -79,75 +54,28 @@ func NewAbletonGetClipProperties(client *abletonosc.Client) mcpserver.Tool {
 			if err := validateTrackClipIndices(input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipProperties{}, err
 			}
-			t, c := input.TrackIndex, input.ClipIndex
-			out := ClipProperties{TrackIndex: t, ClipIndex: c}
-
-			v, err := clipGet(client, t, c, "is_audio_clip")
+			props, err := client.ClipProperties(ctx, input.TrackIndex, input.ClipIndex)
 			if err != nil {
 				return ClipProperties{}, fmt.Errorf("get clip failed (is the slot empty?): %w", err)
 			}
-			out.IsAudioClip, _ = abletonosc.AsBool(v)
-
-			if v, err := clipGet(client, t, c, "length"); err == nil {
-				out.LengthBeats, _ = abletonosc.AsFloat64(v)
-			}
-			for _, m := range []struct {
-				prop string
-				dst  **float64
-			}{
-				{"start_marker", &out.StartMarker},
-				{"end_marker", &out.EndMarker},
-				{"loop_start", &out.LoopStart},
-				{"loop_end", &out.LoopEnd},
-			} {
-				if v, err := clipGet(client, t, c, m.prop); err == nil {
-					if f, e := abletonosc.AsFloat64(v); e == nil {
-						val := f
-						*m.dst = &val
-					}
-				}
-			}
-
-			if out.IsAudioClip {
-				if v, err := clipGet(client, t, c, "file_path"); err == nil {
-					out.FilePath = fmt.Sprint(v)
-				}
-				if v, err := clipGet(client, t, c, "gain"); err == nil {
-					if f, e := abletonosc.AsFloat64(v); e == nil {
-						val := f
-						out.Gain = &val
-					}
-				}
-				if v, err := clipGet(client, t, c, "gain_display_string"); err == nil {
-					out.GainDisplay = fmt.Sprint(v)
-				}
-				if v, err := clipGet(client, t, c, "pitch_coarse"); err == nil {
-					if n, e := abletonosc.AsInt(v); e == nil {
-						val := n
-						out.PitchCoarse = &val
-					}
-				}
-				if v, err := clipGet(client, t, c, "pitch_fine"); err == nil {
-					if n, e := abletonosc.AsInt(v); e == nil {
-						val := n
-						out.PitchFine = &val
-					}
-				}
-				if v, err := clipGet(client, t, c, "warping"); err == nil {
-					if b, e := abletonosc.AsBool(v); e == nil {
-						val := b
-						out.Warping = &val
-					}
-				}
-				if v, err := clipGet(client, t, c, "warp_mode"); err == nil {
-					if n, e := abletonosc.AsInt(v); e == nil {
-						val := n
-						out.WarpMode = &val
-						out.WarpModeName = nameForIndex(clipWarpModes, n)
-					}
-				}
-			}
-			return out, nil
+			return ClipProperties{
+				TrackIndex:   props.TrackIndex,
+				ClipIndex:    props.ClipIndex,
+				IsAudioClip:  props.IsAudioClip,
+				LengthBeats:  props.LengthBeats,
+				FilePath:     props.FilePath,
+				Gain:         props.Gain,
+				GainDisplay:  props.GainDisplay,
+				PitchCoarse:  props.PitchCoarse,
+				PitchFine:    props.PitchFine,
+				WarpMode:     props.WarpMode,
+				WarpModeName: props.WarpModeName,
+				Warping:      props.Warping,
+				StartMarker:  props.StartMarker,
+				EndMarker:    props.EndMarker,
+				LoopStart:    props.LoopStart,
+				LoopEnd:      props.LoopEnd,
+			}, nil
 		},
 	})
 }
@@ -166,8 +94,8 @@ type ClipPitchOutput struct {
 	PitchFine   int `json:"pitch_fine"`
 }
 
-func NewAbletonSetClipPitch(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetClipPitchInput, ClipPitchOutput]{
+func newAbletonSetClipPitch(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetClipPitchInput, ClipPitchOutput]{
 		Name:        "ableton_set_clip_pitch",
 		Description: "Ableton Live: transpose (coarse semitones) and/or detune (fine cents) an audio clip. Key-matching by sample edit, not project tempo. Uses stock AbletonOSC",
 		Annotations: mcpserver.Idempotent(),
@@ -178,14 +106,14 @@ func NewAbletonSetClipPitch(client *abletonosc.Client) mcpserver.Tool {
 			if input.Coarse == nil && input.Fine == nil {
 				return ClipPitchOutput{}, errors.New("provide coarse and/or fine")
 			}
-			if err := requireAudioClip(client, input.TrackIndex, input.ClipIndex); err != nil {
+			if err := requireAudioClip(ctx, client, input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipPitchOutput{}, err
 			}
 			if input.Coarse != nil {
 				if *input.Coarse < -48 || *input.Coarse > 48 {
 					return ClipPitchOutput{}, errors.New("coarse must be -48..48 semitones")
 				}
-				if err := client.Send("/live/clip/set/pitch_coarse", int32(input.TrackIndex), int32(input.ClipIndex), int32(*input.Coarse)); err != nil {
+				if err := client.SetClipPitchCoarse(ctx, input.TrackIndex, input.ClipIndex, *input.Coarse); err != nil {
 					return ClipPitchOutput{}, err
 				}
 			}
@@ -193,16 +121,16 @@ func NewAbletonSetClipPitch(client *abletonosc.Client) mcpserver.Tool {
 				if *input.Fine < -50 || *input.Fine > 50 {
 					return ClipPitchOutput{}, errors.New("fine must be -50..50 cents")
 				}
-				if err := client.Send("/live/clip/set/pitch_fine", int32(input.TrackIndex), int32(input.ClipIndex), int32(*input.Fine)); err != nil {
+				if err := client.SetClipPitchFine(ctx, input.TrackIndex, input.ClipIndex, *input.Fine); err != nil {
 					return ClipPitchOutput{}, err
 				}
 			}
 			out := ClipPitchOutput{TrackIndex: input.TrackIndex, ClipIndex: input.ClipIndex}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "pitch_coarse"); err == nil {
-				out.PitchCoarse, _ = abletonosc.AsInt(v)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "pitch_coarse"); err == nil {
+				out.PitchCoarse, _ = osc.AsInt(v)
 			}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "pitch_fine"); err == nil {
-				out.PitchFine, _ = abletonosc.AsInt(v)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "pitch_fine"); err == nil {
+				out.PitchFine, _ = osc.AsInt(v)
 			}
 			return out, nil
 		},
@@ -224,8 +152,8 @@ type ClipWarpOutput struct {
 	WarpModeName string `json:"warp_mode_name"`
 }
 
-func NewAbletonSetClipWarp(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetClipWarpInput, ClipWarpOutput]{
+func newAbletonSetClipWarp(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetClipWarpInput, ClipWarpOutput]{
 		Name:        "ableton_set_clip_warp",
 		Description: "Ableton Live: set an audio clip's warping on/off and/or warp mode (Beats/Tones/Texture/Re-Pitch/Complex/REX/Complex Pro). Uses stock AbletonOSC",
 		Annotations: mcpserver.Idempotent(),
@@ -236,34 +164,30 @@ func NewAbletonSetClipWarp(client *abletonosc.Client) mcpserver.Tool {
 			if input.Warping == nil && input.WarpMode == "" {
 				return ClipWarpOutput{}, errors.New("provide warping and/or warp_mode")
 			}
-			if err := requireAudioClip(client, input.TrackIndex, input.ClipIndex); err != nil {
+			if err := requireAudioClip(ctx, client, input.TrackIndex, input.ClipIndex); err != nil {
 				return ClipWarpOutput{}, err
 			}
 			if input.Warping != nil {
-				warpVal := int32(0)
-				if *input.Warping {
-					warpVal = 1
-				}
-				if err := client.Send("/live/clip/set/warping", int32(input.TrackIndex), int32(input.ClipIndex), warpVal); err != nil {
+				if err := client.SetClipWarping(ctx, input.TrackIndex, input.ClipIndex, *input.Warping); err != nil {
 					return ClipWarpOutput{}, err
 				}
 			}
 			if input.WarpMode != "" {
-				idx, ok := indexForName(clipWarpModes, input.WarpMode)
+				idx, ok := live.IndexForName(live.WarpModes, input.WarpMode)
 				if !ok {
 					return ClipWarpOutput{}, fmt.Errorf("invalid warp_mode %q; use one of: Beats, Tones, Texture, Re-Pitch, Complex, REX, Complex Pro", input.WarpMode)
 				}
-				if err := client.Send("/live/clip/set/warp_mode", int32(input.TrackIndex), int32(input.ClipIndex), int32(idx)); err != nil {
+				if err := client.SetClipWarpMode(ctx, input.TrackIndex, input.ClipIndex, idx); err != nil {
 					return ClipWarpOutput{}, err
 				}
 			}
 			out := ClipWarpOutput{TrackIndex: input.TrackIndex, ClipIndex: input.ClipIndex}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "warping"); err == nil {
-				out.Warping, _ = abletonosc.AsBool(v)
+			if w, err := client.ClipWarping(ctx, input.TrackIndex, input.ClipIndex); err == nil {
+				out.Warping = w
 			}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "warp_mode"); err == nil {
-				out.WarpMode, _ = abletonosc.AsInt(v)
-				out.WarpModeName = nameForIndex(clipWarpModes, out.WarpMode)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "warp_mode"); err == nil {
+				out.WarpMode, _ = osc.AsInt(v)
+				out.WarpModeName = live.NameForIndex(live.WarpModes, out.WarpMode)
 			}
 			return out, nil
 		},
@@ -288,8 +212,8 @@ type ClipRegionOutput struct {
 	LoopEnd     float64 `json:"loop_end"`
 }
 
-func NewAbletonSetClipRegion(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetClipRegionInput, ClipRegionOutput]{
+func newAbletonSetClipRegion(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetClipRegionInput, ClipRegionOutput]{
 		Name:        "ableton_set_clip_region",
 		Description: "Ableton Live: set a clip's start/end markers and loop points (in beats). Non-destructive way to focus a region before cropping. Uses stock AbletonOSC",
 		Annotations: mcpserver.Idempotent(),
@@ -315,22 +239,22 @@ func NewAbletonSetClipRegion(client *abletonosc.Client) mcpserver.Tool {
 				if *m.val < 0 {
 					return ClipRegionOutput{}, fmt.Errorf("%s must be >= 0", m.prop)
 				}
-				if err := client.Send("/live/clip/set/"+m.prop, int32(input.TrackIndex), int32(input.ClipIndex), float32(*m.val)); err != nil {
+				if err := client.SetClipProperty(ctx, input.TrackIndex, input.ClipIndex, m.prop, float32(*m.val)); err != nil {
 					return ClipRegionOutput{}, err
 				}
 			}
 			out := ClipRegionOutput{TrackIndex: input.TrackIndex, ClipIndex: input.ClipIndex}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "start_marker"); err == nil {
-				out.StartMarker, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "start_marker"); err == nil {
+				out.StartMarker, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "end_marker"); err == nil {
-				out.EndMarker, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "end_marker"); err == nil {
+				out.EndMarker, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "loop_start"); err == nil {
-				out.LoopStart, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "loop_start"); err == nil {
+				out.LoopStart, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, input.TrackIndex, input.ClipIndex, "loop_end"); err == nil {
-				out.LoopEnd, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, input.TrackIndex, input.ClipIndex, "loop_end"); err == nil {
+				out.LoopEnd, _ = osc.AsFloat64(v)
 			}
 			return out, nil
 		},
@@ -358,8 +282,8 @@ type ExtractClipRegionOutput struct {
 	Name        string  `json:"name,omitempty"`
 }
 
-func NewAbletonExtractClipRegion(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[ExtractClipRegionInput, ExtractClipRegionOutput]{
+func newAbletonExtractClipRegion(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ExtractClipRegionInput, ExtractClipRegionOutput]{
 		Name:        "ableton_extract_clip_region",
 		Description: "Ableton Live: copy a region [start_beats, end_beats] of an existing audio clip into an empty slot as a new clip (non-destructive chop). Duplicates the source, then focuses markers/loop to the region. Turns one long sample into per-hit clips. Uses stock AbletonOSC",
 		Annotations: mcpserver.Mutation(),
@@ -379,26 +303,21 @@ func NewAbletonExtractClipRegion(client *abletonosc.Client) mcpserver.Tool {
 			if input.EndBeats <= input.StartBeats {
 				return ExtractClipRegionOutput{}, errors.New("end_beats must be > start_beats")
 			}
-			if err := requireAudioClip(client, input.TrackIndex, input.SourceClipIndex); err != nil {
+			if err := requireAudioClip(ctx, client, input.TrackIndex, input.SourceClipIndex); err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
-			if v, err := clipGet(client, input.TrackIndex, input.SourceClipIndex, "length"); err == nil {
-				if srcLen, e := abletonosc.AsFloat64(v); e == nil && input.EndBeats > srcLen+1e-6 {
-					return ExtractClipRegionOutput{}, fmt.Errorf("end_beats %.3f exceeds source clip length %.3f beats", input.EndBeats, srcLen)
-				}
+			if srcLen, err := client.ClipLength(ctx, input.TrackIndex, input.SourceClipIndex); err == nil && input.EndBeats > srcLen+1e-6 {
+				return ExtractClipRegionOutput{}, fmt.Errorf("end_beats %.3f exceeds source clip length %.3f beats", input.EndBeats, srcLen)
 			}
-			if has, err := slotHasClip(client, input.TrackIndex, input.TargetClipIndex); err != nil {
+			if has, err := client.SlotHasClip(ctx, input.TrackIndex, input.TargetClipIndex); err != nil {
 				return ExtractClipRegionOutput{}, fmt.Errorf("check target slot: %w", err)
 			} else if has {
 				return ExtractClipRegionOutput{}, fmt.Errorf("target slot %d is not empty; choose an empty slot", input.TargetClipIndex)
 			}
-			// AbletonOSC expects (src_track, src_clip, target_track, target_clip).
-			if err := client.Send("/live/clip_slot/duplicate_clip_to",
-				int32(input.TrackIndex), int32(input.SourceClipIndex),
-				int32(input.TrackIndex), int32(input.TargetClipIndex)); err != nil {
+			if err := client.DuplicateClipTo(ctx, input.TrackIndex, input.SourceClipIndex, input.TrackIndex, input.TargetClipIndex); err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
-			has, err := slotHasClip(client, input.TrackIndex, input.TargetClipIndex)
+			has, err := client.SlotHasClip(ctx, input.TrackIndex, input.TargetClipIndex)
 			if err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
@@ -411,53 +330,46 @@ func NewAbletonExtractClipRegion(client *abletonosc.Client) mcpserver.Tool {
 				loopOn = *input.Loop
 			}
 			t, c := input.TrackIndex, input.TargetClipIndex
-			setClip := func(prop string, val interface{}) error {
-				return client.Send("/live/clip/set/"+prop, int32(t), int32(c), val)
-			}
-			loopVal := int32(0)
-			if loopOn {
-				loopVal = 1
-			}
 			// Focus the duplicated (full-length) clip down to the region. Order is
 			// safe because the region is a sub-range of the existing [0, length].
-			if err := setClip("looping", loopVal); err != nil {
+			if err := client.SetClipLooping(ctx, t, c, loopOn); err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
-			if err := setClip("start_marker", float32(input.StartBeats)); err != nil {
+			if err := client.SetClipProperty(ctx, t, c, "start_marker", float32(input.StartBeats)); err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
-			if err := setClip("end_marker", float32(input.EndBeats)); err != nil {
+			if err := client.SetClipProperty(ctx, t, c, "end_marker", float32(input.EndBeats)); err != nil {
 				return ExtractClipRegionOutput{}, err
 			}
 			if loopOn {
-				if err := setClip("loop_start", float32(input.StartBeats)); err != nil {
+				if err := client.SetClipProperty(ctx, t, c, "loop_start", float32(input.StartBeats)); err != nil {
 					return ExtractClipRegionOutput{}, err
 				}
-				if err := setClip("loop_end", float32(input.EndBeats)); err != nil {
+				if err := client.SetClipProperty(ctx, t, c, "loop_end", float32(input.EndBeats)); err != nil {
 					return ExtractClipRegionOutput{}, err
 				}
 			}
 			if input.Name != "" {
-				if err := setClip("name", input.Name); err != nil {
+				if err := client.SetClipName(ctx, t, c, input.Name); err != nil {
 					return ExtractClipRegionOutput{}, err
 				}
 			}
 
 			out := ExtractClipRegionOutput{TrackIndex: t, ClipIndex: c, Name: input.Name}
-			if v, err := clipGet(client, t, c, "start_marker"); err == nil {
-				out.StartMarker, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, t, c, "start_marker"); err == nil {
+				out.StartMarker, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, t, c, "end_marker"); err == nil {
-				out.EndMarker, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, t, c, "end_marker"); err == nil {
+				out.EndMarker, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, t, c, "loop_start"); err == nil {
-				out.LoopStart, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, t, c, "loop_start"); err == nil {
+				out.LoopStart, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, t, c, "loop_end"); err == nil {
-				out.LoopEnd, _ = abletonosc.AsFloat64(v)
+			if v, err := client.ClipProperty(ctx, t, c, "loop_end"); err == nil {
+				out.LoopEnd, _ = osc.AsFloat64(v)
 			}
-			if v, err := clipGet(client, t, c, "length"); err == nil {
-				out.LengthBeats, _ = abletonosc.AsFloat64(v)
+			if l, err := client.ClipLength(ctx, t, c); err == nil {
+				out.LengthBeats = l
 			}
 			return out, nil
 		},

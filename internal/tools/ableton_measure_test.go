@@ -1,11 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audioanalyze"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
 
@@ -24,9 +26,9 @@ type scriptedMeasureDeps struct {
 	windows []audioanalyze.Options
 }
 
-func (s *scriptedMeasureDeps) deps(live *fakeRecorder, store referenceStore) measureDeps {
+func (s *scriptedMeasureDeps) deps(f *fakeRecorder, store ReferenceStore) measureDeps {
 	return measureDeps{
-		record:   live.deps(),
+		record:   f.deps(),
 		duration: func(string) (float64, error) { return 60, nil },
 		analyze: func(_ string, opts audioanalyze.Options) (audioanalyze.Result, error) {
 			s.windows = append(s.windows, opts)
@@ -40,9 +42,9 @@ func (s *scriptedMeasureDeps) deps(live *fakeRecorder, store referenceStore) mea
 	}
 }
 
-func countCalls(live *fakeRecorder, address string) int {
+func countCalls(f *fakeRecorder, address string) int {
 	n := 0
-	for _, a := range live.addresses() {
+	for _, a := range f.addresses() {
 		if a == address {
 			n++
 		}
@@ -53,9 +55,9 @@ func countCalls(live *fakeRecorder, address string) int {
 func TestMeasureMixRecordsMeasuresAndTidiesUp(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10.5, 9.4, -6)}}
-	got, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{SceneIndex: scene(1), Bars: 2})
+	got, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{SceneIndex: scene(1), Bars: 2})
 	if err != nil {
 		t.Fatalf("measureMixTool() error = %v", err)
 	}
@@ -66,20 +68,20 @@ func TestMeasureMixRecordsMeasuresAndTidiesUp(t *testing.T) {
 	if w := script.windows[0]; w.StartSec != 1.25 || w.EndSec != 5.25 {
 		t.Errorf("analysis window = [%v, %v], want [1.25, 5.25]", w.StartSec, w.EndSec)
 	}
-	if countCalls(live, "/live/clip_slot/delete_clip") != 1 || live.hasClip[2][0] {
-		t.Errorf("the recorded clip should be deleted afterwards; calls = %v", live.addresses())
+	if countCalls(f, "/live/clip_slot/delete_clip") != 1 || f.hasClip[2][0] {
+		t.Errorf("the recorded clip should be deleted afterwards; calls = %v", f.addresses())
 	}
 }
 
 func TestMeasureMixKeepsTheRecordingWhenAsked(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10, 9, -6)}}
-	if _, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{Bars: 1, KeepRecording: true}); err != nil {
+	if _, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{Bars: 1, KeepRecording: true}); err != nil {
 		t.Fatalf("measureMixTool() error = %v", err)
 	}
-	if countCalls(live, "/live/clip_slot/delete_clip") != 0 {
+	if countCalls(f, "/live/clip_slot/delete_clip") != 0 {
 		t.Error("keep_recording must leave the clip in place")
 	}
 }
@@ -87,9 +89,9 @@ func TestMeasureMixKeepsTheRecordingWhenAsked(t *testing.T) {
 func TestMeasureMixDefaultsToEightBars(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10, 9, -6)}}
-	if _, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{}); err != nil {
+	if _, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{}); err != nil {
 		t.Fatalf("measureMixTool() error = %v", err)
 	}
 	// Eight bars of 4/4 at 120 BPM are 16 s.
@@ -105,10 +107,10 @@ func TestMeasureMixComparesWithReferences(t *testing.T) {
 	if _, err := store.Save(reference.Profile{Name: "envy", Mix: testMix(-9.5, 9.6, -13)}); err != nil {
 		t.Fatal(err)
 	}
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10.9, 9.4, -6.5)}}
 
-	got, err := measureMixTool(live, script.deps(live, store), MeasureMixInput{Bars: 2, References: []reference.Weight{{Name: "envy"}}})
+	got, err := measureMixTool(context.Background(), live.New(f), script.deps(f, store), MeasureMixInput{Bars: 2, References: []reference.Weight{{Name: "envy"}}})
 	if err != nil {
 		t.Fatalf("measureMixTool() error = %v", err)
 	}
@@ -123,29 +125,29 @@ func TestMeasureMixComparesWithReferences(t *testing.T) {
 func TestMeasureMixFailsOnAnUnknownReferenceBeforeRecording(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10, 9, -6)}}
-	_, err := measureMixTool(live, script.deps(live, newReferenceTestStore(t)), MeasureMixInput{References: []reference.Weight{{Name: "nope"}}})
+	_, err := measureMixTool(context.Background(), live.New(f), script.deps(f, newReferenceTestStore(t)), MeasureMixInput{References: []reference.Weight{{Name: "nope"}}})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "unknown_reference" {
 		t.Fatalf("error = %v, want unknown_reference", err)
 	}
-	if len(live.calls) != 0 {
-		t.Errorf("Live was touched before the references were checked: %v", live.addresses())
+	if len(f.calls) != 0 {
+		t.Errorf("Live was touched before the references were checked: %v", f.addresses())
 	}
 }
 
 func TestMeasureMixMeasuresGroupsBySoloingThem(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
-	live.solo = []bool{false, true, false} // the listener had Bass soloed
+	f := newFakeRecorder()
+	f.solo = []bool{false, true, false} // the listener had Bass soloed
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{
 		testMix(-10, 9, -6),     // full mix
 		testMix(-17.5, 12, -30), // drums
 		testMix(-11, 8.5, -3),   // bass
 	}}
-	got, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{Bars: 1, Groups: []MeasureGroup{
+	got, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{Bars: 1, Groups: []MeasureGroup{
 		{Name: "drums", TrackIndices: []int{0}},
 		{Name: "bass", TrackIndices: []int{1}},
 	}})
@@ -155,27 +157,27 @@ func TestMeasureMixMeasuresGroupsBySoloingThem(t *testing.T) {
 	if len(got.Groups) != 2 || got.Groups[0].LevelVsMixDB != -7.5 || got.Groups[1].LevelVsMixDB != -1 {
 		t.Errorf("groups = %+v, want drums -7.5 dB and bass -1 dB against the mix", got.Groups)
 	}
-	if len(got.RecordedFiles) != 3 || countCalls(live, "/live/clip_slot/delete_clip") != 3 {
+	if len(got.RecordedFiles) != 3 || countCalls(f, "/live/clip_slot/delete_clip") != 3 {
 		t.Errorf("three passes should record and tidy three clips: files = %v", got.RecordedFiles)
 	}
-	if live.solo[0] || !live.solo[1] || live.solo[2] {
-		t.Errorf("solo states = %v, want the listener's own solo (Bass) restored", live.solo)
+	if f.solo[0] || !f.solo[1] || f.solo[2] {
+		t.Errorf("solo states = %v, want the listener's own solo (Bass) restored", f.solo)
 	}
 }
 
 func TestMeasureMixRejectsASilentRecordingAndStillTidiesUp(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	silent := testMix(-120, 0, -120)
 	silent.SamplePeakDBFS = -120
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{silent}}
-	_, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{Bars: 1})
+	_, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{Bars: 1})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "recording_silent" {
 		t.Fatalf("error = %v, want recording_silent", err)
 	}
-	if countCalls(live, "/live/clip_slot/delete_clip") != 1 {
+	if countCalls(f, "/live/clip_slot/delete_clip") != 1 {
 		t.Error("a failed measurement should not leave its clip behind")
 	}
 }
@@ -183,9 +185,9 @@ func TestMeasureMixRejectsASilentRecordingAndStillTidiesUp(t *testing.T) {
 func TestMeasureMixWarnsWhenTheMasterIsSquashed(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeRecorder()
+	f := newFakeRecorder()
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-7, 6.5, -6)}}
-	got, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{Bars: 1})
+	got, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{Bars: 1})
 	if err != nil {
 		t.Fatalf("measureMixTool() error = %v", err)
 	}
@@ -199,10 +201,10 @@ func TestMeasureMixRefusesAWindowTooShortToAnalyzeBeforeRecording(t *testing.T) 
 
 	// At 300 BPM a 4/4 bar lasts 0.8 s, and the analysis needs a full second.
 	// Finding that out after a real-time pass would waste the pass.
-	live := newFakeRecorder()
-	live.tempo = 300
+	f := newFakeRecorder()
+	f.tempo = 300
 	script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10, 9, -6)}}
-	_, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{Bars: 1})
+	_, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{Bars: 1})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "window_too_short" {
 		t.Fatalf("error = %v, want window_too_short", err)
@@ -210,12 +212,12 @@ func TestMeasureMixRefusesAWindowTooShortToAnalyzeBeforeRecording(t *testing.T) 
 	if !strings.Contains(actionableErr.NextStep, "2 bars") {
 		t.Errorf("next step = %q, want it to say how many bars are enough (2)", actionableErr.NextStep)
 	}
-	if len(live.calls) != 0 || len(script.windows) != 0 {
-		t.Errorf("Live was touched (%v) or audio analyzed (%d) for a pass that could never be measured", live.addresses(), len(script.windows))
+	if len(f.calls) != 0 || len(script.windows) != 0 {
+		t.Errorf("Live was touched (%v) or audio analyzed (%d) for a pass that could never be measured", f.addresses(), len(script.windows))
 	}
 
 	// Two bars are 1.6 s: fine.
-	if _, err := measureMixTool(live, script.deps(live, nil), MeasureMixInput{Bars: 2}); err != nil {
+	if _, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), MeasureMixInput{Bars: 2}); err != nil {
 		t.Errorf("two bars at 300 BPM: %v", err)
 	}
 }
@@ -232,12 +234,12 @@ func TestMeasureMixValidatesItsInput(t *testing.T) {
 		"negative track":   {Groups: []MeasureGroup{{Name: "drums", TrackIndices: []int{-1}}}},
 		"too many groups":  {Groups: make([]MeasureGroup, 7)},
 	} {
-		live := newFakeRecorder()
+		f := newFakeRecorder()
 		script := &scriptedMeasureDeps{mixes: []audioanalyze.MixProfile{testMix(-10, 9, -6)}}
-		if _, err := measureMixTool(live, script.deps(live, nil), input); err == nil {
+		if _, err := measureMixTool(context.Background(), live.New(f), script.deps(f, nil), input); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
-		if len(live.calls) != 0 {
+		if len(f.calls) != 0 {
 			t.Errorf("%s: Live was touched by an invalid request", name)
 		}
 	}

@@ -1,25 +1,28 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type variationCall struct {
 	address string
-	args    []interface{}
+	args    []any
 }
 
 type variationStub struct {
-	queries map[string][]interface{}
+	queries map[string][]any
 	calls   []variationCall
 	sendErr map[string]error
 }
 
-func (s *variationStub) Query(address string, args ...interface{}) ([]interface{}, error) {
-	s.calls = append(s.calls, variationCall{address: "Query:" + address, args: append([]interface{}{}, args...)})
+func (s *variationStub) Query(_ context.Context, address string, args ...any) ([]any, error) {
+	s.calls = append(s.calls, variationCall{address: "Query:" + address, args: append([]any{}, args...)})
 	res, ok := s.queries[address]
 	if !ok {
 		return nil, errors.New("unexpected query: " + address)
@@ -27,8 +30,8 @@ func (s *variationStub) Query(address string, args ...interface{}) ([]interface{
 	return res, nil
 }
 
-func (s *variationStub) Send(address string, args ...interface{}) error {
-	s.calls = append(s.calls, variationCall{address: "Send:" + address, args: append([]interface{}{}, args...)})
+func (s *variationStub) Send(_ context.Context, address string, args ...any) error {
+	s.calls = append(s.calls, variationCall{address: "Send:" + address, args: append([]any{}, args...)})
 	return s.sendErr[address]
 }
 
@@ -74,8 +77,8 @@ func TestCreateDrumVariationGroovePreservesSource(t *testing.T) {
 
 	strength := 0.5
 	seed := int64(42)
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(1), int32(2), false},
 			"/live/clip/get/notes": {
 				int32(1), int32(0),
@@ -87,7 +90,7 @@ func TestCreateDrumVariationGroovePreservesSource(t *testing.T) {
 		sendErr: map[string]error{},
 	}
 
-	got, err := createDrumVariation(client, CreateDrumVariationInput{
+	got, err := createDrumVariation(context.Background(), live.New(stub), CreateDrumVariationInput{
 		TrackIndex:      1,
 		SourceClipIndex: 0,
 		TargetClipIndex: 2,
@@ -101,13 +104,13 @@ func TestCreateDrumVariationGroovePreservesSource(t *testing.T) {
 	if got.NotesChanged != 2 || got.NotesAdded != 0 {
 		t.Errorf("result = %#v, want two changed and zero added", got)
 	}
-	if hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") == false {
+	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") == false {
 		t.Error("expected clip duplication")
 	}
-	if hasVariationSend(client.calls, "/live/clip/remove/notes") == false {
+	if hasVariationSend(stub.calls, "/live/clip/remove/notes") == false {
 		t.Error("expected only the duplicated clip to be cleared")
 	}
-	if hasVariationSendWithClip(client.calls, "/live/clip/remove/notes", 0) {
+	if hasVariationSendWithClip(stub.calls, "/live/clip/remove/notes", 0) {
 		t.Error("source clip must not be cleared")
 	}
 }
@@ -117,8 +120,8 @@ func TestCreateDrumVariationDensityFiresTarget(t *testing.T) {
 
 	seed := int64(1)
 	strength := 1.0
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), false},
 			"/live/clip/get/notes": {
 				int32(0), int32(0),
@@ -129,7 +132,7 @@ func TestCreateDrumVariationDensityFiresTarget(t *testing.T) {
 		sendErr: map[string]error{},
 	}
 
-	got, err := createDrumVariation(client, CreateDrumVariationInput{
+	got, err := createDrumVariation(context.Background(), live.New(stub), CreateDrumVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -144,7 +147,7 @@ func TestCreateDrumVariationDensityFiresTarget(t *testing.T) {
 	if got.NotesAdded == 0 {
 		t.Error("density variation should add notes")
 	}
-	if !got.Fired || !hasVariationSend(client.calls, "/live/clip_slot/fire") {
+	if !got.Fired || !hasVariationSend(stub.calls, "/live/clip_slot/fire") {
 		t.Error("expected target clip to fire")
 	}
 }
@@ -152,13 +155,13 @@ func TestCreateDrumVariationDensityFiresTarget(t *testing.T) {
 func TestCreateDrumVariationRejectsOccupiedTarget(t *testing.T) {
 	t.Parallel()
 
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), true},
 		},
 		sendErr: map[string]error{},
 	}
-	_, err := createDrumVariation(client, CreateDrumVariationInput{
+	_, err := createDrumVariation(context.Background(), live.New(stub), CreateDrumVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -167,7 +170,7 @@ func TestCreateDrumVariationRejectsOccupiedTarget(t *testing.T) {
 	if err == nil {
 		t.Fatal("createDrumVariation() error = nil, want occupied-target error")
 	}
-	if hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") {
+	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("should not duplicate onto an occupied target")
 	}
 }
@@ -175,7 +178,7 @@ func TestCreateDrumVariationRejectsOccupiedTarget(t *testing.T) {
 func TestCreateDrumVariationRejectsSameSlot(t *testing.T) {
 	t.Parallel()
 
-	_, err := createDrumVariation(&variationStub{}, CreateDrumVariationInput{
+	_, err := createDrumVariation(context.Background(), live.New(&variationStub{}), CreateDrumVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 1,
 		TargetClipIndex: 1,
@@ -190,8 +193,8 @@ func TestCreateDrumVariationRejectsNoopDensity(t *testing.T) {
 	t.Parallel()
 
 	strength := 0.0
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), false},
 			"/live/clip/get/notes": {
 				int32(0), int32(0),
@@ -201,7 +204,7 @@ func TestCreateDrumVariationRejectsNoopDensity(t *testing.T) {
 		},
 		sendErr: map[string]error{},
 	}
-	_, err := createDrumVariation(client, CreateDrumVariationInput{
+	_, err := createDrumVariation(context.Background(), live.New(stub), CreateDrumVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -211,7 +214,7 @@ func TestCreateDrumVariationRejectsNoopDensity(t *testing.T) {
 	if err == nil {
 		t.Fatal("createDrumVariation() error = nil, want no-op density error")
 	}
-	if hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") {
+	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("no-op density must not duplicate a B clip")
 	}
 }
@@ -220,8 +223,8 @@ func TestCreateDrumVariationRejectsNoopFill(t *testing.T) {
 	t.Parallel()
 
 	// Clip shorter than 1 beat: fillNotes returns nothing.
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), false},
 			"/live/clip/get/notes": {
 				int32(0), int32(0),
@@ -231,7 +234,7 @@ func TestCreateDrumVariationRejectsNoopFill(t *testing.T) {
 		},
 		sendErr: map[string]error{},
 	}
-	_, err := createDrumVariation(client, CreateDrumVariationInput{
+	_, err := createDrumVariation(context.Background(), live.New(stub), CreateDrumVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -240,7 +243,7 @@ func TestCreateDrumVariationRejectsNoopFill(t *testing.T) {
 	if err == nil {
 		t.Fatal("createDrumVariation() error = nil, want no-op fill error")
 	}
-	if hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") {
+	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("no-op fill must not duplicate a B clip")
 	}
 }
@@ -250,8 +253,8 @@ func TestCreateDrumVariationRejectsNoopGroove(t *testing.T) {
 
 	strength := 0.0
 	seed := int64(7)
-	client := &variationStub{
-		queries: map[string][]interface{}{
+	stub := &variationStub{
+		queries: map[string][]any{
 			"/live/clip_slot/get/has_clip": {int32(0), int32(1), false},
 			"/live/clip/get/notes": {
 				int32(0), int32(0),
@@ -261,7 +264,7 @@ func TestCreateDrumVariationRejectsNoopGroove(t *testing.T) {
 		},
 		sendErr: map[string]error{},
 	}
-	_, err := createDrumVariation(client, CreateDrumVariationInput{
+	_, err := createDrumVariation(context.Background(), live.New(stub), CreateDrumVariationInput{
 		TrackIndex:      0,
 		SourceClipIndex: 0,
 		TargetClipIndex: 1,
@@ -272,7 +275,7 @@ func TestCreateDrumVariationRejectsNoopGroove(t *testing.T) {
 	if err == nil {
 		t.Fatal("createDrumVariation() error = nil, want no-op groove error")
 	}
-	if hasVariationSend(client.calls, "/live/clip_slot/duplicate_clip_to") {
+	if hasVariationSend(stub.calls, "/live/clip_slot/duplicate_clip_to") {
 		t.Error("no-op groove must not duplicate a B clip")
 	}
 }

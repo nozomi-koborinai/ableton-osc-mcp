@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 const (
@@ -22,7 +25,7 @@ type SongSection struct {
 	Name       string `json:"name,omitempty" jsonschema:"Section name, e.g. Intro or Hook 1 (default: the scene's name)"`
 }
 
-func invalidSongPlan(format string, args ...interface{}) error {
+func invalidSongPlan(format string, args ...any) error {
 	return actionable("invalid_song_plan", fmt.Sprintf(format, args...),
 		"Fix that and call again. Nothing in Live was touched.")
 }
@@ -53,8 +56,8 @@ func validateSongSections(sections []SongSection) error {
 
 // resolveSongSections makes sure every scene exists and gives each section a
 // name: its own, else its scene's, else its number. It only reads.
-func resolveSongSections(client oscQuerier, sections []SongSection) ([]SongSection, error) {
-	names, err := querySceneNames(client)
+func resolveSongSections(ctx context.Context, client *live.Client, sections []SongSection) ([]SongSection, error) {
+	names, err := client.SceneNames(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get scene names: %w", err)
 	}

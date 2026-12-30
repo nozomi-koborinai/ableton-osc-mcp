@@ -5,9 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -39,45 +38,32 @@ type SetDeviceParameterInput struct {
 	Value          float64 `json:"value" jsonschema:"Parameter value to set"`
 }
 
-// buildDeviceParameters merges the parallel parameter lists returned by AbletonOSC
-// into structured parameters. displays and quantized are best-effort: they may be
-// empty (patch missing) or shorter than names, in which case those fields are left
-// unset. values/mins/maxs must all match names in length.
-func buildDeviceParameters(names []string, values, mins, maxs, displays, quantized []interface{}) ([]DeviceParameter, error) {
-	if len(values) != len(names) || len(mins) != len(names) || len(maxs) != len(names) {
-		return nil, fmt.Errorf("parameter list length mismatch: names=%d values=%d mins=%d maxs=%d",
-			len(names), len(values), len(mins), len(maxs))
+func deviceParametersFromLive(in []live.DeviceParameter) []DeviceParameter {
+	out := make([]DeviceParameter, 0, len(in))
+	for _, p := range in {
+		out = append(out, DeviceParameter{
+			Index:        p.Index,
+			Name:         p.Name,
+			Value:        p.Value,
+			DisplayValue: p.DisplayValue,
+			Min:          p.Min,
+			Max:          p.Max,
+			IsQuantized:  p.IsQuantized,
+		})
 	}
-	params := make([]DeviceParameter, 0, len(names))
-	for i := range names {
-		val, err := abletonosc.AsFloat64(values[i])
-		if err != nil {
-			return nil, err
-		}
-		mn, err := abletonosc.AsFloat64(mins[i])
-		if err != nil {
-			return nil, err
-		}
-		mx, err := abletonosc.AsFloat64(maxs[i])
-		if err != nil {
-			return nil, err
-		}
-		param := DeviceParameter{Index: i, Name: names[i], Value: val, Min: mn, Max: mx}
-		if i < len(displays) {
-			param.DisplayValue = fmt.Sprint(displays[i])
-		}
-		if i < len(quantized) {
-			if q, err := abletonosc.AsBool(quantized[i]); err == nil {
-				param.IsQuantized = &q
-			}
-		}
-		params = append(params, param)
-	}
-	return params, nil
+	return out
 }
 
-func NewAbletonGetDeviceParameters(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[GetDeviceParametersInput, DeviceParametersOutput]{
+func buildDeviceParameters(names []string, values, mins, maxs, displays, quantized []any) ([]DeviceParameter, error) {
+	raw, err := live.BuildDeviceParameters(names, values, mins, maxs, displays, quantized)
+	if err != nil {
+		return nil, err
+	}
+	return deviceParametersFromLive(raw), nil
+}
+
+func newAbletonGetDeviceParameters(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[GetDeviceParametersInput, DeviceParametersOutput]{
 		Name:        "ableton_get_device_parameters",
 		Description: "Ableton Live: get all parameters of a device on a track, including human-readable display values (units/enum names) when the browser patch is installed",
 		Annotations: mcpserver.ReadOnly(),
@@ -88,73 +74,21 @@ func NewAbletonGetDeviceParameters(client *abletonosc.Client) mcpserver.Tool {
 			if input.DeviceIndex < 0 {
 				return DeviceParametersOutput{}, errors.New("device_index must be >= 0")
 			}
-
-			args := []interface{}{int32(input.TrackIndex), int32(input.DeviceIndex)}
-
-			namesRes, err := client.Query("/live/device/get/parameters/name", args...)
+			params, err := client.DeviceParameters(ctx, input.TrackIndex, input.DeviceIndex)
 			if err != nil {
 				return DeviceParametersOutput{}, err
 			}
-			if err := ensureResponseLen(namesRes, 2); err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			names := toStringSlice(namesRes[2:])
-
-			valuesRes, err := client.Query("/live/device/get/parameters/value", args...)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			if err := ensureResponseLen(valuesRes, 2); err != nil {
-				return DeviceParametersOutput{}, err
-			}
-
-			minsRes, err := client.Query("/live/device/get/parameters/min", args...)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			if err := ensureResponseLen(minsRes, 2); err != nil {
-				return DeviceParametersOutput{}, err
-			}
-
-			maxsRes, err := client.Query("/live/device/get/parameters/max", args...)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-			if err := ensureResponseLen(maxsRes, 2); err != nil {
-				return DeviceParametersOutput{}, err
-			}
-
-			values := valuesRes[2:]
-			mins := minsRes[2:]
-			maxs := maxsRes[2:]
-
-			// Display strings (e.g. "37.0 Hz", "1/2", "Ins") come from the browser
-			// patch's /live/device/get/parameters/value_string. is_quantized is stock
-			// AbletonOSC. Both are best-effort so numeric params still return without them.
-			var displays, quantized []interface{}
-			if dispRes, err := client.Query("/live/device/get/parameters/value_string", args...); err == nil && len(dispRes) >= 2 {
-				displays = dispRes[2:]
-			}
-			if quantRes, err := client.Query("/live/device/get/parameters/is_quantized", args...); err == nil && len(quantRes) >= 2 {
-				quantized = quantRes[2:]
-			}
-
-			params, err := buildDeviceParameters(names, values, mins, maxs, displays, quantized)
-			if err != nil {
-				return DeviceParametersOutput{}, err
-			}
-
 			return DeviceParametersOutput{
 				TrackIndex:  input.TrackIndex,
 				DeviceIndex: input.DeviceIndex,
-				Parameters:  params,
+				Parameters:  deviceParametersFromLive(params),
 			}, nil
 		},
 	})
 }
 
-func NewAbletonSetDeviceParameter(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetDeviceParameterInput, SentOutput]{
+func newAbletonSetDeviceParameter(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetDeviceParameterInput, SentOutput]{
 		Name:        "ableton_set_device_parameter",
 		Description: "Ableton Live: set a device parameter value",
 		Annotations: mcpserver.Idempotent(),
@@ -168,12 +102,7 @@ func NewAbletonSetDeviceParameter(client *abletonosc.Client) mcpserver.Tool {
 			if input.ParameterIndex < 0 {
 				return SentOutput{}, errors.New("parameter_index must be >= 0")
 			}
-			if err := client.Send("/live/device/set/parameter/value",
-				int32(input.TrackIndex),
-				int32(input.DeviceIndex),
-				int32(input.ParameterIndex),
-				float32(input.Value),
-			); err != nil {
+			if err := client.SetDeviceParameter(ctx, input.TrackIndex, input.DeviceIndex, input.ParameterIndex, input.Value); err != nil {
 				return SentOutput{}, err
 			}
 			return SentOutput{Sent: true}, nil
@@ -198,57 +127,25 @@ type SetDeviceParameterStringOutput struct {
 	Options        []string `json:"options,omitempty" jsonschema:"Available enum options when status is no_match"`
 }
 
-func parseSetDeviceParameterStringResponse(res []interface{}) (SetDeviceParameterStringOutput, error) {
-	if err := ensureResponseLen(res, 4); err != nil {
-		return SetDeviceParameterStringOutput{}, err
-	}
-	trackIndex, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return SetDeviceParameterStringOutput{}, fmt.Errorf("parse track_index: %w", err)
-	}
-	deviceIndex, err := abletonosc.AsInt(res[1])
-	if err != nil {
-		return SetDeviceParameterStringOutput{}, fmt.Errorf("parse device_index: %w", err)
-	}
-	parameterIndex, err := abletonosc.AsInt(res[2])
-	if err != nil {
-		return SetDeviceParameterStringOutput{}, fmt.Errorf("parse parameter_index: %w", err)
-	}
-	status := fmt.Sprint(res[3])
-	out := SetDeviceParameterStringOutput{
-		TrackIndex:     trackIndex,
-		DeviceIndex:    deviceIndex,
-		ParameterIndex: parameterIndex,
-		Status:         status,
-	}
-	switch status {
-	case "set":
-		if len(res) >= 6 {
-			if v, err := abletonosc.AsFloat64(res[4]); err == nil {
-				out.Value = v
-			}
-			out.DisplayValue = fmt.Sprint(res[5])
-		}
-		return out, nil
-	case "no_match":
-		target := ""
-		if len(res) > 4 {
-			target = fmt.Sprint(res[4])
-		}
-		if len(res) > 5 {
-			out.Options = toStringSlice(res[5:])
-		}
-		if len(out.Options) > 0 {
-			return out, fmt.Errorf("no value matched %q; options: %s", target, strings.Join(out.Options, ", "))
-		}
-		return out, fmt.Errorf("no value matched %q for parameter index %d", target, parameterIndex)
-	default:
-		return out, fmt.Errorf("set parameter string failed: status=%s reply=%v", status, res)
+func convertSetParamStringResult(r live.SetParameterStringResult) SetDeviceParameterStringOutput {
+	return SetDeviceParameterStringOutput{
+		TrackIndex:     r.TrackIndex,
+		DeviceIndex:    r.DeviceIndex,
+		ParameterIndex: r.ParameterIndex,
+		Status:         r.Status,
+		Value:          r.Value,
+		DisplayValue:   r.DisplayValue,
+		Options:        r.Options,
 	}
 }
 
-func NewAbletonSetDeviceParameterString(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SetDeviceParameterStringInput, SetDeviceParameterStringOutput]{
+func parseSetDeviceParameterStringResponse(res []any) (SetDeviceParameterStringOutput, error) {
+	r, err := live.ParseSetDeviceParameterString(res)
+	return convertSetParamStringResult(r), err
+}
+
+func newAbletonSetDeviceParameterString(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SetDeviceParameterStringInput, SetDeviceParameterStringOutput]{
 		Name:        "ableton_set_device_parameter_string",
 		Description: "Ableton Live: set a device parameter from a human-readable string such as an enum name (Ins) or a numeric value with unit (180 Hz, -3.5 dB, 50 %); requires the browser patch",
 		Annotations: mcpserver.Idempotent(),
@@ -266,18 +163,15 @@ func NewAbletonSetDeviceParameterString(client *abletonosc.Client) mcpserver.Too
 			if value == "" {
 				return SetDeviceParameterStringOutput{}, errors.New("value is required")
 			}
-			res, err := client.QueryWithTimeout(
-				3*time.Second,
-				"/live/device/set/parameter/string",
-				int32(input.TrackIndex),
-				int32(input.DeviceIndex),
-				int32(input.ParameterIndex),
-				value,
-			)
+			r, err := client.SetDeviceParameterString(ctx, input.TrackIndex, input.DeviceIndex, input.ParameterIndex, value)
+			out := convertSetParamStringResult(r)
 			if err != nil {
-				return SetDeviceParameterStringOutput{}, fmt.Errorf("set parameter string failed (browser patch required): %w", err)
+				if out.Status != "" {
+					return out, err
+				}
+				return out, fmt.Errorf("set parameter string failed (browser patch required): %w", err)
 			}
-			return parseSetDeviceParameterStringResponse(res)
+			return out, nil
 		},
 	})
 }
@@ -297,48 +191,24 @@ type DeleteDeviceOutput struct {
 	DevicesAfter  *int   `json:"devices_after,omitempty" jsonschema:"Device count after deletion; confirms success"`
 }
 
-func parseDeleteDeviceResponse(res []interface{}) (DeleteDeviceOutput, error) {
-	if err := ensureResponseLen(res, 3); err != nil {
-		return DeleteDeviceOutput{}, err
+func convertDeleteDeviceResult(r live.DeleteDeviceResult) DeleteDeviceOutput {
+	return DeleteDeviceOutput{
+		TrackIndex:    r.TrackIndex,
+		DeviceIndex:   r.DeviceIndex,
+		Status:        r.Status,
+		DeviceName:    r.DeviceName,
+		DevicesBefore: r.DevicesBefore,
+		DevicesAfter:  r.DevicesAfter,
 	}
-	trackIndex, err := abletonosc.AsInt(res[0])
-	if err != nil {
-		return DeleteDeviceOutput{}, fmt.Errorf("parse track_index: %w", err)
-	}
-	deviceIndex, err := abletonosc.AsInt(res[1])
-	if err != nil {
-		return DeleteDeviceOutput{}, fmt.Errorf("parse device_index: %w", err)
-	}
-	status := fmt.Sprint(res[2])
-	out := DeleteDeviceOutput{
-		TrackIndex:  trackIndex,
-		DeviceIndex: deviceIndex,
-		Status:      status,
-	}
-	if status != "deleted" {
-		detail := ""
-		if len(res) > 3 {
-			detail = fmt.Sprint(res[3])
-		}
-		if detail != "" {
-			return out, fmt.Errorf("delete device failed: status=%s detail=%s", status, detail)
-		}
-		return out, fmt.Errorf("delete device failed: status=%s", status)
-	}
-	if len(res) >= 6 {
-		out.DeviceName = fmt.Sprint(res[3])
-		if b, err := abletonosc.AsInt(res[4]); err == nil {
-			out.DevicesBefore = &b
-		}
-		if a, err := abletonosc.AsInt(res[5]); err == nil {
-			out.DevicesAfter = &a
-		}
-	}
-	return out, nil
 }
 
-func NewAbletonDeleteDevice(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[DeleteDeviceInput, DeleteDeviceOutput]{
+func parseDeleteDeviceResponse(res []any) (DeleteDeviceOutput, error) {
+	r, err := live.ParseDeleteDevice(res)
+	return convertDeleteDeviceResult(r), err
+}
+
+func newAbletonDeleteDevice(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[DeleteDeviceInput, DeleteDeviceOutput]{
 		Name:        "ableton_delete_device",
 		Description: "Ableton Live: delete a device from a track by index. Requires confirm=true. Returns device_name and devices_before/after so success is confirmed instead of fire-and-forget; requires the browser patch. To replace a device, delete then load the new one",
 		Annotations: mcpserver.DestructiveIdempotent(),
@@ -353,20 +223,15 @@ func NewAbletonDeleteDevice(client *abletonosc.Client) mcpserver.Tool {
 				fmt.Sprintf("device %d on track %d", input.DeviceIndex, input.TrackIndex)); err != nil {
 				return DeleteDeviceOutput{}, err
 			}
-			res, err := client.QueryWithTimeout(
-				5*time.Second,
-				"/live/device/delete",
-				int32(input.TrackIndex),
-				int32(input.DeviceIndex),
-			)
+			r, err := client.DeleteDevice(ctx, input.TrackIndex, input.DeviceIndex)
+			out := convertDeleteDeviceResult(r)
 			if err != nil {
+				if out.Status != "" {
+					return out, wrapActionable(err, "delete_device_failed",
+						"Call ableton_get_track_devices to verify indices, then retry with confirm=true.")
+				}
 				return DeleteDeviceOutput{}, wrapActionable(err, "delete_device_failed",
 					"Install/update the browser patch and restart Live, or delete the device manually in Live.")
-			}
-			out, perr := parseDeleteDeviceResponse(res)
-			if perr != nil {
-				return out, wrapActionable(perr, "delete_device_failed",
-					"Call ableton_get_track_devices to verify indices, then retry with confirm=true.")
 			}
 			return out, nil
 		},

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -96,34 +96,6 @@ func derefIntOr(p *int, def int) int {
 	return def
 }
 
-// sendSimplerSetSlices replaces the Simpler's manual slices with the given
-// sample-frame positions via the browser patch. Returns the resulting count.
-func sendSimplerSetSlices(client *abletonosc.Client, track, device int, slices []int) (int, error) {
-	args := []interface{}{int32(track), int32(device)}
-	for _, s := range slices {
-		args = append(args, int32(s))
-	}
-	res, err := client.QueryWithTimeout(5*time.Second, "/live/device/simpler/set/slices", args...)
-	if err != nil {
-		return 0, fmt.Errorf("set slices failed (browser patch required): %w", err)
-	}
-	if err := ensureResponseLen(res, 3); err != nil {
-		return 0, err
-	}
-	status := fmt.Sprint(res[2])
-	if status != "ok" {
-		if status == "error" && len(res) > 4 {
-			return 0, fmt.Errorf("set slices failed at %s: %s", fmt.Sprint(res[3]), fmt.Sprint(res[4]))
-		}
-		return 0, simplerStatusError(status)
-	}
-	num := 0
-	if len(res) > 3 {
-		num, _ = abletonosc.AsInt(res[3])
-	}
-	return num, nil
-}
-
 type SaveSlicePresetInput struct {
 	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
 	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
@@ -139,8 +111,8 @@ type SlicePresetOutput struct {
 	Note         string `json:"note,omitempty"`
 }
 
-func NewAbletonSaveSlicePreset(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[SaveSlicePresetInput, SlicePresetOutput]{
+func newAbletonSaveSlicePreset(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SaveSlicePresetInput, SlicePresetOutput]{
 		Name:        "ableton_save_slice_preset",
 		Description: "Ableton Live: save a Simpler's slice map (slice points in sample frames + slicing/playback modes) to a reusable JSON preset under the app config dir. Reproduce later on the same sample with ableton_load_slice_preset. Requires the browser patch",
 		Annotations: mcpserver.Idempotent(),
@@ -152,16 +124,12 @@ func NewAbletonSaveSlicePreset(client *abletonosc.Client) mcpserver.Tool {
 			if err != nil {
 				return SlicePresetOutput{}, err
 			}
-			res, err := client.QueryWithTimeout(3*time.Second, "/live/device/simpler/get/slices",
-				int32(input.TrackIndex), int32(input.DeviceIndex))
-			if err != nil {
-				return SlicePresetOutput{}, fmt.Errorf("get simpler slices failed (browser patch required): %w", err)
-			}
-			slicesOut, err := parseSimplerSlices(res)
+			rawSlices, err := client.SimplerSlices(ctx, input.TrackIndex, input.DeviceIndex)
 			if err != nil {
 				return SlicePresetOutput{}, err
 			}
-			state, err := getSimplerState(client, input.TrackIndex, input.DeviceIndex)
+			slicesOut := convertSimplerSlices(rawSlices)
+			state, err := client.Simpler(ctx, input.TrackIndex, input.DeviceIndex)
 			if err != nil {
 				return SlicePresetOutput{}, err
 			}
@@ -200,8 +168,8 @@ type LoadSlicePresetInput struct {
 	Force       *bool  `json:"force,omitempty" jsonschema:"Apply even if the loaded sample length differs from the preset (default false)"`
 }
 
-func NewAbletonLoadSlicePreset(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[LoadSlicePresetInput, SimplerState]{
+func newAbletonLoadSlicePreset(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[LoadSlicePresetInput, SimplerState]{
 		Name:        "ableton_load_slice_preset",
 		Description: "Ableton Live: restore a saved slice preset onto a Simpler (switches to Manual slicing and re-inserts the saved slice points). Guards against a mismatched sample by length unless force=true. Requires the browser patch. Returns the resulting Simpler state",
 		Annotations: mcpserver.Idempotent(),
@@ -222,12 +190,7 @@ func NewAbletonLoadSlicePreset(client *abletonosc.Client) mcpserver.Tool {
 			}
 			force := input.Force != nil && *input.Force
 			if !force {
-				res, err := client.QueryWithTimeout(3*time.Second, "/live/device/simpler/get/slices",
-					int32(input.TrackIndex), int32(input.DeviceIndex))
-				if err != nil {
-					return SimplerState{}, fmt.Errorf("get simpler slices failed (browser patch required): %w", err)
-				}
-				current, err := parseSimplerSlices(res)
+				current, err := client.SimplerSlices(ctx, input.TrackIndex, input.DeviceIndex)
 				if err != nil {
 					return SimplerState{}, err
 				}
@@ -235,14 +198,15 @@ func NewAbletonLoadSlicePreset(client *abletonosc.Client) mcpserver.Tool {
 					return SimplerState{}, fmt.Errorf("loaded sample length %d != preset %d; load the same sample or set force=true", current.SampleLength, preset.SampleLength)
 				}
 			}
-			if _, err := sendSimplerSetSlices(client, input.TrackIndex, input.DeviceIndex, preset.Slices); err != nil {
+			if _, err := client.SetSimplerSlices(ctx, input.TrackIndex, input.DeviceIndex, preset.Slices); err != nil {
 				return SimplerState{}, err
 			}
 			// Restore playback mode so a slicing preset plays as slices again.
-			if err := sendSimplerSet(client, input.TrackIndex, input.DeviceIndex, "playback_mode", preset.PlaybackMode); err != nil {
+			if err := client.SetSimplerProperty(ctx, input.TrackIndex, input.DeviceIndex, "playback_mode", preset.PlaybackMode); err != nil {
 				return SimplerState{}, err
 			}
-			return getSimplerState(client, input.TrackIndex, input.DeviceIndex)
+			s, err := client.Simpler(ctx, input.TrackIndex, input.DeviceIndex)
+			return convertSimplerState(s), err
 		},
 	})
 }
@@ -252,8 +216,8 @@ type ListSlicePresetsOutput struct {
 	Presets []string `json:"presets"`
 }
 
-func NewAbletonListSlicePresets() mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, ListSlicePresetsOutput]{
+func newAbletonListSlicePresets() mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, ListSlicePresetsOutput]{
 		Name:        "ableton_list_slice_presets",
 		Description: "Ableton Live: list saved slice presets (names) available for ableton_load_slice_preset.",
 		Annotations: mcpserver.ReadOnly(),

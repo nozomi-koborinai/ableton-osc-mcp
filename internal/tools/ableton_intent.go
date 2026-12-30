@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
@@ -142,8 +142,8 @@ type ApplyDeviceIntentOutput struct {
 	SavedPath   string              `json:"saved_path,omitempty"`
 }
 
-func NewAbletonApplyDeviceIntent(client *abletonosc.Client) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[ApplyDeviceIntentInput, ApplyDeviceIntentOutput]{
+func newAbletonApplyDeviceIntent(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[ApplyDeviceIntentInput, ApplyDeviceIntentOutput]{
 		Name:        "ableton_apply_device_intent",
 		Description: "Ableton Live: apply a set of human-readable parameter settings (an intent, e.g. HP 180 Hz, or Beat Repeat Insert / 1/16 / Chance 60%) to a device in one call, resolving parameters by name. Provide inline settings and/or a name to save (with settings) or load+apply (without settings). Requires the browser patch",
 		Annotations: mcpserver.Idempotent(),
@@ -174,15 +174,10 @@ func NewAbletonApplyDeviceIntent(client *abletonosc.Client) mcpserver.Tool {
 				return ApplyDeviceIntentOutput{}, errors.New("intent has no settings")
 			}
 
-			namesRes, err := client.Query("/live/device/get/parameters/name",
-				int32(input.TrackIndex), int32(input.DeviceIndex))
+			names, err := client.DeviceParameterNames(ctx, input.TrackIndex, input.DeviceIndex)
 			if err != nil {
 				return ApplyDeviceIntentOutput{}, fmt.Errorf("get parameter names: %w", err)
 			}
-			if err := ensureResponseLen(namesRes, 2); err != nil {
-				return ApplyDeviceIntentOutput{}, err
-			}
-			names := toStringSlice(namesRes[2:])
 
 			out := ApplyDeviceIntentOutput{
 				TrackIndex:  input.TrackIndex,
@@ -201,21 +196,17 @@ func NewAbletonApplyDeviceIntent(client *abletonosc.Client) mcpserver.Tool {
 				}
 				r.ParamIndex = idx
 				value := strings.TrimSpace(s.Value)
-				res, err := client.QueryWithTimeout(3*time.Second, "/live/device/set/parameter/string",
-					int32(input.TrackIndex), int32(input.DeviceIndex), int32(idx), value)
-				if err != nil {
-					r.Status = "error"
-					r.Error = err.Error()
-					out.Failed++
-					out.Results = append(out.Results, r)
-					continue
-				}
-				parsed, perr := parseSetDeviceParameterStringResponse(res)
-				r.Status = parsed.Status
+				parsed, perr := client.SetDeviceParameterString(ctx, input.TrackIndex, input.DeviceIndex, idx, value)
 				if perr != nil {
+					if parsed.Status != "" {
+						r.Status = parsed.Status
+					} else {
+						r.Status = "error"
+					}
 					r.Error = perr.Error()
 					out.Failed++
 				} else {
+					r.Status = parsed.Status
 					r.Value = parsed.Value
 					r.DisplayValue = parsed.DisplayValue
 					out.Applied++
@@ -248,8 +239,8 @@ type ListIntentsOutput struct {
 	Intents []string `json:"intents"`
 }
 
-func NewAbletonListIntents() mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[struct{}, ListIntentsOutput]{
+func newAbletonListIntents() mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[struct{}, ListIntentsOutput]{
 		Name:        "ableton_list_intents",
 		Description: "Ableton Live: list saved device intents (names) available for ableton_apply_device_intent.",
 		Annotations: mcpserver.ReadOnly(),

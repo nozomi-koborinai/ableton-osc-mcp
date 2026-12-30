@@ -4,9 +4,10 @@ import (
 	"log"
 	"os"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/config"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/taste"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/tools"
@@ -32,13 +33,18 @@ func main() {
 
 	log.Printf("Starting ableton-osc-mcp %s (commit=%s, date=%s)", version, commit, date)
 
-	ableton, err := abletonosc.NewClient(cfg.AbletonHost, cfg.AbletonPort, cfg.AbletonClientPort, cfg.Timeout)
+	ableton, err := osc.NewClient(
+		cfg.AbletonHost, cfg.AbletonPort, cfg.AbletonClientPort, cfg.Timeout,
+		osc.WithLocalHost(cfg.AbletonClientHost),
+	)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer func() {
 		_ = ableton.Close()
 	}()
+	liveClient := live.New(ableton)
+
 	tasteStore, err := taste.NewStore(cfg.TasteProfilePath)
 	if err != nil {
 		log.Fatal(err)
@@ -50,7 +56,8 @@ func main() {
 	}
 
 	toolList := tools.Register(tools.Deps{
-		Client:         ableton,
+		Live:           liveClient,
+		Transport:      ableton,
 		TasteStore:     tasteStore,
 		ReferenceStore: referenceStore,
 		Diagnose: tools.DiagnoseSettings{
@@ -63,7 +70,7 @@ func main() {
 	})
 
 	// Expose tools via MCP (stdio). The reply port is bound on the first
-	// tool call and held for the length of each call; see abletonosc.Client.Hold.
+	// tool call and held for the length of each call; see osc.Client.Hold.
 	s := mcpserver.New("ableton-osc-mcp", version, toolList,
 		mcpserver.WithCallScope(ableton.Hold))
 	if err := mcpserver.ServeStdio(s); err != nil {

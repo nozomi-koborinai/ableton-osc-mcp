@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 // fakeAuditionLive is the fake Live of the record engine tests (song time that
@@ -36,7 +39,7 @@ type fakeAuditionLive struct {
 type auditionEvent struct {
 	at      float64
 	address string
-	args    []interface{}
+	args    []any
 }
 
 func newFakeAuditionLive() *fakeAuditionLive {
@@ -80,17 +83,17 @@ func (f *fakeAuditionLive) sleeper() auditionSleeper {
 	return func(d time.Duration) { f.advance(d.Seconds() * f.tempo / 60) }
 }
 
-func (f *fakeAuditionLive) Query(address string, args ...interface{}) ([]interface{}, error) {
+func (f *fakeAuditionLive) Query(ctx context.Context, address string, args ...any) ([]any, error) {
 	intArg := func(i int) int { v, _ := asTestInt(args[i]); return v }
 	switch address {
 	case "/live/song/get/num_tracks":
-		return []interface{}{int32(len(f.trackNames))}, nil
+		return []any{int32(len(f.trackNames))}, nil
 	case "/live/view/get/selected_track":
-		return []interface{}{int32(f.selectedTrack)}, nil
+		return []any{int32(f.selectedTrack)}, nil
 	case "/live/clip_slot/get/has_clip":
 		t, s := intArg(0), intArg(1)
 		has := t < len(f.trackNames) && s < len(f.hasClip[t]) && f.hasClip[t][s]
-		return []interface{}{int32(t), int32(s), has}, nil
+		return []any{int32(t), int32(s), has}, nil
 	case "/live/track/get/num_devices":
 		t, n := intArg(0), 0
 		for key := range f.devices {
@@ -98,26 +101,30 @@ func (f *fakeAuditionLive) Query(address string, args ...interface{}) ([]interfa
 				n++
 			}
 		}
-		return []interface{}{int32(t), int32(n)}, nil
+		return []any{int32(t), int32(n)}, nil
 	case "/live/track/get/playing_slot_index":
-		return []interface{}{int32(intArg(0)), int32(f.playing[intArg(0)])}, nil
+		return []any{int32(intArg(0)), int32(f.playing[intArg(0)])}, nil
 	case "/live/device/get/parameter/value":
 		key := [2]int{intArg(0), intArg(1)}
 		if intArg(2) != 0 {
 			return nil, errors.New("the fake only knows parameter 0, Device On")
 		}
-		return []interface{}{int32(key[0]), int32(key[1]), int32(0), float32(boolInt32(f.devices[key]))}, nil
+		val := float32(0)
+		if f.devices[key] {
+			val = 1
+		}
+		return []any{int32(key[0]), int32(key[1]), int32(0), val}, nil
 	case "/live/track/get/volume_db", "/live/track/get/volume_for_db", "/live/song/get/track_volumes_db":
-		return f.mixer.Query(address, args...)
+		return f.mixer.Query(ctx, address, args...)
 	}
-	return f.fakeRecorder.Query(address, args...)
+	return f.fakeRecorder.Query(ctx, address, args...)
 }
 
-func (f *fakeAuditionLive) Send(address string, args ...interface{}) error {
+func (f *fakeAuditionLive) Send(ctx context.Context, address string, args ...any) error {
 	if err := f.sendErr[address]; err != nil {
 		return err
 	}
-	f.timeline = append(f.timeline, auditionEvent{at: f.songTime, address: address, args: append([]interface{}{}, args...)})
+	f.timeline = append(f.timeline, auditionEvent{at: f.songTime, address: address, args: append([]any{}, args...)})
 	intArg := func(i int) int { v, _ := asTestInt(args[i]); return v }
 	switch address {
 	case "/live/clip_slot/fire":
@@ -143,7 +150,7 @@ func (f *fakeAuditionLive) Send(address string, args ...interface{}) error {
 		f.selectedTrack = intArg(0)
 		return nil
 	case "/live/track/set/volume":
-		return f.mixer.Send(address, args...)
+		return f.mixer.Send(ctx, address, args...)
 	case "/live/device/set/parameter/value":
 		if intArg(2) == 0 {
 			f.devices[[2]int{intArg(0), intArg(1)}] = args[3].(float32) >= 0.5
@@ -160,7 +167,7 @@ func (f *fakeAuditionLive) Send(address string, args ...interface{}) error {
 		f.selectedTrack = len(f.trackNames) - 1
 		return nil
 	}
-	return f.fakeRecorder.Send(address, args...)
+	return f.fakeRecorder.Send(ctx, address, args...)
 }
 
 func (f *fakeAuditionLive) events(address string) []auditionEvent {
@@ -191,7 +198,7 @@ func testVariants() []AuditionVariant {
 func TestAuditionPlaysEachVariantFromTheBaselineAndRestores(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
+	f := newFakeAuditionLive()
 	type heard struct {
 		name   string
 		clip   int
@@ -199,11 +206,11 @@ func TestAuditionPlaysEachVariantFromTheBaselineAndRestores(t *testing.T) {
 		device bool
 	}
 	var during []heard
-	spy := &renameSpy{fakeAuditionLive: live, onRename: func(name string) {
-		during = append(during, heard{name, live.playing[0], fakeFaderDisplay(live.mixer.volumes[1]), live.devices[[2]int{1, 0}]})
+	spy := &renameSpy{fakeAuditionLive: f, onRename: func(name string) {
+		during = append(during, heard{name, f.playing[0], fakeFaderDisplay(f.mixer.volumes[1]), f.devices[[2]int{1, 0}]})
 	}}
 
-	got, err := runAudition(spy, live.sleeper(), AuditionInput{Variants: testVariants(), BarsPerVariant: 2})
+	got, err := runAudition(context.Background(), live.New(spy), f.sleeper(), AuditionInput{Variants: testVariants(), BarsPerVariant: 2})
 	if err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
@@ -218,8 +225,8 @@ func TestAuditionPlaysEachVariantFromTheBaselineAndRestores(t *testing.T) {
 	if !reflect.DeepEqual(during, want) {
 		t.Errorf("heard\n  %+v\nwant\n  %+v", during, want)
 	}
-	if !got.Restored || got.Committed != nil || live.quantization != 7 {
-		t.Errorf("restored=%v committed=%v quantization=%d; want restored, nothing committed, quantization back to 7", got.Restored, got.Committed, live.quantization)
+	if !got.Restored || got.Committed != nil || f.quantization != 7 {
+		t.Errorf("restored=%v committed=%v quantization=%d; want restored, nothing committed, quantization back to 7", got.Restored, got.Committed, f.quantization)
 	}
 	// From beat 1.5 the first bar line is 4 (bar 2); two bars each after that.
 	var bars []int
@@ -241,8 +248,8 @@ type renameSpy struct {
 	onRename func(name string)
 }
 
-func (s *renameSpy) Send(address string, args ...interface{}) error {
-	err := s.fakeAuditionLive.Send(address, args...)
+func (s *renameSpy) Send(ctx context.Context, address string, args ...any) error {
+	err := s.fakeAuditionLive.Send(ctx, address, args...)
 	if address == "/live/track/set/name" && err == nil {
 		s.onRename(args[1].(string))
 	}
@@ -252,22 +259,22 @@ func (s *renameSpy) Send(address string, args ...interface{}) error {
 func TestAuditionFiresClipsAheadOfTheLineAndMovesFadersJustBeforeIt(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	if _, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X", "B"}, BarsPerVariant: 2}); err != nil {
+	f := newFakeAuditionLive()
+	if _, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X", "B"}, BarsPerVariant: 2}); err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
 	// B starts on beat 12 (X ran from 4). A fire sent after the line would land a bar late.
-	fires := live.events("/live/clip_slot/fire")
+	fires := f.events("/live/clip_slot/fire")
 	if len(fires) == 0 || fires[0].at > 12-commandLatencyBeats || fires[0].at < 10 {
 		t.Errorf("first clip fire at beat %v, want early enough to land on bar line 12: %+v", fires[0].at, fires)
 	}
 	// A fader moves the moment it is told to. It goes out a moment before the
 	// line, so that the downbeat already sounds like the new variant.
-	volumes := live.events("/live/track/set/volume")
+	volumes := f.events("/live/track/set/volume")
 	if len(volumes) == 0 || volumes[0].at < 11.5 || volumes[0].at >= 12 {
 		t.Errorf("first fader move at beat %v, want just ahead of bar line 12", volumes[0].at)
 	}
-	if names := live.events("/live/track/set/name"); len(names) < 3 || names[2].at < 12-1e-3 || names[2].at > 12.1 {
+	if names := f.events("/live/track/set/name"); len(names) < 3 || names[2].at < 12-1e-3 || names[2].at > 12.1 {
 		t.Errorf("renames = %+v, want the label to change to B on bar line 12", names)
 	}
 }
@@ -275,8 +282,8 @@ func TestAuditionFiresClipsAheadOfTheLineAndMovesFadersJustBeforeIt(t *testing.T
 func TestAuditionPlaysOnlyWhatIsAskedFor(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	got, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"C", "B", "C"}, BarsPerVariant: 1})
+	f := newFakeAuditionLive()
+	got, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"C", "B", "C"}, BarsPerVariant: 1})
 	if err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
@@ -287,21 +294,21 @@ func TestAuditionPlaysOnlyWhatIsAskedFor(t *testing.T) {
 	if !reflect.DeepEqual(labels, []string{"C", "B", "C"}) {
 		t.Errorf("played %v, want [C B C]", labels)
 	}
-	if live.playing[0] != 0 || !live.devices[[2]int{1, 0}] || fakeFaderDisplay(live.mixer.volumes[1]) != "-10.0 dB" {
-		t.Errorf("after the audition: clip %d, device %v, chords %s; want the baseline back", live.playing[0], live.devices[[2]int{1, 0}], fakeFaderDisplay(live.mixer.volumes[1]))
+	if f.playing[0] != 0 || !f.devices[[2]int{1, 0}] || fakeFaderDisplay(f.mixer.volumes[1]) != "-10.0 dB" {
+		t.Errorf("after the audition: clip %d, device %v, chords %s; want the baseline back", f.playing[0], f.devices[[2]int{1, 0}], fakeFaderDisplay(f.mixer.volumes[1]))
 	}
 }
 
 func TestAuditionCommitWritesTheChoiceInWithoutPlayingOrRestoring(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	got, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Commit: "B"})
+	f := newFakeAuditionLive()
+	got, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Commit: "B"})
 	if err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
-	if live.playing[0] != 1 || fakeFaderDisplay(live.mixer.volumes[1]) != "-16.0 dB" {
-		t.Errorf("after commit: clip %d, chords %s; want B left in place", live.playing[0], fakeFaderDisplay(live.mixer.volumes[1]))
+	if f.playing[0] != 1 || fakeFaderDisplay(f.mixer.volumes[1]) != "-16.0 dB" {
+		t.Errorf("after commit: clip %d, chords %s; want B left in place", f.playing[0], fakeFaderDisplay(f.mixer.volumes[1]))
 	}
 	if got.Restored || got.Committed == nil || got.Committed.Label != "B" || len(got.Played) != 0 {
 		t.Fatalf("got = %+v, want B committed, nothing played, nothing restored", got)
@@ -309,8 +316,8 @@ func TestAuditionCommitWritesTheChoiceInWithoutPlayingOrRestoring(t *testing.T) 
 	if len(got.Committed.Mix) != 1 || got.Committed.Mix[0].VolumeDB != "-16.0 dB" {
 		t.Errorf("committed mix = %+v, want the chords at -16.0 dB", got.Committed.Mix)
 	}
-	if len(live.trackNames) != 3 {
-		t.Errorf("tracks = %v; a commit plays nothing, so it needs no indicator track", live.trackNames)
+	if len(f.trackNames) != 3 {
+		t.Errorf("tracks = %v; a commit plays nothing, so it needs no indicator track", f.trackNames)
 	}
 }
 
@@ -342,14 +349,14 @@ func TestAuditionChecksEverythingBeforeTouchingLive(t *testing.T) {
 		"beyond the fader":    {AuditionInput{Variants: []AuditionVariant{two[0], {Label: "B", Description: "d", Mix: []AuditionMix{{TrackIndex: 0, DeltaDB: 12}}}}}, "level_out_of_range"},
 	}
 	for name, tc := range cases {
-		live := newFakeAuditionLive()
-		_, err := runAudition(live, live.sleeper(), tc.input)
+		f := newFakeAuditionLive()
+		_, err := runAudition(context.Background(), live.New(f), f.sleeper(), tc.input)
 		var actionableErr *ActionableError
 		if !errors.As(err, &actionableErr) || actionableErr.Code != tc.code {
 			t.Errorf("%s: error = %v, want %s", name, err, tc.code)
 		}
-		if len(live.timeline) != 0 {
-			t.Errorf("%s: Live was touched: %v", name, live.timeline)
+		if len(f.timeline) != 0 {
+			t.Errorf("%s: Live was touched: %v", name, f.timeline)
 		}
 	}
 }
@@ -357,9 +364,9 @@ func TestAuditionChecksEverythingBeforeTouchingLive(t *testing.T) {
 func TestAuditionRefusesADeltaFromASilentFader(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	live.mixer.volumes[1] = 0
-	_, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants()})
+	f := newFakeAuditionLive()
+	f.mixer.volumes[1] = 0
+	_, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants()})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "delta_from_silence" {
 		t.Fatalf("error = %v, want delta_from_silence", err)
@@ -369,14 +376,14 @@ func TestAuditionRefusesADeltaFromASilentFader(t *testing.T) {
 func TestAuditionInDBNeedsTheMixerPatch(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	live.mixer.noPatch = true
-	_, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants()})
+	f := newFakeAuditionLive()
+	f.mixer.noPatch = true
+	_, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants()})
 	if !isMixerDBPatchMissing(err) {
 		t.Errorf("error = %v, want mixer_db_patch_missing", err)
 	}
-	if len(live.timeline) != 0 {
-		t.Errorf("Live was touched: %v", live.timeline)
+	if len(f.timeline) != 0 {
+		t.Errorf("Live was touched: %v", f.timeline)
 	}
 }
 
@@ -387,23 +394,23 @@ func TestAuditionPutsLiveBackWhenAStepFails(t *testing.T) {
 	// half of C is in place, on top of what is left of B.
 	variants := testVariants()
 	variants[2].Mix = []AuditionMix{{TrackIndex: 0, DeltaDB: -3}}
-	live := newFakeAuditionLive()
-	failing := &failOnce{fakeAuditionLive: live, address: "/live/device/set/parameter/value"}
-	_, err := runAudition(failing, live.sleeper(), AuditionInput{Variants: variants, BarsPerVariant: 1})
+	f := newFakeAuditionLive()
+	failing := &failOnce{fakeAuditionLive: f, address: "/live/device/set/parameter/value"}
+	_, err := runAudition(context.Background(), live.New(failing), f.sleeper(), AuditionInput{Variants: variants, BarsPerVariant: 1})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "audition_failed" || !strings.Contains(actionableErr.Message, "variant C") {
 		t.Fatalf("error = %v, want audition_failed naming variant C", err)
 	}
 	// No waiting here: "back where they were" has to be true the moment the tool
 	// returns, or the next audition would take the variant's clip for the baseline.
-	if live.playing[0] != 0 || !live.devices[[2]int{1, 0}] {
-		t.Errorf("after the failure: clip %d, device %v; want the baseline back", live.playing[0], live.devices[[2]int{1, 0}])
+	if f.playing[0] != 0 || !f.devices[[2]int{1, 0}] {
+		t.Errorf("after the failure: clip %d, device %v; want the baseline back", f.playing[0], f.devices[[2]int{1, 0}])
 	}
-	if bass, chords := fakeFaderDisplay(live.mixer.volumes[0]), fakeFaderDisplay(live.mixer.volumes[1]); bass != "0.0 dB" || chords != "-10.0 dB" {
+	if bass, chords := fakeFaderDisplay(f.mixer.volumes[0]), fakeFaderDisplay(f.mixer.volumes[1]); bass != "0.0 dB" || chords != "-10.0 dB" {
 		t.Errorf("after the failure: 808 %s, chords %s; want 0.0 dB and -10.0 dB", bass, chords)
 	}
-	if live.indicatorName() != "Audition" || live.quantization != 7 {
-		t.Errorf("indicator %q, quantization %d; want both put back", live.indicatorName(), live.quantization)
+	if f.indicatorName() != "Audition" || f.quantization != 7 {
+		t.Errorf("indicator %q, quantization %d; want both put back", f.indicatorName(), f.quantization)
 	}
 }
 
@@ -414,19 +421,19 @@ type failOnce struct {
 	done    bool
 }
 
-func (f *failOnce) Send(address string, args ...interface{}) error {
+func (f *failOnce) Send(ctx context.Context, address string, args ...any) error {
 	if address == f.address && !f.done {
 		f.done = true
 		return fmt.Errorf("boom on %s", address)
 	}
-	return f.fakeAuditionLive.Send(address, args...)
+	return f.fakeAuditionLive.Send(ctx, address, args...)
 }
 
 func TestAuditionDefaultsToEightBars(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	got, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X"}})
+	f := newFakeAuditionLive()
+	got, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X"}})
 	if err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
@@ -438,17 +445,17 @@ func TestAuditionDefaultsToEightBars(t *testing.T) {
 func TestAuditionNeverLeavesItsIndicatorSelected(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	live.selectedTrack = 1
-	if _, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X"}, BarsPerVariant: 1}); err != nil {
+	f := newFakeAuditionLive()
+	f.selectedTrack = 1
+	if _, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X"}, BarsPerVariant: 1}); err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
-	if len(live.trackNames) != 4 || live.indicatorName() != "Audition" {
-		t.Fatalf("tracks = %v, want an Audition track added at the end", live.trackNames)
+	if len(f.trackNames) != 4 || f.indicatorName() != "Audition" {
+		t.Fatalf("tracks = %v, want an Audition track added at the end", f.trackNames)
 	}
 	// Live selects a track it has just created; the listener's selection comes back.
-	if live.selectedTrack != 1 {
-		t.Errorf("selected track = %d, want the listener's track 1", live.selectedTrack)
+	if f.selectedTrack != 1 {
+		t.Errorf("selected track = %d, want the listener's track 1", f.selectedTrack)
 	}
 }
 
@@ -460,10 +467,10 @@ func TestAuditionReusesItsIndicatorAndLeavesLookalikesAlone(t *testing.T) {
 		{"Audition", "Audition vox"},
 		{"Audition ▶ J: left over from a run that died", "Audition vox"},
 	} {
-		live := newFakeAuditionLive()
-		live.trackNames = append(live.trackNames, extra...)
-		live.mixer.volumes = append(live.mixer.volumes, 0.85, 0.85)
-		if _, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"B"}, BarsPerVariant: 1}); err != nil {
+		f := newFakeAuditionLive()
+		f.trackNames = append(f.trackNames, extra...)
+		f.mixer.volumes = append(f.mixer.volumes, 0.85, 0.85)
+		if _, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"B"}, BarsPerVariant: 1}); err != nil {
 			t.Fatalf("runAudition() error = %v", err)
 		}
 		// The listener's own "Audition vox" keeps its name, and no second indicator appears.
@@ -471,7 +478,7 @@ func TestAuditionReusesItsIndicatorAndLeavesLookalikesAlone(t *testing.T) {
 		if extra[1] == "Audition vox" {
 			want = []string{"Audition", "Audition vox"}
 		}
-		if got := live.trackNames[3:]; !reflect.DeepEqual(got, want) {
+		if got := f.trackNames[3:]; !reflect.DeepEqual(got, want) {
 			t.Errorf("from %q: tracks = %q, want %q", extra, got, want)
 		}
 	}
@@ -480,12 +487,12 @@ func TestAuditionReusesItsIndicatorAndLeavesLookalikesAlone(t *testing.T) {
 func TestAuditionCutsALongDescriptionInTheIndicator(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
+	f := newFakeAuditionLive()
 	variants := testVariants()
 	variants[1].Description = strings.Repeat("ブ", 60)
 	var shown []string
-	spy := &renameSpy{fakeAuditionLive: live, onRename: func(name string) { shown = append(shown, name) }}
-	if _, err := runAudition(spy, live.sleeper(), AuditionInput{Variants: variants, Play: []string{"B"}, BarsPerVariant: 1}); err != nil {
+	spy := &renameSpy{fakeAuditionLive: f, onRename: func(name string) { shown = append(shown, name) }}
+	if _, err := runAudition(context.Background(), live.New(spy), f.sleeper(), AuditionInput{Variants: variants, Play: []string{"B"}, BarsPerVariant: 1}); err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
 	want := "Audition ▶ B: " + strings.Repeat("ブ", 39) + "…"
@@ -497,33 +504,33 @@ func TestAuditionCutsALongDescriptionInTheIndicator(t *testing.T) {
 func TestAuditionGivesUpAtOnceWhenTheListenerStopsTheTransport(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	live.stopAt = 14 // two beats into B
-	_, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), BarsPerVariant: 2})
+	f := newFakeAuditionLive()
+	f.stopAt = 14 // two beats into B
+	_, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), BarsPerVariant: 2})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "audition_interrupted" || !strings.Contains(actionableErr.Message, "B") {
 		t.Fatalf("error = %v, want audition_interrupted naming variant B", err)
 	}
-	if live.playing[0] != 0 || fakeFaderDisplay(live.mixer.volumes[1]) != "-10.0 dB" || !live.devices[[2]int{1, 0}] {
-		t.Errorf("after the stop: clip %d, chords %s, device %v; want the baseline back", live.playing[0], fakeFaderDisplay(live.mixer.volumes[1]), live.devices[[2]int{1, 0}])
+	if f.playing[0] != 0 || fakeFaderDisplay(f.mixer.volumes[1]) != "-10.0 dB" || !f.devices[[2]int{1, 0}] {
+		t.Errorf("after the stop: clip %d, chords %s, device %v; want the baseline back", f.playing[0], fakeFaderDisplay(f.mixer.volumes[1]), f.devices[[2]int{1, 0}])
 	}
 	// Putting a clip back starts a stopped transport; the listener wanted it stopped.
-	if live.isPlaying || live.indicatorName() != "Audition" || live.quantization != 7 {
-		t.Errorf("playing=%v indicator=%q quantization=%d; want stopped, Audition, 7", live.isPlaying, live.indicatorName(), live.quantization)
+	if f.isPlaying || f.indicatorName() != "Audition" || f.quantization != 7 {
+		t.Errorf("playing=%v indicator=%q quantization=%d; want stopped, Audition, 7", f.isPlaying, f.indicatorName(), f.quantization)
 	}
 }
 
 func TestAuditionStartsAStoppedTransportAndCanStopItAgain(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	live.isPlaying = false
-	got, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X"}, BarsPerVariant: 1, StopAfter: true})
+	f := newFakeAuditionLive()
+	f.isPlaying = false
+	got, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Play: []string{"X"}, BarsPerVariant: 1, StopAfter: true})
 	if err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
-	if !got.PlaybackStarted || live.isPlaying {
-		t.Errorf("playback_started=%v, still playing=%v; want started by the tool and stopped after", got.PlaybackStarted, live.isPlaying)
+	if !got.PlaybackStarted || f.isPlaying {
+		t.Errorf("playback_started=%v, still playing=%v; want started by the tool and stopped after", got.PlaybackStarted, f.isPlaying)
 	}
 }
 
@@ -533,26 +540,26 @@ func TestAuditionStartsAStoppedTransportAndCanStopItAgain(t *testing.T) {
 func TestAuditionDoesNotRestartPlaybackStoppedJustBeforeALaunch(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	live.stopAt = 10.8 // B's clip is due at beat 12 and would be launched at 11
-	_, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), BarsPerVariant: 2})
+	f := newFakeAuditionLive()
+	f.stopAt = 10.8 // B's clip is due at beat 12 and would be launched at 11
+	_, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), BarsPerVariant: 2})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "audition_interrupted" || !strings.Contains(actionableErr.Message, "variant X") {
 		t.Fatalf("error = %v, want audition_interrupted while variant X was playing", err)
 	}
-	if len(live.events("/live/clip_slot/fire")) != 0 || live.isPlaying {
-		t.Errorf("fires = %v, playing = %v; want nothing launched and playback left stopped", live.events("/live/clip_slot/fire"), live.isPlaying)
+	if len(f.events("/live/clip_slot/fire")) != 0 || f.isPlaying {
+		t.Errorf("fires = %v, playing = %v; want nothing launched and playback left stopped", f.events("/live/clip_slot/fire"), f.isPlaying)
 	}
-	if live.playing[0] != 0 || live.indicatorName() != "Audition" || live.quantization != 7 {
-		t.Errorf("clip %d, indicator %q, quantization %d; want the baseline back", live.playing[0], live.indicatorName(), live.quantization)
+	if f.playing[0] != 0 || f.indicatorName() != "Audition" || f.quantization != 7 {
+		t.Errorf("clip %d, indicator %q, quantization %d; want the baseline back", f.playing[0], f.indicatorName(), f.quantization)
 	}
 }
 
 func TestAuditionCommitOfAnUnchangedVariantStillStopsPlaybackWhenAsked(t *testing.T) {
 	t.Parallel()
 
-	live := newFakeAuditionLive()
-	got, err := runAudition(live, live.sleeper(), AuditionInput{Variants: testVariants(), Commit: "X", StopAfter: true})
+	f := newFakeAuditionLive()
+	got, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: testVariants(), Commit: "X", StopAfter: true})
 	if err != nil {
 		t.Fatalf("runAudition() error = %v", err)
 	}
@@ -560,7 +567,7 @@ func TestAuditionCommitOfAnUnchangedVariantStillStopsPlaybackWhenAsked(t *testin
 		t.Errorf("committed = %+v, want X", got.Committed)
 	}
 	// X changes nothing, so nothing is written. stop_after was asked for all the same.
-	if live.isPlaying || len(live.timeline) != 1 || live.timeline[0].address != "/live/song/stop_playing" {
-		t.Errorf("playing = %v, sent = %+v; want playback stopped and nothing else sent", live.isPlaying, live.timeline)
+	if f.isPlaying || len(f.timeline) != 1 || f.timeline[0].address != "/live/song/stop_playing" {
+		t.Errorf("playing = %v, sent = %+v; want playback stopped and nothing else sent", f.isPlaying, f.timeline)
 	}
 }

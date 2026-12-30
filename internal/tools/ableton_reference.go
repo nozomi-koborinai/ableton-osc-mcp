@@ -12,7 +12,7 @@ import (
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/reference"
 )
 
-type referenceStore interface {
+type ReferenceStore interface {
 	Save(p reference.Profile) (reference.Profile, error)
 	List() ([]reference.Profile, error)
 	Blend(weights []reference.Weight) (audioanalyze.MixProfile, []reference.Weight, error)
@@ -39,8 +39,8 @@ type ListReferenceProfilesOutput struct {
 	Profiles  []ReferenceProfileSummary `json:"profiles"`
 }
 
-func NewAbletonListReferenceProfiles(store referenceStore) mcpserver.Tool {
-	return mcpserver.NewTool(mcpserver.Spec[EmptyInput, ListReferenceProfilesOutput]{
+func newAbletonListReferenceProfiles(store ReferenceStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, ListReferenceProfilesOutput]{
 		Name:        "ableton_list_reference_profiles",
 		Description: "Saved reference mix profiles: name, source, LUFS, crest, and 9-band spectrum, as kept by save_reference_as. Read-only. Not needed when the person has already named the references to compare against.",
 		Annotations: mcpserver.ReadOnly(),
@@ -50,7 +50,7 @@ func NewAbletonListReferenceProfiles(store referenceStore) mcpserver.Tool {
 	})
 }
 
-func listReferenceProfiles(store referenceStore) (ListReferenceProfilesOutput, error) {
+func listReferenceProfiles(store ReferenceStore) (ListReferenceProfilesOutput, error) {
 	if store == nil {
 		return ListReferenceProfilesOutput{}, errReferenceStoreUnavailable()
 	}
@@ -86,7 +86,7 @@ func errReferenceStoreUnavailable() error {
 
 // checkReferenceName validates a save_reference_as value before any audio is
 // decoded, so a typo does not cost a whole analysis.
-func checkReferenceName(store referenceStore, raw string) (string, error) {
+func checkReferenceName(store ReferenceStore, raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}
@@ -102,7 +102,7 @@ func checkReferenceName(store referenceStore, raw string) (string, error) {
 
 // blendReferences resolves the references to compare against. It returns nil
 // when none were requested.
-func blendReferences(store referenceStore, weights []reference.Weight) (*audioanalyze.MixProfile, []reference.Weight, error) {
+func blendReferences(store ReferenceStore, weights []reference.Weight) (*audioanalyze.MixProfile, []reference.Weight, error) {
 	if len(weights) == 0 {
 		return nil, nil, nil
 	}
@@ -125,7 +125,7 @@ func blendReferences(store referenceStore, weights []reference.Weight) (*audioan
 }
 
 // saveReference keeps the numbers of one analysis under name.
-func saveReference(store referenceStore, name, kind, source string, got audioanalyze.Result) error {
+func saveReference(store ReferenceStore, name, kind, source string, got audioanalyze.Result) error {
 	if got.MixProfile == nil {
 		return errors.New("analysis produced no mix_profile to save")
 	}

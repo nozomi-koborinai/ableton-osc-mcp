@@ -1,11 +1,12 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"time"
 
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/abletonosc"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 const (
@@ -14,11 +15,6 @@ const (
 	auditionSongTimeEpsilon = 1e-3
 	auditionPollInterval    = 20 * time.Millisecond
 )
-
-type auditionClient interface {
-	Send(address string, args ...interface{}) error
-	Query(address string, args ...interface{}) ([]interface{}, error)
-}
 
 type auditionSleeper func(time.Duration)
 
@@ -35,17 +31,17 @@ func barLeadBeats(tempo float64, beatsPerBar int) float64 {
 // command sent now will land on. If that line is closer than the lead, it waits
 // for it to pass first: a command sent just before a bar line arrives after it
 // and would wait a whole bar more.
-func nextSafeBarLine(c recordClient, sleep auditionSleeper, tempo float64, beatsPerBar int) (float64, float64, error) {
-	now, err := queryCurrentSongTime(c)
+func nextSafeBarLine(ctx context.Context, c *live.Client, sleep auditionSleeper, tempo float64, beatsPerBar int) (float64, float64, error) {
+	now, err := queryCurrentSongTime(ctx, c)
 	if err != nil {
 		return 0, 0, err
 	}
 	line := ceilBarBeat(now, beatsPerBar)
 	if line-now < barLeadBeats(tempo, beatsPerBar) {
-		if err := waitUntilSongTime(c, sleep, line, tempo); err != nil {
+		if err := waitUntilSongTime(ctx, c, sleep, line, tempo); err != nil {
 			return 0, 0, err
 		}
-		if now, err = queryCurrentSongTime(c); err != nil {
+		if now, err = queryCurrentSongTime(ctx, c); err != nil {
 			return 0, 0, err
 		}
 		line = ceilBarBeat(now, beatsPerBar)
@@ -53,89 +49,60 @@ func nextSafeBarLine(c recordClient, sleep auditionSleeper, tempo float64, beats
 	return now, line, nil
 }
 
-func ensureAuditionPlayback(client auditionClient, forceStart bool) (bool, error) {
-	playing, err := queryAuditionIsPlaying(client)
+func ensureAuditionPlayback(ctx context.Context, client *live.Client, forceStart bool) (bool, error) {
+	playing, err := queryAuditionIsPlaying(ctx, client)
 	if err != nil {
 		return false, err
 	}
 	if playing && !forceStart {
 		return false, nil
 	}
-	if err := client.Send("/live/song/start_playing"); err != nil {
+	if err := client.StartPlaying(ctx); err != nil {
 		return false, fmt.Errorf("start playback: %w", err)
 	}
 	return !playing, nil
 }
 
-func queryAuditionTempo(client auditionClient) (float64, error) {
-	tempoRes, err := client.Query("/live/song/get/tempo")
+func queryAuditionTempo(ctx context.Context, client *live.Client) (float64, error) {
+	tempo, err := client.Tempo(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("get tempo: %w", err)
 	}
-	if err := ensureResponseLen(tempoRes, 1); err != nil {
-		return 0, fmt.Errorf("get tempo: %w", err)
-	}
-	tempo, err := abletonosc.AsFloat64(tempoRes[0])
-	if err != nil || tempo <= 0 {
-		return 0, fmt.Errorf("unexpected tempo: %v", tempoRes)
+	if tempo <= 0 {
+		return 0, fmt.Errorf("unexpected tempo: %v", tempo)
 	}
 	return tempo, nil
 }
 
-func queryAuditionBeatsPerBar(client auditionClient) (int, error) {
-	res, err := client.Query("/live/song/get/signature_numerator")
+func queryAuditionBeatsPerBar(ctx context.Context, client *live.Client) (int, error) {
+	beats, err := client.SignatureNumerator(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("get signature numerator: %w", err)
 	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, fmt.Errorf("get signature numerator: %w", err)
-	}
-	beats, err := abletonosc.AsInt(res[0])
-	if err != nil || beats < 1 || beats > 16 {
-		return 0, fmt.Errorf("unexpected signature numerator: %v", res)
+	if beats < 1 || beats > 16 {
+		return 0, fmt.Errorf("unexpected signature numerator: %v", beats)
 	}
 	return beats, nil
 }
 
-func queryAuditionIsPlaying(client auditionClient) (bool, error) {
-	res, err := client.Query("/live/song/get/is_playing")
-	if err != nil {
-		return false, fmt.Errorf("get playback state: %w", err)
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return false, fmt.Errorf("get playback state: %w", err)
-	}
-	playing, err := abletonosc.AsBool(res[0])
+func queryAuditionIsPlaying(ctx context.Context, client *live.Client) (bool, error) {
+	playing, err := client.IsPlaying(ctx)
 	if err != nil {
 		return false, fmt.Errorf("get playback state: %w", err)
 	}
 	return playing, nil
 }
 
-func queryClipTriggerQuantization(client auditionClient) (int, error) {
-	res, err := client.Query("/live/song/get/clip_trigger_quantization")
-	if err != nil {
-		return 0, fmt.Errorf("get clip trigger quantization: %w", err)
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, fmt.Errorf("get clip trigger quantization: %w", err)
-	}
-	quant, err := abletonosc.AsInt(res[0])
+func queryClipTriggerQuantization(ctx context.Context, client *live.Client) (int, error) {
+	quant, err := client.ClipTriggerQuantization(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("get clip trigger quantization: %w", err)
 	}
 	return quant, nil
 }
 
-func queryCurrentSongTime(client auditionClient) (float64, error) {
-	res, err := client.Query("/live/song/get/current_song_time")
-	if err != nil {
-		return 0, fmt.Errorf("get current song time: %w", err)
-	}
-	if err := ensureResponseLen(res, 1); err != nil {
-		return 0, fmt.Errorf("get current song time: %w", err)
-	}
-	songTime, err := abletonosc.AsFloat64(res[0])
+func queryCurrentSongTime(ctx context.Context, client *live.Client) (float64, error) {
+	songTime, err := client.CurrentSongTime(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("get current song time: %w", err)
 	}
@@ -159,9 +126,9 @@ var errTransportStopped = &ActionableError{
 // told to start (measured on Live 11: 25 polls took 2.9 s).
 const transportStallPolls = 5
 
-func waitUntilSongTime(client auditionClient, sleep auditionSleeper, targetBeats, tempo float64) error {
+func waitUntilSongTime(ctx context.Context, client *live.Client, sleep auditionSleeper, targetBeats, tempo float64) error {
 	remainingBeats := targetBeats
-	if now, err := queryCurrentSongTime(client); err == nil {
+	if now, err := queryCurrentSongTime(ctx, client); err == nil {
 		remainingBeats = targetBeats - now
 	}
 	if remainingBeats < 0 {
@@ -173,7 +140,10 @@ func waitUntilSongTime(client auditionClient, sleep auditionSleeper, targetBeats
 
 	last, stalled := math.Inf(-1), 0
 	for {
-		now, err := queryCurrentSongTime(client)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now, err := queryCurrentSongTime(ctx, client)
 		if err != nil {
 			return err
 		}
@@ -184,7 +154,7 @@ func waitUntilSongTime(client auditionClient, sleep auditionSleeper, targetBeats
 			last, stalled = now, 0
 		} else if stalled++; stalled >= transportStallPolls {
 			// Someone pressed stop. Waiting out the deadline would only keep them waiting.
-			if playing, err := queryAuditionIsPlaying(client); err == nil && !playing {
+			if playing, err := queryAuditionIsPlaying(ctx, client); err == nil && !playing {
 				return errTransportStopped
 			}
 			stalled = 0
@@ -207,8 +177,8 @@ func waitUntilSongTime(client auditionClient, sleep auditionSleeper, targetBeats
 // polled, so a stop in that stretch goes unnoticed by the wait. Launching a clip
 // or a scene starts a stopped transport: it would undo what the listener has
 // just done, and the tool would carry on as if nothing had happened.
-func ensureStillPlaying(client auditionClient) error {
-	if playing, err := queryAuditionIsPlaying(client); err == nil && !playing {
+func ensureStillPlaying(ctx context.Context, client *live.Client) error {
+	if playing, err := queryAuditionIsPlaying(ctx, client); err == nil && !playing {
 		return errTransportStopped
 	}
 	return nil
