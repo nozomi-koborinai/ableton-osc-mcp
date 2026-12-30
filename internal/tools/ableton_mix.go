@@ -6,6 +6,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 )
 
 type TrackMeterInput struct {
@@ -107,7 +108,7 @@ func getMasterVolume(ctx context.Context, client *live.Client) (MasterVolumeOutp
 		return MasterVolumeOutput{}, err
 	}
 	out := MasterVolumeOutput{Volume: v}
-	if level, err := queryMixerLevel(ctx, client, live.MasterVolumeTarget()); err == nil {
+	if level, err := mixer.QueryLevel(ctx, client, live.MasterVolumeTarget()); err == nil {
 		out.Display = level.Display
 	}
 	return out, nil
@@ -125,8 +126,8 @@ func newAbletonSetMasterVolume(client *live.Client) mcpserver.Tool {
 }
 
 func setMasterVolume(ctx context.Context, c *live.Client, input SetMasterVolumeInput) (MixerLevelOutput, error) {
-	level, err := applyLevelChange(ctx, c, live.MasterVolumeTarget(),
-		levelChange{Raw: input.Volume, DB: input.DB, DeltaDB: input.DeltaDB}, "volume")
+	level, err := mixer.ApplyLevelChange(ctx, c, live.MasterVolumeTarget(),
+		mixer.LevelChange{Raw: input.Volume, DB: input.DB, DeltaDB: input.DeltaDB}, "volume")
 	if err != nil {
 		return MixerLevelOutput{}, err
 	}

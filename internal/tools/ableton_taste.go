@@ -8,8 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audition"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/taste"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
 type RecordVariationPreferenceInput struct {
@@ -134,8 +136,8 @@ func validateAuditionChoice(input RecordAuditionChoiceInput) (taste.AuditionChoi
 	if n := utf8.RuneCountInString(topic); n < 1 || n > 80 {
 		return taste.AuditionChoice{}, errors.New("topic must be 1 to 80 characters")
 	}
-	if n := len(input.Options); n < minAuditionVariants || n > maxAuditionVariants {
-		return taste.AuditionChoice{}, fmt.Errorf("options must list the %d to %d variants the listener heard, got %d", minAuditionVariants, maxAuditionVariants, n)
+	if n := len(input.Options); n < audition.MinVariants || n > audition.MaxVariants {
+		return taste.AuditionChoice{}, fmt.Errorf("options must list the %d to %d variants the listener heard, got %d", audition.MinVariants, audition.MaxVariants, n)
 	}
 	note := strings.TrimSpace(input.Note)
 	if utf8.RuneCountInString(note) > 500 {
@@ -148,11 +150,11 @@ func validateAuditionChoice(input RecordAuditionChoiceInput) (taste.AuditionChoi
 	for i, option := range input.Options {
 		label := strings.TrimSpace(option.Label)
 		description := strings.TrimSpace(option.Description)
-		if n := utf8.RuneCountInString(label); n < 1 || n > maxAuditionLabelLen {
-			return taste.AuditionChoice{}, fmt.Errorf("options[%d]: label must be 1 to %d characters", i, maxAuditionLabelLen)
+		if n := utf8.RuneCountInString(label); n < 1 || n > audition.MaxLabelLen {
+			return taste.AuditionChoice{}, fmt.Errorf("options[%d]: label must be 1 to %d characters", i, audition.MaxLabelLen)
 		}
-		if n := utf8.RuneCountInString(description); n < 1 || n > maxAuditionDescLen {
-			return taste.AuditionChoice{}, fmt.Errorf("option %s: description must be 1 to %d characters", label, maxAuditionDescLen)
+		if n := utf8.RuneCountInString(description); n < 1 || n > audition.MaxDescLen {
+			return taste.AuditionChoice{}, fmt.Errorf("option %s: description must be 1 to %d characters", label, audition.MaxDescLen)
 		}
 		key := strings.ToLower(label)
 		if seen[key] {
@@ -225,44 +227,32 @@ func validateTastePreference(input RecordVariationPreferenceInput) (taste.Prefer
 	}, nil
 }
 
-func validateTasteInstrumentVariation(instrument, variation string) error {
+func validateTasteInstrumentVariation(instrument, v string) error {
 	switch instrument {
 	case "drum":
-		if !isDrumVariation(variation) {
+		if !variation.IsDrumVariation(v) {
 			return errors.New("drum variation must be groove, density, or fill")
 		}
 	case "bass":
-		if !isBassVariation(variation) {
+		if !variation.IsBassVariation(v) {
 			return errors.New("bass variation must be octave_up, octave_down, staccato, or groove")
 		}
 	case "scene":
-		if !isSceneVariation(variation) {
+		if !variation.IsSceneVariation(v) {
 			return errors.New("scene variation must be lift or pullback")
 		}
 	case "mix":
-		if !isMixVariation(variation) {
+		if v != "volume" {
 			return errors.New("mix variation must be volume")
 		}
 	case "fx":
-		if !isFXVariation(variation) {
+		if v != "bypass" {
 			return errors.New("fx variation must be bypass")
 		}
 	default:
 		return errors.New("instrument must be drum, bass, scene, mix, or fx")
 	}
 	return nil
-}
-
-func isSceneVariation(variation string) bool {
-	return variation == "lift" || variation == "pullback"
-}
-
-func isMixVariation(variation string) bool {
-	return variation == "volume"
-}
-
-func isFXVariation(variation string) bool {
-	return variation == "bypass"
 }
 
 func tasteProfileOutput(profile taste.Profile, path string) TasteProfileOutput {
@@ -342,7 +332,7 @@ func nextTasteSuggestions(summaries []TasteSummary) []string {
 }
 
 func leastComparedVariation(instrument string, counts map[string]int) string {
-	candidates := tasteVariationsFor(instrument)
+	candidates := variation.VariationsFor(instrument)
 	next := candidates[0]
 	for _, candidate := range candidates[1:] {
 		if counts[candidate] < counts[next] {
@@ -350,21 +340,4 @@ func leastComparedVariation(instrument string, counts map[string]int) string {
 		}
 	}
 	return next
-}
-
-func tasteVariationsFor(instrument string) []string {
-	switch instrument {
-	case "drum":
-		return []string{"density", "fill", "groove"}
-	case "bass":
-		return []string{"groove", "octave_down", "octave_up", "staccato"}
-	case "scene":
-		return []string{"lift", "pullback"}
-	case "mix":
-		return []string{"volume"}
-	case "fx":
-		return []string{"bypass"}
-	default:
-		return nil
-	}
 }

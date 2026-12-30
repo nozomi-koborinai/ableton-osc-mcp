@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/arrangement"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
@@ -13,8 +14,8 @@ func TestValidateSongSections(t *testing.T) {
 	t.Parallel()
 
 	good := []SongSection{{SceneIndex: 2, Bars: 4, Name: "Intro"}, {SceneIndex: 0, Bars: 8}}
-	if err := validateSongSections(good); err != nil {
-		t.Fatalf("validateSongSections() error = %v", err)
+	if err := arrangement.ValidateSections(good); err != nil {
+		t.Fatalf("ValidateSections() error = %v", err)
 	}
 
 	many := make([]SongSection, 65)
@@ -34,7 +35,7 @@ func TestValidateSongSections(t *testing.T) {
 		"negative scene": {{SceneIndex: -1, Bars: 4}},
 		"long name":      {{SceneIndex: 0, Bars: 4, Name: strings.Repeat("あ", 41)}},
 	} {
-		err := validateSongSections(sections)
+		err := arrangement.ValidateSections(sections)
 		var actionableErr *ActionableError
 		if !errors.As(err, &actionableErr) || actionableErr.Code != "invalid_song_plan" {
 			t.Errorf("%s: error = %v, want invalid_song_plan", name, err)
@@ -48,15 +49,15 @@ func TestResolveSongSectionsNamesThemAfterTheirScenes(t *testing.T) {
 	f := newFakeRecorder()
 	f.sceneNames = []string{"Hook", "", "Intro"}
 	c := live.New(f)
-	got, err := resolveSongSections(context.Background(), c, []SongSection{{SceneIndex: 2, Bars: 4}, {SceneIndex: 0, Bars: 8, Name: "Hook 1"}, {SceneIndex: 1, Bars: 2}})
+	got, err := arrangement.ResolveSections(context.Background(), c, []SongSection{{SceneIndex: 2, Bars: 4}, {SceneIndex: 0, Bars: 8, Name: "Hook 1"}, {SceneIndex: 1, Bars: 2}})
 	if err != nil {
-		t.Fatalf("resolveSongSections() error = %v", err)
+		t.Fatalf("ResolveSections() error = %v", err)
 	}
 	if got[0].Name != "Intro" || got[1].Name != "Hook 1" || got[2].Name != "Section 3" {
 		t.Errorf("names = %q %q %q; want the scene's name, the given name, and a numbered fallback", got[0].Name, got[1].Name, got[2].Name)
 	}
 
-	_, err = resolveSongSections(context.Background(), c, []SongSection{{SceneIndex: 7, Bars: 4}})
+	_, err = arrangement.ResolveSections(context.Background(), c, []SongSection{{SceneIndex: 7, Bars: 4}})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "song_target_missing" {
 		t.Errorf("scene 7 of 3: error = %v, want song_target_missing", err)

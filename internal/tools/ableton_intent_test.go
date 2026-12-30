@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/intent"
 )
 
 func TestResolveParamIndex(t *testing.T) {
@@ -24,43 +26,34 @@ func TestResolveParamIndex(t *testing.T) {
 		{"", 0, false},            // empty
 	}
 	for _, c := range cases {
-		got, ok := resolveParamIndex(names, c.q)
+		got, ok := intent.ResolveParamIndex(names, c.q)
 		if ok != c.wantOK || (ok && got != c.want) {
-			t.Errorf("resolveParamIndex(%q) = (%d,%v), want (%d,%v)", c.q, got, ok, c.want, c.wantOK)
+			t.Errorf("ResolveParamIndex(%q) = (%d,%v), want (%d,%v)", c.q, got, ok, c.want, c.wantOK)
 		}
 	}
 }
 
-func TestIntentPathSanitize(t *testing.T) {
-	path, err := intentPath("HP 180Hz / bright!")
+func TestIntentStoreRoundTripAndErrors(t *testing.T) {
+	store, err := intent.NewStore(t.TempDir())
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("NewStore: %v", err)
 	}
-	base := filepath.Base(path)
-	if base != "HP 180Hz _ bright_.json" {
-		t.Errorf("sanitized base = %q", base)
-	}
-	if _, err := intentPath("   "); err == nil {
-		t.Error("expected error for blank name")
-	}
-}
-
-func TestIntentRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.json")
-	in := Intent{
-		Version: intentVersion,
-		Name:    "hp-clean",
-		Settings: []IntentSetting{
+	path, err := store.Save(intent.Intent{
+		Name: "hp-clean",
+		Settings: []intent.Setting{
 			{Param: "Filter Type", Value: "HP"},
 			{Param: "Frequency", Value: "180 Hz"},
 		},
-	}
-	if err := writeIntent(path, in); err != nil {
-		t.Fatalf("writeIntent: %v", err)
-	}
-	got, err := readIntent(path)
+	})
 	if err != nil {
-		t.Fatalf("readIntent: %v", err)
+		t.Fatalf("Save: %v", err)
+	}
+	if filepath.Base(path) != "hp-clean.json" {
+		t.Errorf("saved base = %q", filepath.Base(path))
+	}
+	got, err := store.Load("hp-clean")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
 	}
 	if got.Name != "hp-clean" || len(got.Settings) != 2 {
 		t.Fatalf("round trip = %+v", got)
@@ -68,20 +61,14 @@ func TestIntentRoundTrip(t *testing.T) {
 	if got.Settings[1].Param != "Frequency" || got.Settings[1].Value != "180 Hz" {
 		t.Errorf("settings not preserved: %+v", got.Settings)
 	}
-}
-
-func TestReadIntentMissing(t *testing.T) {
-	if _, err := readIntent(filepath.Join(t.TempDir(), "nope.json")); err == nil {
+	if _, err := store.Load("nope"); err == nil {
 		t.Fatal("expected error for missing intent")
 	}
-}
-
-func TestReadIntentBadVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bad.json")
-	if err := os.WriteFile(path, []byte(`{"version":99,"name":"x","settings":[]}`), 0o600); err != nil {
+	badPath := filepath.Join(store.Dir(), "bad.json")
+	if err := os.WriteFile(badPath, []byte(`{"version":99,"name":"x","settings":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readIntent(path); err == nil {
+	if _, err := store.Load("bad"); err == nil {
 		t.Fatal("expected error for unsupported version")
 	}
 }

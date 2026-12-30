@@ -2,13 +2,11 @@ package tools
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
-	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
 type CompareABVariationInput struct {
@@ -42,239 +40,48 @@ type CompareABVariationOutput struct {
 	PreferencePrompt string         `json:"preference_prompt"`
 }
 
-const (
-	defaultCompareBars   = 2
-	maxCompareBars       = 8
-	defaultCompareCycles = 1
-	maxCompareCycles     = 4
-)
-
 func newAbletonCompareABVariation(client *live.Client) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[CompareABVariationInput, CompareABVariationOutput]{
 		Name:        "ableton_compare_ab_variation",
 		Description: "Ableton Live: preferred entry for drum/bass/scene A/B — create one variation into an empty target, play A then B on bar lines, and return a preference prompt. Blocks in real time (cycles × 2 × bars_per_version bars), shows A or B in the name of an 'Audition' track it adds at the end of the set, and afterwards every track plays what it played before. Stop here and wait: the choice is the listener's to make, and nothing is recorded until they state one.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input CompareABVariationInput) (CompareABVariationOutput, error) {
-			return compareABVariation(ctx, client, input, time.Sleep)
+			return compareABVariation(ctx, client, input, timing.Sleep)
 		},
 	})
 }
 
-func compareABVariation(ctx context.Context, client *live.Client, input CompareABVariationInput, sleep auditionSleeper) (CompareABVariationOutput, error) {
-	kind := strings.ToLower(strings.TrimSpace(input.Kind))
-	variation := strings.ToLower(strings.TrimSpace(input.Variation))
-	if variation == "" {
-		return CompareABVariationOutput{}, errors.New("variation is required")
-	}
-	// The audition's own limits come first: a bad value must not leave a variation behind.
-	bars, cycles := defaultCompareBars, defaultCompareCycles
-	if input.BarsPerVersion != nil {
-		bars = *input.BarsPerVersion
-	}
-	if input.Cycles != nil {
-		cycles = *input.Cycles
-	}
-	if bars < 1 || bars > maxCompareBars {
-		return CompareABVariationOutput{}, fmt.Errorf("bars_per_version must be between 1 and %d", maxCompareBars)
-	}
-	if cycles < 1 || cycles > maxCompareCycles {
-		return CompareABVariationOutput{}, fmt.Errorf("cycles must be between 1 and %d", maxCompareCycles)
-	}
-
-	var (
-		out        CompareABVariationOutput
-		a, b       []AuditionClip
-		targetType = "clip"
-		err        error
-	)
-	switch kind {
-	case "drum":
-		out, a, b, err = createDrumCompare(ctx, client, input, variation)
-	case "bass":
-		out, a, b, err = createBassCompare(ctx, client, input, variation)
-	case "scene":
-		targetType = "scene"
-		out, a, b, err = createSceneCompare(ctx, client, input, variation)
-	default:
-		return CompareABVariationOutput{}, errors.New("kind must be drum, bass, or scene")
-	}
+func compareABVariation(ctx context.Context, client *live.Client, input CompareABVariationInput, sleep timing.Sleeper) (CompareABVariationOutput, error) {
+	res, err := variation.CompareAB(ctx, client, variation.CompareABRequest{
+		Kind:             input.Kind,
+		Variation:        input.Variation,
+		TrackIndex:       input.TrackIndex,
+		SourceClipIndex:  input.SourceClipIndex,
+		TargetClipIndex:  input.TargetClipIndex,
+		SourceSceneIndex: input.SourceSceneIndex,
+		TrackIndices:     input.TrackIndices,
+		Strength:         input.Strength,
+		VelocityDelta:    input.VelocityDelta,
+		Seed:             input.Seed,
+		BarsPerVersion:   input.BarsPerVersion,
+		Cycles:           input.Cycles,
+		StopAfter:        input.StopAfter,
+	}, sleep)
 	if err != nil {
 		return CompareABVariationOutput{}, err
 	}
-
-	play := make([]string, 0, 2*cycles)
-	for i := 0; i < cycles; i++ {
-		play = append(play, "A", "B")
-	}
-	audition, err := runAudition(ctx, client, sleep, AuditionInput{
-		Variants: []AuditionVariant{
-			{Label: "A", Description: fmt.Sprintf("source (%s %d)", targetType, out.SourceIndex), Clips: a},
-			{Label: "B", Description: fmt.Sprintf("%s variation (%s %d)", variation, targetType, out.VariationIndex), Clips: b},
-		},
-		BarsPerVariant: bars,
-		Play:           play,
-		StopAfter:      input.StopAfter,
-	})
-	if err != nil {
-		return CompareABVariationOutput{}, fmt.Errorf("audition after %s variation: %w", kind, err)
-	}
-	audition.Prompt = "" // the question to ask is preference_prompt
-	out.Audition = audition
-	out.PreferencePrompt = auditionPreferencePrompt(targetType, kind, variation)
-	return out, nil
-}
-
-func createDrumCompare(ctx context.Context, client *live.Client, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
-	trackIndex, sourceClip, targetClip, err := requireClipCompareSlots(input)
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, err
-	}
-	if input.SourceSceneIndex != nil || len(input.TrackIndices) > 0 || input.VelocityDelta != nil {
-		return CompareABVariationOutput{}, nil, nil, errors.New("scene fields must be omitted for drum comparisons")
-	}
-	created, err := createDrumVariation(ctx, client, CreateDrumVariationInput{
-		TrackIndex:      trackIndex,
-		SourceClipIndex: sourceClip,
-		TargetClipIndex: targetClip,
-		Variation:       variation,
-		Strength:        input.Strength,
-		Seed:            input.Seed,
-		Fire:            false,
-	})
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, err
-	}
-	track := created.TrackIndex
 	return CompareABVariationOutput{
-			Kind:           "drum",
-			Variation:      created.Variation,
-			TrackIndex:     &track,
-			SourceIndex:    created.SourceClipIndex,
-			VariationIndex: created.TargetClipIndex,
-			NotesChanged:   created.NotesChanged,
-			NotesAdded:     created.NotesAdded,
-			Seed:           created.Seed,
-		},
-		[]AuditionClip{{TrackIndex: track, ClipIndex: created.SourceClipIndex}},
-		[]AuditionClip{{TrackIndex: track, ClipIndex: created.TargetClipIndex}},
-		nil
-}
-
-func createBassCompare(ctx context.Context, client *live.Client, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
-	trackIndex, sourceClip, targetClip, err := requireClipCompareSlots(input)
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, err
-	}
-	if input.SourceSceneIndex != nil || len(input.TrackIndices) > 0 || input.VelocityDelta != nil {
-		return CompareABVariationOutput{}, nil, nil, errors.New("scene fields must be omitted for bass comparisons")
-	}
-	created, err := createBassVariation(ctx, client, CreateBassVariationInput{
-		TrackIndex:      trackIndex,
-		SourceClipIndex: sourceClip,
-		TargetClipIndex: targetClip,
-		Variation:       variation,
-		Strength:        input.Strength,
-		Seed:            input.Seed,
-		Fire:            false,
-	})
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, err
-	}
-	track := created.TrackIndex
-	return CompareABVariationOutput{
-			Kind:           "bass",
-			Variation:      created.Variation,
-			TrackIndex:     &track,
-			SourceIndex:    created.SourceClipIndex,
-			VariationIndex: created.TargetClipIndex,
-			NotesChanged:   created.NotesChanged,
-			NotesSkipped:   created.NotesSkipped,
-			Seed:           created.Seed,
-		},
-		[]AuditionClip{{TrackIndex: track, ClipIndex: created.SourceClipIndex}},
-		[]AuditionClip{{TrackIndex: track, ClipIndex: created.TargetClipIndex}},
-		nil
-}
-
-func createSceneCompare(ctx context.Context, client *live.Client, input CompareABVariationInput, variation string) (CompareABVariationOutput, []AuditionClip, []AuditionClip, error) {
-	if input.SourceSceneIndex == nil {
-		return CompareABVariationOutput{}, nil, nil, errors.New("source_scene_index is required for scene comparisons")
-	}
-	if input.TrackIndex != nil || input.SourceClipIndex != nil || input.TargetClipIndex != nil {
-		return CompareABVariationOutput{}, nil, nil, errors.New("clip fields must be omitted for scene comparisons")
-	}
-	if input.Strength != nil || input.Seed != nil {
-		return CompareABVariationOutput{}, nil, nil, errors.New("strength and seed must be omitted for scene comparisons")
-	}
-	created, err := createSceneEnergyVariation(ctx, client, CreateSceneEnergyVariationInput{
-		SourceSceneIndex: *input.SourceSceneIndex,
-		TrackIndices:     input.TrackIndices,
-		Variation:        variation,
-		VelocityDelta:    input.VelocityDelta,
-		Fire:             false,
-	})
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, err
-	}
-	// A scene is heard as the clips of its row. Launching them one by one, and
-	// not the scene, leaves alone the tracks the row has nothing for, and lets
-	// the audition put every track back afterwards.
-	numTracks, err := client.NumTracks(ctx)
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, fmt.Errorf("list the clips of scene %d: %w", created.TargetSceneIndex, err)
-	}
-	numScenes, err := client.NumScenes(ctx)
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, fmt.Errorf("list the clips of scene %d: %w", created.TargetSceneIndex, err)
-	}
-	tracks, err := client.TracksWithClipInScene(ctx, numTracks, numScenes, created.TargetSceneIndex)
-	if err != nil {
-		return CompareABVariationOutput{}, nil, nil, fmt.Errorf("list the clips of scene %d: %w", created.TargetSceneIndex, err)
-	}
-	var a, b []AuditionClip
-	for _, track := range tracks {
-		a = append(a, AuditionClip{TrackIndex: track, ClipIndex: created.SourceSceneIndex})
-		b = append(b, AuditionClip{TrackIndex: track, ClipIndex: created.TargetSceneIndex})
-	}
-	return CompareABVariationOutput{
-		Kind:           "scene",
-		Variation:      created.Variation,
-		SourceIndex:    created.SourceSceneIndex,
-		VariationIndex: created.TargetSceneIndex,
-		NotesChanged:   created.NotesChanged,
-		TracksChanged:  created.TracksChanged,
-	}, a, b, nil
-}
-
-func requireClipCompareSlots(input CompareABVariationInput) (trackIndex, sourceClip, targetClip int, err error) {
-	if input.TrackIndex == nil {
-		return 0, 0, 0, errors.New("track_index is required for clip comparisons")
-	}
-	if input.SourceClipIndex == nil {
-		return 0, 0, 0, errors.New("source_clip_index is required for clip comparisons")
-	}
-	if input.TargetClipIndex == nil {
-		return 0, 0, 0, errors.New("target_clip_index is required for clip comparisons")
-	}
-	return *input.TrackIndex, *input.SourceClipIndex, *input.TargetClipIndex, nil
-}
-
-func auditionPreferencePrompt(targetType, instrument, variation string) string {
-	if instrument != "" && variation != "" {
-		return fmt.Sprintf(
-			"Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=%s variation=%s.",
-			instrument, variation,
-		)
-	}
-	if instrument != "" {
-		candidates := strings.Join(tasteVariationsFor(instrument), ", ")
-		return fmt.Sprintf(
-			"Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=%s and the variation you compared (%s).",
-			instrument, candidates,
-		)
-	}
-	if targetType == "scene" {
-		return "Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=scene and variation=lift or pullback."
-	}
-	return "Which was closer to your ideal: source or variation? Record with ableton_record_variation_preference using instrument=drum or bass and the variation you compared (e.g. groove, density, octave_up)."
+		Kind:             res.Kind,
+		Variation:        res.Variation,
+		TrackIndex:       res.TrackIndex,
+		SourceIndex:      res.SourceIndex,
+		VariationIndex:   res.VariationIndex,
+		NotesChanged:     res.NotesChanged,
+		NotesAdded:       res.NotesAdded,
+		NotesSkipped:     res.NotesSkipped,
+		TracksChanged:    res.TracksChanged,
+		Seed:             res.Seed,
+		Audition:         fromAuditionResult(res.Audition),
+		PreferencePrompt: res.PreferencePrompt,
+	}, nil
 }

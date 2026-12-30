@@ -1,30 +1,20 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/preset"
 )
 
-func TestSlicePresetPathSanitize(t *testing.T) {
-	p, err := slicePresetPath("my chop/../evil*name")
+func TestSlicePresetStoreRoundTripAndErrors(t *testing.T) {
+	store, err := preset.NewStore(t.TempDir())
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("NewStore: %v", err)
 	}
-	base := filepath.Base(p)
-	if base != "my chop_.._evil_name.json" {
-		t.Errorf("sanitized base = %q", base)
-	}
-	if _, err := slicePresetPath("   "); err == nil {
-		t.Error("empty name should error")
-	}
-}
-
-func TestSlicePresetRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "chop.json")
-	in := SlicePreset{
-		Version:             slicePresetVersion,
+	in := preset.SlicePreset{
 		Name:                "chop",
 		SampleRate:          44100,
 		SampleLength:        88200,
@@ -34,12 +24,12 @@ func TestSlicePresetRoundTrip(t *testing.T) {
 		Slices:              []int{0, 22050, 44100},
 		SavedAt:             time.Now().UTC().Truncate(time.Second),
 	}
-	if err := writeSlicePreset(path, in); err != nil {
-		t.Fatalf("write: %v", err)
+	if _, err := store.Save(in); err != nil {
+		t.Fatalf("Save: %v", err)
 	}
-	got, err := readSlicePreset(path)
+	got, err := store.Load("chop")
 	if err != nil {
-		t.Fatalf("read: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 	if got.SampleLength != in.SampleLength || len(got.Slices) != 3 || got.Slices[2] != 44100 {
 		t.Errorf("round trip mismatch: %+v", got)
@@ -47,22 +37,14 @@ func TestSlicePresetRoundTrip(t *testing.T) {
 	if got.PlaybackMode != 2 || got.SlicingStyle != 3 {
 		t.Errorf("modes mismatch: playback=%d style=%d", got.PlaybackMode, got.SlicingStyle)
 	}
-}
-
-func TestReadSlicePresetMissing(t *testing.T) {
-	_, err := readSlicePreset(filepath.Join(t.TempDir(), "nope.json"))
-	if err == nil {
+	if _, err := store.Load("nope"); err == nil {
 		t.Fatal("expected error for missing preset")
 	}
-}
-
-func TestReadSlicePresetBadVersion(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "old.json")
-	if err := writeSlicePreset(path, SlicePreset{Version: 999, Slices: []int{0}}); err != nil {
-		t.Fatalf("write: %v", err)
+	badPath := filepath.Join(store.Dir(), "old.json")
+	if err := os.WriteFile(badPath, []byte(`{"version":999,"slices":[0]}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := readSlicePreset(path); err == nil {
+	if _, err := store.Load("old"); err == nil {
 		t.Fatal("expected unsupported version error")
 	}
 }

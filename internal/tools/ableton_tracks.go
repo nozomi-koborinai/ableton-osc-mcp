@@ -6,6 +6,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 )
 
 type SetTrackNameInput struct {
@@ -188,8 +189,8 @@ func setTrackVolume(ctx context.Context, c *live.Client, input SetTrackVolumeInp
 	if input.TrackIndex < 0 {
 		return MixerLevelOutput{}, errors.New("track_index must be >= 0")
 	}
-	level, err := applyLevelChange(ctx, c, live.TrackVolumeTarget(input.TrackIndex),
-		levelChange{Raw: input.Volume, DB: input.DB, DeltaDB: input.DeltaDB}, "volume")
+	level, err := mixer.ApplyLevelChange(ctx, c, live.TrackVolumeTarget(input.TrackIndex),
+		mixer.LevelChange{Raw: input.Volume, DB: input.DB, DeltaDB: input.DeltaDB}, "volume")
 	if err != nil {
 		return MixerLevelOutput{}, err
 	}

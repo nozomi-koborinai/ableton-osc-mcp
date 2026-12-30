@@ -5,9 +5,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
 // fakeCompareLive is the audition fake plus what creating a variation needs:
@@ -175,7 +176,7 @@ func TestCompareABVariationRejectsClipFieldsForScene(t *testing.T) {
 	f := newFakeCompareLive()
 	_, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{
 		Kind: "scene", Variation: "lift", TrackIndex: intPtr(0), SourceSceneIndex: intPtr(1), TrackIndices: []int{0},
-	}, time.Sleep)
+	}, timing.Sleep)
 	if err == nil {
 		t.Fatal("expected clip-field rejection for scene kind")
 	}
@@ -185,7 +186,7 @@ func TestCompareABVariationRequiresClipSlots(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeCompareLive()
-	if _, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{Kind: "bass", Variation: "octave_up"}, time.Sleep); err == nil {
+	if _, err := compareABVariation(context.Background(), live.New(f), CompareABVariationInput{Kind: "bass", Variation: "octave_up"}, timing.Sleep); err == nil {
 		t.Fatal("expected missing clip slot error")
 	}
 }
@@ -193,15 +194,15 @@ func TestCompareABVariationRequiresClipSlots(t *testing.T) {
 func TestVariationPreferencePrompt(t *testing.T) {
 	t.Parallel()
 
-	specific := auditionPreferencePrompt("clip", "drum", "groove")
+	specific := variation.PreferencePrompt("clip", "drum", "groove")
 	if !strings.Contains(specific, "instrument=drum variation=groove") {
 		t.Errorf("specific prompt = %q", specific)
 	}
-	scene := auditionPreferencePrompt("scene", "", "")
+	scene := variation.PreferencePrompt("scene", "", "")
 	if !strings.Contains(scene, "instrument=scene") || !strings.Contains(scene, "lift or pullback") {
 		t.Errorf("scene prompt = %q", scene)
 	}
-	clip := auditionPreferencePrompt("clip", "", "")
+	clip := variation.PreferencePrompt("clip", "", "")
 	if !strings.Contains(clip, "drum or bass") {
 		t.Errorf("clip prompt = %q", clip)
 	}

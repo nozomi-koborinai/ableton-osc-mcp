@@ -203,12 +203,6 @@ func buildDiagnoseRecommendations(out DiagnoseOutput) []string {
 			fmt.Sprintf("Live %s: create_audio_clip and Splice path-load into Session slots are unavailable — prefer browser load or upgrade to Live 12.0.5+.", out.LiveVersion.Label),
 		)
 	}
-	for _, c := range out.Capabilities {
-		if !c.OK && c.Name == "create_audio_clip" && c.NextStep != "" && out.LiveVersion != nil && out.LiveVersion.Major < 12 {
-			// already covered above
-			break
-		}
-	}
 	if (!out.Connected || !out.BrowserPatch || !out.MasterPatch) && out.Config.TimeoutMs <= 500 {
 		recs = append(recs,
 			"If the set is heavy, try raising ABLETON_OSC_TIMEOUT_MS (for example 2000).",

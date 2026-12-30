@@ -2,25 +2,11 @@ package tools
 
 import (
 	"context"
-	"fmt"
-	"math"
-	"strings"
-	"time"
-	"unicode/utf8"
 
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/audition"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
-)
-
-const (
-	defaultAuditionBars = 8
-	maxAuditionBars     = 32
-	minAuditionVariants = 2
-	maxAuditionVariants = 8
-	maxAuditionPlays    = 16
-	maxAuditionDeltaDB  = 24.0
-	maxAuditionLabelLen = 8
-	maxAuditionDescLen  = 60
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 type AuditionInput struct {
@@ -85,131 +71,88 @@ type AuditionOutput struct {
 	Prompt          string           `json:"prompt,omitempty"`
 }
 
-// auditionOrder is the validated shape of a request.
-type auditionOrder struct {
-	bars   int
-	play   []int // indices into Variants, in the order they sound
-	commit int   // index of the variant to write in, or -1
-}
-
-func invalidAudition(format string, args ...any) error {
-	return actionable("invalid_audition", fmt.Sprintf(format, args...),
-		"Fix that and call again. Nothing in Live was touched.")
-}
-
 func newAbletonAudition(client *live.Client) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[AuditionInput, AuditionOutput]{
 		Name:        "ableton_audition",
 		Description: "Ableton Live: play 2-8 labelled variants back to back, switching on bar lines, so the listener can answer with one letter. Each variant is the current state plus its own changes — clips to play instead, track volume changes in dB, devices switched on or off — and a variant with no changes (X) keeps the current state in the line-up. Runs in real time and blocks until the end: one pass is plays × bars_per_variant bars, after up to a bar of waiting. It starts playback if it is stopped, sets clip launch quantization to 1 bar for the duration, and adds one audio track named 'Audition' at the end of the set whose name shows which variant is sounding. Faders, devices, playing clips and quantization are put back when it ends, when it fails, and when the listener stops playback. It plays what exists: write variant clips first (e.g. ableton_clip_write). Use when the listener is to choose between alternatives by ear; change one thing per variant. Pass commit only after the listener has named their choice: it plays nothing, writes that variant into the set and puts nothing back.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input AuditionInput) (AuditionOutput, error) {
-			return runAudition(ctx, client, time.Sleep, input)
+			return runAudition(ctx, client, timing.Sleep, input)
 		},
 	})
 }
 
-// validateAuditionShape checks everything that can be checked without Live.
-func validateAuditionShape(input AuditionInput) (auditionOrder, error) {
-	order := auditionOrder{bars: input.BarsPerVariant, commit: -1}
-	if order.bars == 0 {
-		order.bars = defaultAuditionBars
+func runAudition(ctx context.Context, client *live.Client, sleep timing.Sleeper, input AuditionInput) (AuditionOutput, error) {
+	res, err := audition.Run(ctx, client, sleep, toAuditionRequest(input))
+	if err != nil {
+		return AuditionOutput{}, err
 	}
-	if order.bars < 1 || order.bars > maxAuditionBars {
-		return order, invalidAudition("bars_per_variant must be 1 to %d, got %d", maxAuditionBars, input.BarsPerVariant)
-	}
-	if n := len(input.Variants); n < minAuditionVariants || n > maxAuditionVariants {
-		return order, invalidAudition("an audition takes %d to %d variants, got %d", minAuditionVariants, maxAuditionVariants, n)
-	}
-
-	byLabel := make(map[string]int, len(input.Variants))
-	for i, v := range input.Variants {
-		label := strings.TrimSpace(v.Label)
-		if n := utf8.RuneCountInString(label); n < 1 || n > maxAuditionLabelLen {
-			return order, invalidAudition("variant %d: label must be 1 to %d characters", i, maxAuditionLabelLen)
-		}
-		key := strings.ToLower(label)
-		if _, dup := byLabel[key]; dup {
-			return order, invalidAudition("label %q is used twice", label)
-		}
-		byLabel[key] = i
-		if n := utf8.RuneCountInString(strings.TrimSpace(v.Description)); n < 1 || n > maxAuditionDescLen {
-			return order, invalidAudition("variant %s: description must be 1 to %d characters", label, maxAuditionDescLen)
-		}
-		if err := validateVariantTargets(label, v); err != nil {
-			return order, err
-		}
-	}
-
-	find := func(field, label string) (int, error) {
-		i, ok := byLabel[strings.ToLower(strings.TrimSpace(label))]
-		if !ok {
-			return 0, invalidAudition("%s names %q, which is not one of the variants", field, label)
-		}
-		return i, nil
-	}
-	if input.Commit != "" {
-		if len(input.Play) > 0 {
-			return order, invalidAudition("give play or commit, not both: commit plays nothing")
-		}
-		i, err := find("commit", input.Commit)
-		if err != nil {
-			return order, err
-		}
-		order.commit = i
-		return order, nil
-	}
-	if len(input.Play) > maxAuditionPlays {
-		return order, invalidAudition("play takes up to %d labels, got %d", maxAuditionPlays, len(input.Play))
-	}
-	for _, label := range input.Play {
-		i, err := find("play", label)
-		if err != nil {
-			return order, err
-		}
-		order.play = append(order.play, i)
-	}
-	if len(order.play) == 0 {
-		for i := range input.Variants {
-			order.play = append(order.play, i)
-		}
-	}
-	return order, nil
+	return fromAuditionResult(res), nil
 }
 
-func validateVariantTargets(label string, v AuditionVariant) error {
-	clipTracks := map[int]bool{}
-	for _, c := range v.Clips {
-		if c.TrackIndex < 0 || c.ClipIndex < 0 {
-			return invalidAudition("variant %s: track_index and clip_index must be 0 or more", label)
+func toAuditionRequest(input AuditionInput) audition.Request {
+	variants := make([]audition.Variant, len(input.Variants))
+	for i, v := range input.Variants {
+		clips := make([]audition.Clip, len(v.Clips))
+		for j, c := range v.Clips {
+			clips[j] = audition.Clip{TrackIndex: c.TrackIndex, ClipIndex: c.ClipIndex}
 		}
-		if clipTracks[c.TrackIndex] {
-			return invalidAudition("variant %s names two clips for track %d; a track plays one clip at a time", label, c.TrackIndex)
+		mix := make([]audition.Mix, len(v.Mix))
+		for j, m := range v.Mix {
+			mix[j] = audition.Mix{TrackIndex: m.TrackIndex, DeltaDB: m.DeltaDB}
 		}
-		clipTracks[c.TrackIndex] = true
+		devices := make([]audition.Device, len(v.Devices))
+		for j, d := range v.Devices {
+			devices[j] = audition.Device{TrackIndex: d.TrackIndex, DeviceIndex: d.DeviceIndex, Active: d.Active}
+		}
+		variants[i] = audition.Variant{
+			Label:       v.Label,
+			Description: v.Description,
+			Clips:       clips,
+			Mix:         mix,
+			Devices:     devices,
+		}
 	}
-	mixTracks := map[int]bool{}
-	for _, m := range v.Mix {
-		if m.TrackIndex < 0 {
-			return invalidAudition("variant %s: track_index must be 0 or more", label)
-		}
-		if math.IsNaN(m.DeltaDB) || math.Abs(m.DeltaDB) > maxAuditionDeltaDB {
-			return invalidAudition("variant %s: delta_db must be within ±%.0f dB, got %v", label, maxAuditionDeltaDB, m.DeltaDB)
-		}
-		if mixTracks[m.TrackIndex] {
-			return invalidAudition("variant %s changes the volume of track %d twice", label, m.TrackIndex)
-		}
-		mixTracks[m.TrackIndex] = true
+	return audition.Request{
+		Variants:       variants,
+		BarsPerVariant: input.BarsPerVariant,
+		Play:           input.Play,
+		Commit:         input.Commit,
+		StopAfter:      input.StopAfter,
 	}
-	devices := map[[2]int]bool{}
-	for _, d := range v.Devices {
-		if d.TrackIndex < 0 || d.DeviceIndex < 0 {
-			return invalidAudition("variant %s: track_index and device_index must be 0 or more", label)
+}
+
+func fromAuditionResult(res audition.Result) AuditionOutput {
+	played := make([]AuditionPlayed, len(res.Played))
+	for i, p := range res.Played {
+		played[i] = AuditionPlayed{
+			Label:       p.Label,
+			Description: p.Description,
+			StartBar:    p.StartBar,
+			StartSec:    p.StartSec,
 		}
-		key := [2]int{d.TrackIndex, d.DeviceIndex}
-		if devices[key] {
-			return invalidAudition("variant %s switches device %d of track %d twice", label, d.DeviceIndex, d.TrackIndex)
-		}
-		devices[key] = true
 	}
-	return nil
+	out := AuditionOutput{
+		Played:          played,
+		BarsPerVariant:  res.BarsPerVariant,
+		TempoBPM:        res.TempoBPM,
+		DurationSec:     res.DurationSec,
+		PlaybackStarted: res.PlaybackStarted,
+		Restored:        res.Restored,
+		Prompt:          res.Prompt,
+	}
+	if res.Committed != nil {
+		commit := &AuditionCommit{Label: res.Committed.Label}
+		for _, c := range res.Committed.Clips {
+			commit.Clips = append(commit.Clips, AuditionClip{TrackIndex: c.TrackIndex, ClipIndex: c.ClipIndex})
+		}
+		for _, m := range res.Committed.Mix {
+			commit.Mix = append(commit.Mix, AuditionCommittedMix{TrackIndex: m.TrackIndex, VolumeDB: m.VolumeDB})
+		}
+		for _, d := range res.Committed.Devices {
+			commit.Devices = append(commit.Devices, AuditionDevice{TrackIndex: d.TrackIndex, DeviceIndex: d.DeviceIndex, Active: d.Active})
+		}
+		out.Committed = commit
+	}
+	return out
 }

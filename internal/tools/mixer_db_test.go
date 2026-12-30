@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mixer"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/osc"
 )
 
@@ -187,9 +188,9 @@ func TestApplyLevelChangeSetsAnAbsoluteDB(t *testing.T) {
 	t.Parallel()
 
 	f := &fakeMixer{volumes: []float64{0.85, 0.85}}
-	got, err := applyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(1), levelChange{DB: ptr(-24)}, "volume")
+	got, err := mixer.ApplyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(1), mixer.LevelChange{DB: ptr(-24)}, "volume")
 	if err != nil {
-		t.Fatalf("applyLevelChange() error = %v", err)
+		t.Fatalf("mixer.ApplyLevelChange() error = %v", err)
 	}
 	// -24 dB sits below the linear part of the fader law, where a formula would miss.
 	if got.Display != "-24.0 dB" || got.DB != -24 {
@@ -207,9 +208,9 @@ func TestApplyLevelChangeAddsADeltaToTheCurrentLevel(t *testing.T) {
 	t.Parallel()
 
 	f := &fakeMixer{volumes: []float64{0.6}} // 40*0.6-34 = -10.0 dB
-	got, err := applyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(0), levelChange{DeltaDB: ptr(-2)}, "volume")
+	got, err := mixer.ApplyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(0), mixer.LevelChange{DeltaDB: ptr(-2)}, "volume")
 	if err != nil {
-		t.Fatalf("applyLevelChange() error = %v", err)
+		t.Fatalf("mixer.ApplyLevelChange() error = %v", err)
 	}
 	if got.Display != "-12.0 dB" {
 		t.Errorf("display = %q, want -12.0 dB", got.Display)
@@ -220,7 +221,7 @@ func TestApplyLevelChangeRefusesADeltaFromSilence(t *testing.T) {
 	t.Parallel()
 
 	f := &fakeMixer{volumes: []float64{0}}
-	_, err := applyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(0), levelChange{DeltaDB: ptr(3)}, "volume")
+	_, err := mixer.ApplyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(0), mixer.LevelChange{DeltaDB: ptr(3)}, "volume")
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "delta_from_silence" {
 		t.Fatalf("error = %v, want delta_from_silence", err)
@@ -234,7 +235,7 @@ func TestApplyLevelChangeReportsALevelTheFaderCannotReach(t *testing.T) {
 	t.Parallel()
 
 	f := &fakeMixer{volumes: []float64{0.85}}
-	_, err := applyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(0), levelChange{DB: ptr(10)}, "volume")
+	_, err := mixer.ApplyLevelChange(context.Background(), live.New(f), live.TrackVolumeTarget(0), mixer.LevelChange{DB: ptr(10)}, "volume")
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "level_out_of_range" {
 		t.Fatalf("error = %v, want level_out_of_range", err)
@@ -253,14 +254,14 @@ func TestApplyLevelChangeWithoutThePatch(t *testing.T) {
 	f := &fakeMixer{volumes: []float64{0.85}, noPatch: true}
 	c := live.New(f)
 
-	_, err := applyLevelChange(context.Background(), c, live.TrackVolumeTarget(0), levelChange{DB: ptr(-6)}, "volume")
+	_, err := mixer.ApplyLevelChange(context.Background(), c, live.TrackVolumeTarget(0), mixer.LevelChange{DB: ptr(-6)}, "volume")
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "mixer_db_patch_missing" {
 		t.Fatalf("dB without the patch: error = %v, want mixer_db_patch_missing", err)
 	}
 
 	// Raw values keep working on an old patch; only the display is unavailable.
-	got, err := applyLevelChange(context.Background(), c, live.TrackVolumeTarget(0), levelChange{Raw: ptr(0.5)}, "volume")
+	got, err := mixer.ApplyLevelChange(context.Background(), c, live.TrackVolumeTarget(0), mixer.LevelChange{Raw: ptr(0.5)}, "volume")
 	if err != nil {
 		t.Fatalf("raw without the patch: error = %v", err)
 	}
@@ -274,14 +275,14 @@ func TestApplyLevelChangeWantsExactlyOneForm(t *testing.T) {
 
 	f := &fakeMixer{volumes: []float64{0.85}}
 	c := live.New(f)
-	for name, change := range map[string]levelChange{
+	for name, change := range map[string]mixer.LevelChange{
 		"none":         {},
 		"raw and db":   {Raw: ptr(0.5), DB: ptr(-6)},
 		"db and delta": {DB: ptr(-6), DeltaDB: ptr(1)},
 		"raw above 1":  {Raw: ptr(1.5)},
 		"db is NaN":    {DB: ptr(math.NaN())},
 	} {
-		_, err := applyLevelChange(context.Background(), c, live.TrackVolumeTarget(0), change, "volume")
+		_, err := mixer.ApplyLevelChange(context.Background(), c, live.TrackVolumeTarget(0), change, "volume")
 		var actionableErr *ActionableError
 		if !errors.As(err, &actionableErr) || actionableErr.Code != "invalid_level_change" {
 			t.Errorf("%s: error = %v, want invalid_level_change", name, err)
@@ -298,16 +299,16 @@ func TestApplyLevelChangeOnSendsAndMaster(t *testing.T) {
 	f := &fakeMixer{volumes: []float64{0.85}, sends: map[[2]int]float64{{0, 1}: 0.2}, master: 0.85}
 	c := live.New(f)
 
-	send, err := applyLevelChange(context.Background(), c, live.TrackSendTarget(0, 1), levelChange{DB: ptr(-12)}, "value")
+	send, err := mixer.ApplyLevelChange(context.Background(), c, live.TrackSendTarget(0, 1), mixer.LevelChange{DB: ptr(-12)}, "value")
 	if err != nil || send.Display != "-12.0 dB" {
 		t.Errorf("send = %+v, %v; want -12.0 dB", send, err)
 	}
-	master, err := applyLevelChange(context.Background(), c, live.MasterVolumeTarget(), levelChange{DeltaDB: ptr(-3)}, "volume")
+	master, err := mixer.ApplyLevelChange(context.Background(), c, live.MasterVolumeTarget(), mixer.LevelChange{DeltaDB: ptr(-3)}, "volume")
 	if err != nil || master.Display != "-3.0 dB" {
 		t.Errorf("master = %+v, %v; want -3.0 dB", master, err)
 	}
 
-	_, err = applyLevelChange(context.Background(), c, live.TrackSendTarget(0, 5), levelChange{DB: ptr(-12)}, "value")
+	_, err = mixer.ApplyLevelChange(context.Background(), c, live.TrackSendTarget(0, 5), mixer.LevelChange{DB: ptr(-12)}, "value")
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "invalid_send_index" {
 		t.Errorf("unknown send: error = %v, want invalid_send_index", err)
@@ -319,16 +320,16 @@ func TestQueryTrackVolumesDB(t *testing.T) {
 
 	f := &fakeMixer{volumes: []float64{0.85, 0, 0.6}}
 	c := live.New(f)
-	got, err := queryTrackVolumesDB(context.Background(), c)
+	got, err := mixer.QueryTrackVolumesDB(context.Background(), c)
 	if err != nil {
-		t.Fatalf("queryTrackVolumesDB() error = %v", err)
+		t.Fatalf("mixer.QueryTrackVolumesDB() error = %v", err)
 	}
 	if len(got) != 3 || got[0].Display != "0.0 dB" || !got[1].Silent || got[2].DB != -10 {
 		t.Errorf("levels = %+v", got)
 	}
 
 	f.noPatch = true
-	if _, err := queryTrackVolumesDB(context.Background(), c); !isMixerDBPatchMissing(err) {
+	if _, err := mixer.QueryTrackVolumesDB(context.Background(), c); !mixer.IsDBPatchMissing(err) {
 		t.Errorf("without the patch: error = %v, want a patch-missing error", err)
 	}
 }

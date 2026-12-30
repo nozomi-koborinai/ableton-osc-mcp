@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timing"
 )
 
 func TestBarLeadBeatsIsHalfASecondButAtLeastABeat(t *testing.T) {
@@ -23,8 +24,8 @@ func TestBarLeadBeatsIsHalfASecondButAtLeastABeat(t *testing.T) {
 		{180, 4, 1.5}, // half a second is a beat and a half
 		{480, 4, 3.5}, // never the whole bar
 	} {
-		if got := barLeadBeats(tc.tempo, tc.beatsPerBar); math.Abs(got-tc.want) > 1e-9 {
-			t.Errorf("barLeadBeats(%v, %d) = %v, want %v", tc.tempo, tc.beatsPerBar, got, tc.want)
+		if got := timing.BarLeadBeats(tc.tempo, tc.beatsPerBar); math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("BarLeadBeats(%v, %d) = %v, want %v", tc.tempo, tc.beatsPerBar, got, tc.want)
 		}
 	}
 }
@@ -35,13 +36,13 @@ func TestNextSafeBarLineLetsACloseLineGoBy(t *testing.T) {
 	f := newFakeRecorder()
 	c := live.New(f)
 	f.songTime = 1.5 // two and a half beats before bar line 4: plenty of time
-	_, line, err := nextSafeBarLine(context.Background(), c, f.advance, f.tempo, f.signature)
+	_, line, err := timing.NextSafeBarLine(context.Background(), c, f.sleeper(), f.tempo, f.signature)
 	if err != nil || line != 4 {
 		t.Errorf("from beat 1.5: line = %v, %v; want 4", line, err)
 	}
 
 	f.songTime = 3.9 // a command sent now would land after bar line 4
-	now, line, err := nextSafeBarLine(context.Background(), c, f.advance, f.tempo, f.signature)
+	now, line, err := timing.NextSafeBarLine(context.Background(), c, f.sleeper(), f.tempo, f.signature)
 	if err != nil || line != 8 || now < 4 {
 		t.Errorf("from beat 3.9: now = %v line = %v, %v; want to be past 4 and aiming for 8", now, line, err)
 	}
@@ -72,9 +73,9 @@ func TestWaitUntilSongTimeDoesNotOvershootByAPollRoundTrip(t *testing.T) {
 
 	for _, target := range []float64{7.7, 8, 9.13} {
 		f := &slowPollLive{tempo: 120}
-		sleep := func(d time.Duration) { f.songTime += d.Seconds() * f.tempo / 60 }
-		if err := waitUntilSongTime(context.Background(), live.New(f), sleep, target, f.tempo); err != nil {
-			t.Fatalf("waitUntilSongTime() error = %v", err)
+		sleep := func(_ context.Context, d time.Duration) error { f.songTime += d.Seconds() * f.tempo / 60; return nil }
+		if err := timing.WaitUntilSongTime(context.Background(), live.New(f), sleep, target, f.tempo); err != nil {
+			t.Fatalf("WaitUntilSongTime() error = %v", err)
 		}
 		// A fader sent 150 ms ahead of a bar line must not arrive after it: the
 		// wait may be a few milliseconds late, not a whole round trip (0.2 beats here).

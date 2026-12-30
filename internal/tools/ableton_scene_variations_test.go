@@ -3,11 +3,11 @@ package tools
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
 type sceneVariationCall struct {
@@ -44,15 +44,15 @@ func (s *sceneVariationStub) Send(_ context.Context, address string, args ...any
 func TestShiftNoteVelocities(t *testing.T) {
 	t.Parallel()
 
-	notes := []MidiNote{
+	notes := []live.Note{
 		{Pitch: 36, StartTime: 0, Duration: 0.25, Velocity: 120},
 		{Pitch: 38, StartTime: 1, Duration: 0.25, Velocity: 5},
 	}
-	lifted, changed := shiftNoteVelocities(notes, 12)
+	lifted, changed := variation.ShiftVelocities(notes, 12)
 	if changed != 2 || lifted[0].Velocity != 127 || lifted[1].Velocity != 17 {
 		t.Errorf("lifted = %#v changed=%d", lifted, changed)
 	}
-	pulledBack, changed := shiftNoteVelocities(notes, -12)
+	pulledBack, changed := variation.ShiftVelocities(notes, -12)
 	if changed != 2 || pulledBack[0].Velocity != 108 || pulledBack[1].Velocity != 1 {
 		t.Errorf("pulledBack = %#v changed=%d", pulledBack, changed)
 	}
@@ -214,14 +214,21 @@ func TestCreateSceneEnergyVariationKeepsSceneWhenFireFails(t *testing.T) {
 	}
 }
 
-func TestValidateSceneVariationTracks(t *testing.T) {
+func TestCreateSceneEnergyVariationRejectsDuplicateTracks(t *testing.T) {
 	t.Parallel()
 
-	got, err := validateSceneVariationTracks([]int{2, 0})
-	if err != nil || !reflect.DeepEqual(got, []int{2, 0}) {
-		t.Errorf("validateSceneVariationTracks() = %v, %v", got, err)
+	stub := &sceneVariationStub{
+		queries: map[string][][]any{
+			"/live/song/get/num_scenes": {{int32(2)}},
+		},
+		queryAt: map[string]int{},
+		sendErr: map[string]error{},
 	}
-	_, err = validateSceneVariationTracks([]int{0, 0})
+	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
+		SourceSceneIndex: 0,
+		TrackIndices:     []int{0, 0},
+		Variation:        "lift",
+	})
 	if err == nil {
 		t.Fatal("duplicate tracks should fail")
 	}
