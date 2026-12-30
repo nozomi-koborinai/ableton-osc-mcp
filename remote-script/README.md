@@ -2,7 +2,7 @@
 
 Adds Live Browser `load_item()`, extended device/Simpler/envelope/Arrangement/dB mixer handlers, and master-track mix helpers so MCP tools can control Live without drag-and-drop.
 
-Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). Some handlers (notably `create_audio_clip`) require Live **12.0.5+**; see the main [README supported-versions section](../README.md#supported-ableton-live-versions).
+Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). Some handlers (notably `create_audio_clip`) require Live **12.0.5+**; see the [supported-versions guide](../docs/configuration.md#supported-ableton-live-versions).
 
 ## Modules
 
