@@ -18,8 +18,9 @@ const (
 	DeviceOnParameter = 0
 )
 
-// SleepFunc pauses during polling loops (injectable for deterministic tests).
-type SleepFunc func(time.Duration)
+// SleepFunc pauses during polling loops (injectable for deterministic tests)
+// and returns ctx.Err() if the context is cancelled before the wait elapses.
+type SleepFunc func(context.Context, time.Duration) error
 
 // Client is a typed Ableton Live Object Model facade over osc.Transport.
 // All raw "/live/..." OSC addresses and reply parsers live in this package.
@@ -96,18 +97,17 @@ func sleepWithContext(ctx context.Context, sleep SleepFunc, d time.Duration) err
 		}
 	}
 	if sleep != nil {
-		sleep(d)
-		if ctx != nil {
-			return ctx.Err()
-		}
-		return nil
+		return sleep(ctx, d)
 	}
-	if ctx == nil {
-		time.Sleep(d)
+	if d <= 0 {
 		return nil
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
+	if ctx == nil {
+		<-timer.C
+		return nil
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

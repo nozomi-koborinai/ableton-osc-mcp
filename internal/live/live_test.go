@@ -157,7 +157,7 @@ func TestEnsureNamedTrackFindsExistingOrCreatesAndRestoresSelection(t *testing.T
 			},
 		}
 		c := New(tr)
-		idx, name, created, err := c.EnsureNamedTrack(ctx, TrackKindAudio, "Bounce", nil, func(time.Duration) {})
+		idx, name, created, err := c.EnsureNamedTrack(ctx, TrackKindAudio, "Bounce", nil, func(context.Context, time.Duration) error { return nil })
 		if err != nil || idx != 2 || name != "Bounce" || created {
 			t.Fatalf("got idx=%d name=%q created=%v err=%v", idx, name, created, err)
 		}
@@ -187,7 +187,7 @@ func TestEnsureNamedTrackFindsExistingOrCreatesAndRestoresSelection(t *testing.T
 			},
 		}
 		c := New(tr)
-		idx, name, created, err := c.EnsureNamedTrack(ctx, TrackKindAudio, "Bounce", nil, func(time.Duration) {})
+		idx, name, created, err := c.EnsureNamedTrack(ctx, TrackKindAudio, "Bounce", nil, func(context.Context, time.Duration) error { return nil })
 		if err != nil || idx != 2 || name != "Bounce" || !created {
 			t.Fatalf("got idx=%d name=%q created=%v err=%v", idx, name, created, err)
 		}
