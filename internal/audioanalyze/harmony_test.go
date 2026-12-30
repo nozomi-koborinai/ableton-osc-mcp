@@ -34,12 +34,17 @@ func renderChords(chords []testChord, sampleRate int) []float64 {
 
 func harmonyOf(t *testing.T, chords []testChord, key KeyResult) Harmony {
 	t.Helper()
-	samples := renderChords(chords, 44100)
-	grid, ok := buildBeatGrid(samples, 44100, beatGridOptions{BPM: 120, ExactTempo: true, DownbeatSet: true})
+	return harmonyOfAt(t, chords, key, 44100)
+}
+
+func harmonyOfAt(t *testing.T, chords []testChord, key KeyResult, sampleRate int) Harmony {
+	t.Helper()
+	samples := renderChords(chords, sampleRate)
+	grid, ok := buildBeatGrid(samples, sampleRate, beatGridOptions{BPM: 120, ExactTempo: true, DownbeatSet: true})
 	if !ok {
 		t.Fatal("no grid")
 	}
-	got, ok := estimateHarmony(samples, 44100, grid, 0, key, key.Tonic != "")
+	got, ok := estimateHarmony(samples, sampleRate, grid, 0, key, key.Tonic != "")
 	if !ok {
 		t.Fatal("estimateHarmony returned ok=false")
 	}
@@ -100,7 +105,7 @@ func TestHarmonyFindsTheLoopAndItsDegrees(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		song = append(song, loop...)
 	}
-	got := harmonyOf(t, song, KeyResult{Tonic: "A", Scale: "minor", Confidence: 0.5})
+	got := harmonyOfAt(t, song, KeyResult{Tonic: "A", Scale: "minor", Confidence: 0.5}, 22050)
 	if got.CycleBars != 4 {
 		t.Fatalf("cycle_bars = %d, want 4 (chords %v)", got.CycleBars, chordNames(got))
 	}
@@ -121,7 +126,7 @@ func TestHarmonyLongerLoopIsNotMistakenForItsFirstHalf(t *testing.T) {
 	// i i VI VII | i III VI VII: the two halves differ in one bar only.
 	am, f, g, c := testChord{bass: 33, notes: []int{57, 60, 64}}, testChord{bass: 41, notes: []int{60, 65, 69}}, testChord{bass: 43, notes: []int{62, 67, 71}}, testChord{bass: 36, notes: []int{60, 64, 67}}
 	loop := []testChord{am, am, f, g, am, c, f, g}
-	got := harmonyOf(t, append(append([]testChord{}, loop...), loop...), KeyResult{Tonic: "A", Scale: "minor", Confidence: 0.5})
+	got := harmonyOfAt(t, append(append([]testChord{}, loop...), loop...), KeyResult{Tonic: "A", Scale: "minor", Confidence: 0.5}, 22050)
 	if got.CycleBars != 8 || !strings.HasPrefix(got.Summary, "Am | Am | F | G | Am | C") {
 		t.Errorf("cycle_bars = %d, summary = %q; want the eight-bar loop", got.CycleBars, got.Summary)
 	}
@@ -148,7 +153,7 @@ func TestHarmonyFindsTheLoopWhenTheColoursOfAChordVary(t *testing.T) {
 	amAdd9, fMaj7 := testChord{bass: 33, notes: []int{57, 60, 64, 71}}, testChord{bass: 41, notes: []int{60, 65, 69, 76}}
 	c, g, gSus := testChord{bass: 36, notes: []int{60, 64, 67}}, testChord{bass: 43, notes: []int{62, 67, 71}}, testChord{bass: 43, notes: []int{62, 67, 72}}
 	song := []testChord{am, f, c, g, amAdd9, f, c, gSus, am, fMaj7, c, g, am, f, c, g}
-	got := harmonyOf(t, song, KeyResult{})
+	got := harmonyOfAt(t, song, KeyResult{}, 22050)
 	if got.CycleBars != 4 || got.Summary != "Am | F | C | G" {
 		t.Errorf("cycle_bars = %d, summary = %q (chords %v); want the four-bar loop in its most usual colours", got.CycleBars, got.Summary, chordNames(got))
 	}
@@ -162,7 +167,7 @@ func TestHarmonyMeasuresDegreesFromTheLoopsOwnHome(t *testing.T) {
 
 	am, f, g, c := testChord{bass: 33, notes: []int{57, 60, 64}}, testChord{bass: 41, notes: []int{60, 65, 69}}, testChord{bass: 43, notes: []int{62, 67, 71}}, testChord{bass: 36, notes: []int{60, 64, 67}}
 	loop := []testChord{am, am, f, g, am, c, f, g}
-	got := harmonyOf(t, append(append([]testChord{}, loop...), loop...), KeyResult{Tonic: "F", Scale: "major", Confidence: 0.16})
+	got := harmonyOfAt(t, append(append([]testChord{}, loop...), loop...), KeyResult{Tonic: "F", Scale: "major", Confidence: 0.16}, 22050)
 	if got.Key != "A minor" {
 		t.Errorf("harmony key = %q, want A minor: the root the loop keeps coming back to, and minor there", got.Key)
 	}

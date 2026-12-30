@@ -9,25 +9,40 @@ import types
 import unittest
 
 
-def load_browser_module():
-    """Import remote-script/abletonosc/browser.py with stand-ins for Live-only modules."""
+def load_patch_module(name):
+    """Import remote-script/abletonosc/<name>.py with stand-ins for Live-only modules."""
     sys.modules.setdefault("Live", types.ModuleType("Live"))
-    package = types.ModuleType("abletonosc")
-    package.__path__ = []
-    sys.modules["abletonosc"] = package
-    handler = types.ModuleType("abletonosc.handler")
-    handler.AbletonOSCHandler = object
-    sys.modules["abletonosc.handler"] = handler
+    if "abletonosc" not in sys.modules:
+        package = types.ModuleType("abletonosc")
+        package.__path__ = [str(pathlib.Path(__file__).resolve().parents[1] / "abletonosc")]
+        sys.modules["abletonosc"] = package
+    if "abletonosc.handler" not in sys.modules:
+        handler = types.ModuleType("abletonosc.handler")
 
-    path = pathlib.Path(__file__).resolve().parents[1] / "abletonosc" / "browser.py"
-    spec = importlib.util.spec_from_file_location("abletonosc.browser", str(path))
+        class _StubAbletonOSCHandler:
+            def __init__(self, manager):
+                self.manager = manager
+                self.song = manager.song
+                self.osc_server = manager.osc_server
+                self.logger = manager.logger
+
+        handler.AbletonOSCHandler = _StubAbletonOSCHandler
+        sys.modules["abletonosc.handler"] = handler
+
+    full_name = f"abletonosc.{name}"
+    if full_name in sys.modules:
+        return sys.modules[full_name]
+
+    path = pathlib.Path(__file__).resolve().parents[1] / "abletonosc" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(full_name, str(path))
     module = importlib.util.module_from_spec(spec)
-    sys.modules["abletonosc.browser"] = module
+    sys.modules[full_name] = module
     spec.loader.exec_module(module)
+    setattr(sys.modules["abletonosc"], name, module)
     return module
 
 
-browser = load_browser_module()
+patch_common = load_patch_module("patch_common")
 
 
 def fake_fader_display(value):
@@ -56,23 +71,23 @@ def fine_fader_display(value):
 
 class ParseDbDisplayTest(unittest.TestCase):
     def test_reads_negative_zero_and_positive_levels(self):
-        self.assertEqual(browser.parse_db_display("-6.0 dB"), -6.0)
-        self.assertEqual(browser.parse_db_display("0.0 dB"), 0.0)
-        self.assertEqual(browser.parse_db_display("6.0 dB"), 6.0)
-        self.assertEqual(browser.parse_db_display("+3.5 dB"), 3.5)
+        self.assertEqual(patch_common.parse_db_display("-6.0 dB"), -6.0)
+        self.assertEqual(patch_common.parse_db_display("0.0 dB"), 0.0)
+        self.assertEqual(patch_common.parse_db_display("6.0 dB"), 6.0)
+        self.assertEqual(patch_common.parse_db_display("+3.5 dB"), 3.5)
 
     def test_silence_is_none(self):
-        self.assertIsNone(browser.parse_db_display("-inf dB"))
+        self.assertIsNone(patch_common.parse_db_display("-inf dB"))
 
     def test_rejects_strings_that_are_not_levels(self):
         for text in ("", "50 %", "180 Hz", "loud"):
             with self.assertRaises(ValueError):
-                browser.parse_db_display(text)
+                patch_common.parse_db_display(text)
 
 
 class FindValueForDbTest(unittest.TestCase):
     def find(self, target):
-        return browser.find_value_for_db(fake_fader_display, 0.0, 1.0, target)
+        return patch_common.find_value_for_db(fake_fader_display, 0.0, 1.0, target)
 
     def test_lands_on_the_requested_level_in_the_linear_region(self):
         raw, reached = self.find(-6.0)
@@ -99,9 +114,9 @@ class FindValueForDbTest(unittest.TestCase):
     def test_uses_all_the_precision_the_display_offers(self):
         # Live answers with three decimals, so "-6 dB" should not settle for -6.03.
         for target in (-6.0, -24.0, 0.0):
-            raw, reached = browser.find_value_for_db(fine_fader_display, 0.0, 1.0, target)
+            raw, reached = patch_common.find_value_for_db(fine_fader_display, 0.0, 1.0, target)
             self.assertTrue(reached)
-            shown = browser.parse_db_display(fine_fader_display(raw))
+            shown = patch_common.parse_db_display(fine_fader_display(raw))
             self.assertLessEqual(abs(shown - target), 0.002, "asked %s, got %s" % (target, shown))
 
     def test_a_coarse_display_still_resolves_targets_between_its_steps(self):

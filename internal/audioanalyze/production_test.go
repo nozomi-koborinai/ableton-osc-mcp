@@ -6,6 +6,7 @@ import (
 )
 
 func TestBPMAlternativesIncludesHalfAndDouble(t *testing.T) {
+	t.Parallel()
 	// 90 → half 45 out of range; double 180 in range.
 	alts := bpmAlternatives(90, 0.5)
 	labels := map[string]float64{}
@@ -37,6 +38,7 @@ func TestBPMAlternativesIncludesHalfAndDouble(t *testing.T) {
 }
 
 func TestRMSEnvelopePerBeat(t *testing.T) {
+	t.Parallel()
 	sr := 44100
 	bpm := 120.0
 	beatN := sr / 2 // 0.5s at 120
@@ -57,6 +59,7 @@ func TestRMSEnvelopePerBeat(t *testing.T) {
 }
 
 func TestEstimateBandBalanceBassHeavy(t *testing.T) {
+	t.Parallel()
 	sr := 44100
 	n := sr * 2
 	samples := make([]float64, n)
@@ -73,6 +76,7 @@ func TestEstimateBandBalanceBassHeavy(t *testing.T) {
 }
 
 func TestRhythmDensityAndMatchAxes(t *testing.T) {
+	t.Parallel()
 	d := rhythmDensityOnsetsPerBar(16, 8.0, 120) // 8s at 120 = 4 bars → 4 onsets/bar
 	if math.Abs(d-4) > 0.1 {
 		t.Errorf("density = %v, want ~4", d)

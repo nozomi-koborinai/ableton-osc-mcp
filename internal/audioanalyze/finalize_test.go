@@ -146,38 +146,47 @@ func TestFinalizeTurnsDownWhatIsOverTheCeiling(t *testing.T) {
 func TestFinalizeFlagsWhatGainCannotFix(t *testing.T) {
 	t.Parallel()
 
-	clipped := toneThenSilence(1.6, 2, 1)
-	for i, v := range clipped {
-		clipped[i] = math.Max(-1, math.Min(1, v)) // flat tops, the way an overloaded master records
-	}
-	got, err := Finalize(writeTestWAV(t, "clipped.wav", clipped, clipped), DefaultFinalizeOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if issue, found := hasIssue(got, "source_clipped"); !found || !issue.Blocking || got.OK {
-		t.Errorf("issues = %+v, ok = %v; want source_clipped to hold the delivery back", got.Issues, got.OK)
-	}
+	t.Run("source_clipped", func(t *testing.T) {
+		t.Parallel()
+		clipped := toneThenSilence(1.6, 2, 1)
+		for i, v := range clipped {
+			clipped[i] = math.Max(-1, math.Min(1, v)) // flat tops, the way an overloaded master records
+		}
+		got, err := Finalize(writeTestWAV(t, "clipped.wav", clipped, clipped), DefaultFinalizeOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if issue, found := hasIssue(got, "source_clipped"); !found || !issue.Blocking || got.OK {
+			t.Errorf("issues = %+v, ok = %v; want source_clipped to hold the delivery back", got.Issues, got.OK)
+		}
+	})
 
-	abrupt := resampleTestTone(1000, 0.5, 48000, 2) // the sound runs into the end of the file
-	got, err = Finalize(writeTestWAV(t, "abrupt.wav", abrupt, abrupt), DefaultFinalizeOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if issue, found := hasIssue(got, "ending_cut_off"); !found || !issue.Blocking || got.OK {
-		t.Errorf("issues = %+v, ok = %v; want ending_cut_off to hold the delivery back", got.Issues, got.OK)
-	}
-	if got.TrimmedSec != 0 {
-		t.Errorf("trimmed = %v s; there was no silence to trim", got.TrimmedSec)
-	}
+	t.Run("ending_cut_off", func(t *testing.T) {
+		t.Parallel()
+		abrupt := resampleTestTone(1000, 0.5, 48000, 2) // the sound runs into the end of the file
+		got, err := Finalize(writeTestWAV(t, "abrupt.wav", abrupt, abrupt), DefaultFinalizeOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if issue, found := hasIssue(got, "ending_cut_off"); !found || !issue.Blocking || got.OK {
+			t.Errorf("issues = %+v, ok = %v; want ending_cut_off to hold the delivery back", got.Issues, got.OK)
+		}
+		if got.TrimmedSec != 0 {
+			t.Errorf("trimmed = %v s; there was no silence to trim", got.TrimmedSec)
+		}
+	})
 
-	late := append(make([]float64, 24000), toneThenSilence(0.5, 2, 1)...)
-	got, err = Finalize(writeTestWAV(t, "late.wav", late, late), DefaultFinalizeOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if issue, found := hasIssue(got, "leading_silence"); !found || issue.Blocking || !got.OK {
-		t.Errorf("issues = %+v, ok = %v; want leading_silence as a note", got.Issues, got.OK)
-	}
+	t.Run("leading_silence", func(t *testing.T) {
+		t.Parallel()
+		late := append(make([]float64, 24000), toneThenSilence(0.5, 2, 1)...)
+		got, err := Finalize(writeTestWAV(t, "late.wav", late, late), DefaultFinalizeOptions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if issue, found := hasIssue(got, "leading_silence"); !found || issue.Blocking || !got.OK {
+			t.Errorf("issues = %+v, ok = %v; want leading_silence as a note", got.Issues, got.OK)
+		}
+	})
 }
 
 func TestFinalizeNeverOverwritesUnlessTold(t *testing.T) {

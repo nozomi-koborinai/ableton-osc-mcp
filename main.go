@@ -21,6 +21,10 @@ var (
 )
 
 func main() {
+	if exitCode, handled := maybeRunCLI(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(exitCode)
+	}
+
 	// MCP uses stdout, so logs go to stderr.
 	log.SetOutput(os.Stderr)
 
