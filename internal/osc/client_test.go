@@ -401,9 +401,13 @@ func TestDispatchBundle(t *testing.T) {
 	nested := goosc.NewBundle(time.Now())
 	m := goosc.NewMessage("/live/test")
 	m.Append("ok")
-	nested.Append(m)
+	if err := nested.Append(m); err != nil {
+		t.Fatalf("nested.Append: %v", err)
+	}
 	outer := goosc.NewBundle(time.Now())
-	outer.Append(nested)
+	if err := outer.Append(nested); err != nil {
+		t.Fatalf("outer.Append: %v", err)
+	}
 
 	c.dispatchPacket(outer)
 	select {
