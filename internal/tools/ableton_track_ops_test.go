@@ -52,12 +52,15 @@ func (f *fakeTrackClient) Query(_ context.Context, address string, args ...any) 
 
 func TestDuplicateTrackDefaults(t *testing.T) {
 	f := newFakeTrackClient("Piano", 7)
-	out, err := duplicateTrackForProcessing(context.Background(), live.New(f), DuplicateTrackForProcessingInput{TrackIndex: 3})
+	out, err := duplicateTrackForProcessing(context.Background(), live.New(f), TrackManageInput{
+		Action:     "duplicate_for_processing",
+		TrackIndex: 3,
+	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if out.DryIndex != 3 || out.WetIndex != 4 {
-		t.Errorf("indices = dry %d / wet %d, want 3/4", out.DryIndex, out.WetIndex)
+	if out.DryIndex == nil || *out.DryIndex != 3 || out.WetIndex == nil || *out.WetIndex != 4 {
+		t.Errorf("indices = dry %v / wet %v, want 3/4", out.DryIndex, out.WetIndex)
 	}
 	if out.WetName != "Piano wet" {
 		t.Errorf("wet name = %q, want 'Piano wet'", out.WetName)
@@ -75,9 +78,10 @@ func TestDuplicateTrackDefaults(t *testing.T) {
 
 func TestDuplicateTrackWithDrySuffixAndCustomWet(t *testing.T) {
 	f := newFakeTrackClient("Chop", 5)
-	out, err := duplicateTrackForProcessing(context.Background(), live.New(f), DuplicateTrackForProcessingInput{
+	out, err := duplicateTrackForProcessing(context.Background(), live.New(f), TrackManageInput{
+		Action:     "duplicate_for_processing",
 		TrackIndex: 1,
-		WetName:    "Chop FX",
+		Name:       "Chop FX",
 		DrySuffix:  " dry",
 	})
 	if err != nil {
@@ -94,7 +98,10 @@ func TestDuplicateTrackWithDrySuffixAndCustomWet(t *testing.T) {
 func TestDuplicateTrackNoAddFails(t *testing.T) {
 	f := newFakeTrackClient("Piano", 7)
 	f.duplicateAddsTrack = false
-	_, err := duplicateTrackForProcessing(context.Background(), live.New(f), DuplicateTrackForProcessingInput{TrackIndex: 3})
+	_, err := duplicateTrackForProcessing(context.Background(), live.New(f), TrackManageInput{
+		Action:     "duplicate_for_processing",
+		TrackIndex: 3,
+	})
 	if err == nil {
 		t.Fatal("expected error when duplicate does not add a track")
 	}
@@ -105,7 +112,10 @@ func TestDuplicateTrackNoAddFails(t *testing.T) {
 
 func TestDuplicateTrackOutOfRange(t *testing.T) {
 	f := newFakeTrackClient("Piano", 4)
-	if _, err := duplicateTrackForProcessing(context.Background(), live.New(f), DuplicateTrackForProcessingInput{TrackIndex: 9}); err == nil {
+	if _, err := duplicateTrackForProcessing(context.Background(), live.New(f), TrackManageInput{
+		Action:     "duplicate_for_processing",
+		TrackIndex: 9,
+	}); err == nil {
 		t.Fatal("expected out-of-range error")
 	}
 }

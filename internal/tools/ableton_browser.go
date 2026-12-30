@@ -3,49 +3,18 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
-type FindBrowserItemInput struct {
-	Query string `json:"query" jsonschema:"Search string for Live Browser items (e.g. drum kit name)"`
-}
-
-type FindBrowserItemOutput struct {
-	Matches []string `json:"matches" jsonschema:"Matching browser paths (up to 20)"`
-}
-
-type LoadBrowserItemInput struct {
-	TrackIndex int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	ItemName   string `json:"item_name" jsonschema:"Browser item name to load (e.g. Street Kit)"`
-}
-
-type LoadBrowserItemOutput struct {
-	TrackIndex    int    `json:"track_index"`
-	Status        string `json:"status" jsonschema:"loaded or not_found"`
-	ItemName      string `json:"item_name"`
-	DevicesBefore *int   `json:"devices_before,omitempty"`
-	DevicesAfter  *int   `json:"devices_after,omitempty"`
-}
-
-type LoadDevicePresetInput struct {
-	TrackIndex  int    `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	DeviceIndex int    `json:"device_index" jsonschema:"Device index on the track (0-based; from ableton_get_track_devices)" schema:"minimum=0"`
-	PresetName  string `json:"preset_name" jsonschema:"Preset name to hotswap onto the device"`
-}
-
-type LoadDevicePresetOutput struct {
-	TrackIndex  int    `json:"track_index"`
-	DeviceIndex int    `json:"device_index"`
-	Status      string `json:"status" jsonschema:"loaded, not_found, or invalid_device_index"`
-	PresetName  string `json:"preset_name"`
-}
-
-type ListBrowserFolderInput struct {
-	RootName  string   `json:"root_name,omitempty" jsonschema:"Browser root name; omit to list roots"`
-	PathParts []string `json:"path_parts,omitempty" jsonschema:"Optional folder path under root"`
+type BrowserBrowseInput struct {
+	Action    string   `json:"action" jsonschema:"Action: find (search loadable items by query) or list_folder (list browser roots or folder children)" schema:"enum=find,enum=list_folder"`
+	Query     string   `json:"query,omitempty" jsonschema:"For find: search string (e.g. drum kit or effect name)"`
+	RootName  string   `json:"root_name,omitempty" jsonschema:"For list_folder: browser root name; omit to list roots"`
+	PathParts []string `json:"path_parts,omitempty" jsonschema:"For list_folder: optional folder path under root"`
 }
 
 type BrowserFolderItem struct {
@@ -54,206 +23,173 @@ type BrowserFolderItem struct {
 	Folder   bool   `json:"folder"`
 }
 
-type ListBrowserFolderOutput struct {
-	RootName  string              `json:"root_name,omitempty" jsonschema:"Empty when listing roots"`
+type BrowserBrowseOutput struct {
+	Action    string              `json:"action"`
+	Matches   []string            `json:"matches,omitempty" jsonschema:"For find: matching browser paths (up to 20)"`
+	RootName  string              `json:"root_name,omitempty"`
 	PathParts []string            `json:"path_parts,omitempty"`
-	Items     []BrowserFolderItem `json:"items"`
+	Items     []BrowserFolderItem `json:"items,omitempty"`
 }
 
-type LoadBrowserPathInput struct {
-	TrackIndex int      `json:"track_index" jsonschema:"Track index (0-based regular tracks)" schema:"minimum=0"`
-	RootName   string   `json:"root_name" jsonschema:"Browser root (e.g. Drums)"`
-	PathParts  []string `json:"path_parts,omitempty" jsonschema:"Optional folder path under root"`
-	ItemName   string   `json:"item_name" jsonschema:"Loadable item name under the folder"`
+type BrowserLoadInput struct {
+	Mode        string   `json:"mode" jsonschema:"Load mode: item (search+load by name), path (load by exact root_name/path_parts/item_name; supports Master via track_index=-1), or preset (hotswap preset onto existing device)" schema:"enum=item,enum=path,enum=preset"`
+	TrackIndex  int      `json:"track_index" jsonschema:"Track index (0-based regular tracks), or -1 for Master track (path mode only; requires browser+master patches)" schema:"minimum=-1"`
+	ItemName    string   `json:"item_name,omitempty" jsonschema:"For item/path: browser item name (e.g. Street Kit or Limiter.adv)"`
+	RootName    string   `json:"root_name,omitempty" jsonschema:"For path: browser root (e.g. Drums, Audio Effects)"`
+	PathParts   []string `json:"path_parts,omitempty" jsonschema:"For path: optional folder path under root"`
+	DeviceIndex *int     `json:"device_index,omitempty" jsonschema:"For preset: 0-based device index on the track" schema:"minimum=0"`
+	PresetName  string   `json:"preset_name,omitempty" jsonschema:"For preset: preset name to hotswap onto the device"`
 }
 
-type LoadBrowserPathOutput struct {
+type BrowserLoadOutput struct {
+	Mode          string `json:"mode"`
 	TrackIndex    int    `json:"track_index"`
-	Loaded        string `json:"loaded"`
-	DevicesBefore int    `json:"devices_before"`
-	DevicesAfter  int    `json:"devices_after"`
+	DeviceIndex   *int   `json:"device_index,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Loaded        string `json:"loaded,omitempty"`
+	ItemName      string `json:"item_name,omitempty"`
+	PresetName    string `json:"preset_name,omitempty"`
+	DevicesBefore *int   `json:"devices_before,omitempty"`
+	DevicesAfter  *int   `json:"devices_after,omitempty"`
 }
 
-func convertBrowserFolderListing(in live.BrowserFolderListing) ListBrowserFolderOutput {
-	items := make([]BrowserFolderItem, 0, len(in.Items))
-	for _, it := range in.Items {
-		items = append(items, BrowserFolderItem{
-			Name:     it.Name,
-			Loadable: it.Loadable,
-			Folder:   it.Folder,
-		})
-	}
-	return ListBrowserFolderOutput{
-		RootName:  in.RootName,
-		PathParts: in.PathParts,
-		Items:     items,
-	}
-}
-
-func parseLoadBrowserItemResponse(res []any) (LoadBrowserItemOutput, error) {
-	r, err := live.ParseLoadBrowserItem(res)
-	return LoadBrowserItemOutput{
-		TrackIndex:    r.TrackIndex,
-		Status:        r.Status,
-		ItemName:      r.ItemName,
-		DevicesBefore: r.DevicesBefore,
-		DevicesAfter:  r.DevicesAfter,
-	}, err
-}
-
-func parseLoadDevicePresetResponse(res []any) (LoadDevicePresetOutput, error) {
-	r, err := live.ParseLoadDevicePreset(res)
-	return LoadDevicePresetOutput{
-		TrackIndex:  r.TrackIndex,
-		DeviceIndex: r.DeviceIndex,
-		Status:      r.Status,
-		PresetName:  r.PresetName,
-	}, err
-}
-
-func parseListBrowserFolderResponse(res []any, rootName string, pathParts []string) (ListBrowserFolderOutput, error) {
-	r, err := live.ParseBrowserFolderListing(res, rootName, pathParts)
-	if err != nil {
-		return ListBrowserFolderOutput{}, err
-	}
-	return convertBrowserFolderListing(r), nil
-}
-
-func parseLoadAtPathResponse(res []any) (live.LoadAtPathResult, error) {
-	return live.ParseLoadAtPath(res)
-}
-
-func newAbletonFindBrowserItem(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[FindBrowserItemInput, FindBrowserItemOutput]{
-		Name:        "ableton_find_browser_item",
-		Description: "Ableton Live: search Browser for loadable items (requires browser patch)",
+func newAbletonBrowserBrowse(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[BrowserBrowseInput, BrowserBrowseOutput]{
+		Name:        "ableton_browser_browse",
+		Description: "Ableton Live: search Live's Browser for loadable items (action=find) or list browser roots/folders (action=list_folder). Requires the browser patch.",
 		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input FindBrowserItemInput) (FindBrowserItemOutput, error) {
-			query := strings.TrimSpace(input.Query)
-			if query == "" {
-				return FindBrowserItemOutput{}, errors.New("query is required")
-			}
-			matches, err := client.FindBrowserItems(ctx, query)
-			if err != nil {
-				return FindBrowserItemOutput{}, err
-			}
-			return FindBrowserItemOutput{Matches: matches}, nil
-		},
-	})
-}
-
-func newAbletonListBrowserFolder(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[ListBrowserFolderInput, ListBrowserFolderOutput]{
-		Name:        "ableton_list_browser_folder",
-		Description: "Ableton Live: list Browser roots or folder children (requires browser patch)",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input ListBrowserFolderInput) (ListBrowserFolderOutput, error) {
-			rootName := strings.TrimSpace(input.RootName)
-			pathParts := make([]string, 0, len(input.PathParts))
-			for _, part := range input.PathParts {
-				trimmed := strings.TrimSpace(part)
-				if trimmed == "" {
-					return ListBrowserFolderOutput{}, errors.New("path_parts must not contain empty strings")
+		Handler: func(ctx context.Context, in BrowserBrowseInput) (BrowserBrowseOutput, error) {
+			switch strings.ToLower(strings.TrimSpace(in.Action)) {
+			case "find":
+				query := strings.TrimSpace(in.Query)
+				if query == "" {
+					return BrowserBrowseOutput{}, errors.New("query is required for find")
 				}
-				pathParts = append(pathParts, trimmed)
-			}
-			if rootName == "" && len(pathParts) > 0 {
-				return ListBrowserFolderOutput{}, errors.New("root_name is required when path_parts is set")
-			}
-			listing, err := client.ListBrowserFolder(ctx, rootName, pathParts)
-			if err != nil {
-				return ListBrowserFolderOutput{}, err
-			}
-			return convertBrowserFolderListing(listing), nil
-		},
-	})
-}
-
-func newAbletonLoadBrowserItem(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[LoadBrowserItemInput, LoadBrowserItemOutput]{
-		Name:        "ableton_load_browser_item",
-		Description: "Ableton Live: load a Browser item (e.g. Drum Rack kit) onto a track",
-		Annotations: mcpserver.Mutation(),
-		Handler: func(ctx context.Context, input LoadBrowserItemInput) (LoadBrowserItemOutput, error) {
-			if input.TrackIndex < 0 {
-				return LoadBrowserItemOutput{}, errors.New("track_index must be >= 0")
-			}
-			itemName := strings.TrimSpace(input.ItemName)
-			if itemName == "" {
-				return LoadBrowserItemOutput{}, errors.New("item_name is required")
-			}
-			r, err := client.LoadBrowserItem(ctx, input.TrackIndex, itemName)
-			return LoadBrowserItemOutput{
-				TrackIndex:    r.TrackIndex,
-				Status:        r.Status,
-				ItemName:      r.ItemName,
-				DevicesBefore: r.DevicesBefore,
-				DevicesAfter:  r.DevicesAfter,
-			}, err
-		},
-	})
-}
-
-func newAbletonLoadBrowserPath(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[LoadBrowserPathInput, LoadBrowserPathOutput]{
-		Name:        "ableton_load_browser_path",
-		Description: "Ableton Live: load a Browser item onto a track by exact path (requires browser patch)",
-		Annotations: mcpserver.Mutation(),
-		Handler: func(ctx context.Context, input LoadBrowserPathInput) (LoadBrowserPathOutput, error) {
-			if input.TrackIndex < 0 {
-				return LoadBrowserPathOutput{}, errors.New("track_index must be >= 0")
-			}
-			rootName := strings.TrimSpace(input.RootName)
-			itemName := strings.TrimSpace(input.ItemName)
-			if rootName == "" || itemName == "" {
-				return LoadBrowserPathOutput{}, errors.New("root_name and item_name are required")
-			}
-			pathParts := make([]string, 0, len(input.PathParts))
-			for _, part := range input.PathParts {
-				trimmed := strings.TrimSpace(part)
-				if trimmed == "" {
-					return LoadBrowserPathOutput{}, errors.New("path_parts must not contain empty strings")
+				matches, err := client.FindBrowserItems(ctx, query)
+				if err != nil {
+					return BrowserBrowseOutput{}, err
 				}
-				pathParts = append(pathParts, trimmed)
-			}
+				return BrowserBrowseOutput{Action: "find", Matches: matches}, nil
 
-			parsed, err := client.LoadBrowserPath(ctx, input.TrackIndex, rootName, pathParts, itemName)
-			if err != nil {
-				return LoadBrowserPathOutput{}, err
+			case "list_folder":
+				rootName := strings.TrimSpace(in.RootName)
+				pathParts, err := cleanPathParts(in.PathParts)
+				if err != nil {
+					return BrowserBrowseOutput{}, err
+				}
+				if rootName == "" && len(pathParts) > 0 {
+					return BrowserBrowseOutput{}, errors.New("root_name is required when path_parts is set")
+				}
+				listing, err := client.ListBrowserFolder(ctx, rootName, pathParts)
+				if err != nil {
+					return BrowserBrowseOutput{}, err
+				}
+				items := make([]BrowserFolderItem, 0, len(listing.Items))
+				for _, it := range listing.Items {
+					items = append(items, BrowserFolderItem{Name: it.Name, Loadable: it.Loadable, Folder: it.Folder})
+				}
+				return BrowserBrowseOutput{
+					Action:    "list_folder",
+					RootName:  listing.RootName,
+					PathParts: listing.PathParts,
+					Items:     items,
+				}, nil
+
+			default:
+				return BrowserBrowseOutput{}, fmt.Errorf("action must be find or list_folder, got %q", in.Action)
 			}
-			return LoadBrowserPathOutput{
-				TrackIndex:    parsed.TrackIndex,
-				Loaded:        parsed.Loaded,
-				DevicesBefore: parsed.DevicesBefore,
-				DevicesAfter:  parsed.DevicesAfter,
-			}, nil
 		},
 	})
 }
 
-func newAbletonLoadDevicePreset(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[LoadDevicePresetInput, LoadDevicePresetOutput]{
-		Name:        "ableton_load_device_preset",
-		Description: "Ableton Live: hotswap a preset onto an existing device",
+func newAbletonBrowserLoad(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[BrowserLoadInput, BrowserLoadOutput]{
+		Name:        "ableton_browser_load",
+		Description: "Ableton Live: load a Browser item onto a track by search name (mode=item), by exact root/folder/item path (mode=path; supports Master via track_index=-1), or hotswap a preset onto an existing device (mode=preset). Requires the browser patch (and master patch for track_index=-1).",
 		Annotations: mcpserver.Mutation(),
-		Handler: func(ctx context.Context, input LoadDevicePresetInput) (LoadDevicePresetOutput, error) {
-			if input.TrackIndex < 0 {
-				return LoadDevicePresetOutput{}, errors.New("track_index must be >= 0")
+		Handler: func(ctx context.Context, in BrowserLoadInput) (BrowserLoadOutput, error) {
+			if in.TrackIndex < live.MasterTrack {
+				return BrowserLoadOutput{}, errors.New("track_index must be -1 (Master) or >= 0")
 			}
-			if input.DeviceIndex < 0 {
-				return LoadDevicePresetOutput{}, errors.New("device_index must be >= 0")
+			switch strings.ToLower(strings.TrimSpace(in.Mode)) {
+			case "item":
+				if in.TrackIndex < 0 {
+					return BrowserLoadOutput{}, errors.New("mode=item requires track_index >= 0 (use mode=path for Master)")
+				}
+				itemName := strings.TrimSpace(in.ItemName)
+				if itemName == "" {
+					return BrowserLoadOutput{}, errors.New("item_name is required for mode=item")
+				}
+				r, err := client.LoadBrowserItem(ctx, in.TrackIndex, itemName)
+				return BrowserLoadOutput{
+					Mode:          "item",
+					TrackIndex:    r.TrackIndex,
+					Status:        r.Status,
+					ItemName:      r.ItemName,
+					DevicesBefore: r.DevicesBefore,
+					DevicesAfter:  r.DevicesAfter,
+				}, err
+
+			case "path":
+				rootName := strings.TrimSpace(in.RootName)
+				itemName := strings.TrimSpace(in.ItemName)
+				if rootName == "" || itemName == "" {
+					return BrowserLoadOutput{}, errors.New("root_name and item_name are required for mode=path")
+				}
+				pathParts, err := cleanPathParts(in.PathParts)
+				if err != nil {
+					return BrowserLoadOutput{}, err
+				}
+				parsed, err := client.LoadBrowserPath(ctx, in.TrackIndex, rootName, pathParts, itemName)
+				if err != nil {
+					return BrowserLoadOutput{}, err
+				}
+				before, after := parsed.DevicesBefore, parsed.DevicesAfter
+				return BrowserLoadOutput{
+					Mode:          "path",
+					TrackIndex:    in.TrackIndex,
+					Status:        "loaded",
+					Loaded:        parsed.Loaded,
+					DevicesBefore: &before,
+					DevicesAfter:  &after,
+				}, nil
+
+			case "preset":
+				if in.TrackIndex < 0 {
+					return BrowserLoadOutput{}, errors.New("mode=preset requires track_index >= 0")
+				}
+				if in.DeviceIndex == nil || *in.DeviceIndex < 0 {
+					return BrowserLoadOutput{}, errors.New("device_index (>= 0) is required for mode=preset")
+				}
+				presetName := strings.TrimSpace(in.PresetName)
+				if presetName == "" {
+					return BrowserLoadOutput{}, errors.New("preset_name is required for mode=preset")
+				}
+				r, err := client.LoadDevicePreset(ctx, in.TrackIndex, *in.DeviceIndex, presetName)
+				di := r.DeviceIndex
+				return BrowserLoadOutput{
+					Mode:        "preset",
+					TrackIndex:  r.TrackIndex,
+					DeviceIndex: &di,
+					Status:      r.Status,
+					PresetName:  r.PresetName,
+				}, err
+
+			default:
+				return BrowserLoadOutput{}, fmt.Errorf("mode must be item, path, or preset, got %q", in.Mode)
 			}
-			presetName := strings.TrimSpace(input.PresetName)
-			if presetName == "" {
-				return LoadDevicePresetOutput{}, errors.New("preset_name is required")
-			}
-			r, err := client.LoadDevicePreset(ctx, input.TrackIndex, input.DeviceIndex, presetName)
-			return LoadDevicePresetOutput{
-				TrackIndex:  r.TrackIndex,
-				DeviceIndex: r.DeviceIndex,
-				Status:      r.Status,
-				PresetName:  r.PresetName,
-			}, err
 		},
 	})
+}
+
+func cleanPathParts(parts []string) ([]string, error) {
+	cleaned := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			return nil, errors.New("path_parts must not contain empty strings")
+		}
+		cleaned = append(cleaned, trimmed)
+	}
+	return cleaned, nil
 }

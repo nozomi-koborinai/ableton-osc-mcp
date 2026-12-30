@@ -49,14 +49,6 @@ func TestSlicePresetStoreRoundTripAndErrors(t *testing.T) {
 	}
 }
 
-func TestSliceStartSamples(t *testing.T) {
-	slices := []SimplerSlice{{StartSample: 0}, {StartSample: 100}, {StartSample: 250}}
-	got := sliceStartSamples(slices)
-	if len(got) != 3 || got[1] != 100 || got[2] != 250 {
-		t.Errorf("sliceStartSamples = %v", got)
-	}
-}
-
 func TestDerefIntOr(t *testing.T) {
 	v := 7
 	if got := derefIntOr(&v, 3); got != 7 {

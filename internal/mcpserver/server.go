@@ -14,10 +14,11 @@ type Option func(*options)
 type options struct {
 	callScope   func() func()
 	middlewares []server.ToolHandlerMiddleware
+	resources   []Resource
 }
 
-// WithCallScope runs open before every tool call via mcp-go's tool handler
-// middleware chain and invokes the returned cleanup func once the call ends.
+// WithCallScope runs open before every tool call (and resource read) via
+// mcp-go's middleware chain and invokes the returned cleanup func once the call ends.
 func WithCallScope(open func() func()) Option {
 	return func(o *options) { o.callScope = open }
 }
@@ -28,6 +29,13 @@ func WithMiddleware(mw server.ToolHandlerMiddleware) Option {
 		if mw != nil {
 			o.middlewares = append(o.middlewares, mw)
 		}
+	}
+}
+
+// WithResources registers read-only MCP resources on the server.
+func WithResources(resources []Resource) Option {
+	return func(o *options) {
+		o.resources = append(o.resources, resources...)
 	}
 }
 
@@ -60,8 +68,14 @@ func New(name, version string, toolList []Tool, opts ...Option) *server.MCPServe
 	serverOpts := []server.ServerOption{
 		server.WithToolCapabilities(false),
 	}
+	if len(o.resources) > 0 {
+		serverOpts = append(serverOpts, server.WithResourceCapabilities(false, false))
+	}
 	if o.callScope != nil {
-		serverOpts = append(serverOpts, server.WithToolHandlerMiddleware(CallScopeMiddleware(o.callScope)))
+		serverOpts = append(serverOpts,
+			server.WithToolHandlerMiddleware(CallScopeMiddleware(o.callScope)),
+			server.WithResourceHandlerMiddleware(ResourceCallScopeMiddleware(o.callScope)),
+		)
 	}
 	for _, mw := range o.middlewares {
 		serverOpts = append(serverOpts, server.WithToolHandlerMiddleware(mw))
@@ -80,7 +94,20 @@ func New(name, version string, toolList []Tool, opts ...Option) *server.MCPServe
 		seen[toolName] = true
 		log.Printf("Exposing tool: %s", toolName)
 	}
-	log.Printf("MCP server ready: %d tools", len(seen))
+
+	seenURI := make(map[string]bool, len(o.resources))
+	for _, r := range o.resources {
+		uri := r.URI()
+		if seenURI[uri] {
+			log.Printf("Skipping duplicate resource: %s", uri)
+			continue
+		}
+		s.AddResource(r.Definition, r.Handler)
+		seenURI[uri] = true
+		log.Printf("Exposing resource: %s", uri)
+	}
+
+	log.Printf("MCP server ready: %d tools, %d resources", len(seen), len(seenURI))
 	return s
 }
 

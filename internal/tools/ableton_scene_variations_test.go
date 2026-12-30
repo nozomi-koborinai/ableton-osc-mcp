@@ -83,16 +83,20 @@ func TestCreateSceneEnergyVariation(t *testing.T) {
 		queryAt: map[string]int{},
 	}
 
-	got, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
-		SourceSceneIndex: 1,
+	src := 1
+	noAudition := false
+	got, err := compareABVariation(context.Background(), live.New(stub), CompareABVariationInput{
+		Kind:             "scene",
+		SourceSceneIndex: &src,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
+		Audition:         &noAudition,
 		Fire:             true,
-	})
+	}, nil)
 	if err != nil {
-		t.Fatalf("createSceneEnergyVariation() error = %v", err)
+		t.Fatalf("compareABVariation(audition=false) error = %v", err)
 	}
-	if got.TargetSceneIndex != 2 || got.NotesChanged != 1 || !got.Fired {
+	if got.VariationIndex != 2 || got.NotesChanged != 1 || !got.Fired {
 		t.Errorf("result = %#v", got)
 	}
 	if !hasSceneVariationSend(stub.calls, "/live/song/duplicate_scene") {
@@ -120,13 +124,17 @@ func TestCreateSceneEnergyVariationSkipsEmptyTrack(t *testing.T) {
 		},
 		queryAt: map[string]int{},
 	}
-	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
-		SourceSceneIndex: 1,
+	src := 1
+	noAudition := false
+	_, err := compareABVariation(context.Background(), live.New(stub), CompareABVariationInput{
+		Kind:             "scene",
+		SourceSceneIndex: &src,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
-	})
+		Audition:         &noAudition,
+	}, nil)
 	if err == nil {
-		t.Fatal("createSceneEnergyVariation() error = nil, want no-MIDI error")
+		t.Fatal("compareABVariation() error = nil, want no-MIDI error")
 	}
 	if hasSceneVariationSend(stub.calls, "/live/song/duplicate_scene") {
 		t.Error("must not duplicate a scene when no MIDI notes can change")
@@ -157,13 +165,17 @@ func TestCreateSceneEnergyVariationRemovesDuplicateOnFailure(t *testing.T) {
 			"/live/scene/set/name": errors.New("set name failed"),
 		},
 	}
-	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
-		SourceSceneIndex: 0,
+	src := 0
+	noAudition := false
+	_, err := compareABVariation(context.Background(), live.New(stub), CompareABVariationInput{
+		Kind:             "scene",
+		SourceSceneIndex: &src,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
-	})
+		Audition:         &noAudition,
+	}, nil)
 	if err == nil {
-		t.Fatal("createSceneEnergyVariation() error = nil, want error")
+		t.Fatal("compareABVariation() error = nil, want error")
 	}
 	if !hasSceneVariationSend(stub.calls, "/live/song/delete_scene") {
 		t.Error("expected duplicated scene cleanup")
@@ -194,14 +206,18 @@ func TestCreateSceneEnergyVariationKeepsSceneWhenFireFails(t *testing.T) {
 			"/live/scene/fire": errors.New("fire failed"),
 		},
 	}
-	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
-		SourceSceneIndex: 0,
+	src := 0
+	noAudition := false
+	_, err := compareABVariation(context.Background(), live.New(stub), CompareABVariationInput{
+		Kind:             "scene",
+		SourceSceneIndex: &src,
 		TrackIndices:     []int{0},
 		Variation:        "lift",
+		Audition:         &noAudition,
 		Fire:             true,
-	})
+	}, nil)
 	if err == nil {
-		t.Fatal("createSceneEnergyVariation() error = nil, want fire error")
+		t.Fatal("compareABVariation() error = nil, want fire error")
 	}
 	if !hasSceneVariationSend(stub.calls, "/live/song/duplicate_scene") {
 		t.Error("expected scene duplication before fire")
@@ -224,11 +240,15 @@ func TestCreateSceneEnergyVariationRejectsDuplicateTracks(t *testing.T) {
 		queryAt: map[string]int{},
 		sendErr: map[string]error{},
 	}
-	_, err := createSceneEnergyVariation(context.Background(), live.New(stub), CreateSceneEnergyVariationInput{
-		SourceSceneIndex: 0,
+	src := 0
+	noAudition := false
+	_, err := compareABVariation(context.Background(), live.New(stub), CompareABVariationInput{
+		Kind:             "scene",
+		SourceSceneIndex: &src,
 		TrackIndices:     []int{0, 0},
 		Variation:        "lift",
-	})
+		Audition:         &noAudition,
+	}, nil)
 	if err == nil {
 		t.Fatal("duplicate tracks should fail")
 	}

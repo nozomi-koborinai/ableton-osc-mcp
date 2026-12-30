@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 type previewFakeClient struct {
@@ -37,77 +35,44 @@ func (f *previewFakeClient) Query(_ context.Context, address string, args ...any
 		return []any{args[0], args[1], f.hasClip}, nil
 	case "/live/clip/get/name":
 		return []any{args[0], args[1], f.clipName}, nil
-	case "/live/clip/get/notes":
-		// track, clip, + 2 notes × 5 fields
-		return []any{args[0], args[1],
-			int32(60), float32(0), float32(0.5), int32(100), false,
-			int32(62), float32(1), float32(0.5), int32(90), false,
-		}, nil
 	}
 	return nil, nil
 }
 
-func TestPreviewDeleteTrack(t *testing.T) {
-	c := live.New(&previewFakeClient{trackName: "Drums", devices: []string{"Kit", "EQ"}, numTracks: 4})
-	idx := 0
-	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{Action: "delete_track", TrackIndex: &idx})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestDestructivePreviewsReturnRichDetails(t *testing.T) {
+	stub := &previewFakeClient{
+		trackName: "Drums",
+		devices:   []string{"Kit", "EQ"},
+		numTracks: 4,
+		hasClip:   true,
+		clipName:  "Intro Loop",
 	}
-	if !out.Destructive || !strings.Contains(out.Summary, "Drums") {
-		t.Errorf("out = %+v", out)
-	}
-	if !strings.Contains(out.Hint, "confirm=true") {
-		t.Errorf("hint = %q", out.Hint)
-	}
-}
+	srv := newTestMCPServer(t, stub)
 
-func TestPreviewDeleteClipEmpty(t *testing.T) {
-	c := live.New(&previewFakeClient{hasClip: false})
-	tIdx, cIdx := 0, 1
-	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{
-		Action: "delete_clip", TrackIndex: &tIdx, ClipIndex: &cIdx,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	res := callMCPTool(t, srv, "ableton_track_manage", map[string]any{"action": "delete", "track_index": 0})
+	if !res.IsError || !strings.Contains(res.Text, "Drums") || !strings.Contains(res.Text, "Kit, EQ") || !strings.Contains(res.Text, "confirm=true") {
+		t.Errorf("track delete preview = %+v", res)
 	}
-	if out.Destructive {
-		t.Error("empty slot should not be marked destructive")
-	}
-}
 
-func TestPreviewDeleteDevice(t *testing.T) {
-	c := live.New(&previewFakeClient{devices: []string{"EQ Eight", "Reverb"}})
-	tIdx, dIdx := 0, 1
-	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{
-		Action: "delete_device", TrackIndex: &tIdx, DeviceIndex: &dIdx,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	res = callMCPTool(t, srv, "ableton_clip_action", map[string]any{"action": "delete", "track_index": 0, "clip_index": 1})
+	if !res.IsError || !strings.Contains(res.Text, "Intro Loop") || !strings.Contains(res.Text, "confirm_required") {
+		t.Errorf("clip delete preview = %+v", res)
 	}
-	if !strings.Contains(out.Summary, "Reverb") {
-		t.Errorf("summary = %q", out.Summary)
-	}
-}
 
-func TestPreviewClearScene(t *testing.T) {
-	c := live.New(&previewFakeClient{numTracks: 2, hasClip: true, trackName: "A"})
-	scene := 3
-	out, err := previewDestructive(context.Background(), c, PreviewDestructiveInput{
-		Action: "clear_scene_clips", SceneIndex: &scene,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	res = callMCPTool(t, srv, "ableton_devices", map[string]any{"action": "delete", "track_index": 0, "device_index": 1})
+	if !res.IsError || !strings.Contains(res.Text, "EQ") || !strings.Contains(res.Text, "confirm_required") {
+		t.Errorf("device delete preview = %+v", res)
 	}
-	if !strings.Contains(out.Summary, "2 clip") {
-		t.Errorf("summary = %q", out.Summary)
-	}
-}
 
-func TestPreviewUnknownAction(t *testing.T) {
-	_, err := previewDestructive(context.Background(), live.New(&previewFakeClient{}), PreviewDestructiveInput{Action: "explode"})
-	if err == nil || !strings.Contains(err.Error(), "unknown_action") {
-		t.Fatalf("got %v", err)
+	res = callMCPTool(t, srv, "ableton_scene_manage", map[string]any{"action": "set_clip_presence", "scene_index": 2, "present": false})
+	if !res.IsError || !strings.Contains(res.Text, "4 clip(s)") || !strings.Contains(res.Text, "confirm_required") {
+		t.Errorf("scene clear preview = %+v", res)
+	}
+
+	stub.hasClip = false
+	res = callMCPTool(t, srv, "ableton_clip_action", map[string]any{"action": "delete", "track_index": 0, "clip_index": 1})
+	if res.IsError || !strings.Contains(res.Text, `"had_clip":false`) {
+		t.Errorf("empty clip delete should be idempotent no-op, got %+v", res)
 	}
 }
 

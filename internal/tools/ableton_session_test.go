@@ -31,71 +31,74 @@ func (s snapshotQuerierStub) Query(_ context.Context, address string, _ ...any) 
 	return result.values, result.err
 }
 
-func TestGetSessionSnapshot(t *testing.T) {
+func TestSnapshotBasic(t *testing.T) {
 	t.Parallel()
 
 	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
-		"/live/song/get/tempo":      {values: []any{float32(128)}},
-		"/live/song/get/is_playing": {values: []any{int32(1)}},
-		"/live/song/get/num_scenes": {values: []any{int32(8)}},
-		"/live/song/get/track_names": {
-			values: []any{"Drums", "Bass"},
-		},
+		"/live/song/get/tempo":       {values: []any{float32(128)}},
+		"/live/song/get/is_playing":  {values: []any{int32(1)}},
+		"/live/song/get/scenes/name": {values: []any{"Intro", "Hook"}},
+		"/live/song/get/track_names": {values: []any{"Drums", "Bass"}},
 	}}
 
-	got, err := getSessionSnapshot(context.Background(), live.New(stub))
+	got, err := buildSnapshot(context.Background(), live.New(stub), SnapshotInput{})
 	if err != nil {
-		t.Fatalf("getSessionSnapshot() error = %v", err)
+		t.Fatalf("buildSnapshot() error = %v", err)
 	}
 
-	want := SessionSnapshotOutput{
+	want := SnapshotOutput{
+		Detail:    "basic",
 		TempoBPM:  128,
 		IsPlaying: true,
-		NumScenes: 8,
-		Tracks: []SessionTrack{
+		NumScenes: 2,
+		Scenes: []SceneNameEntry{
+			{Index: 0, Name: "Intro"},
+			{Index: 1, Name: "Hook"},
+		},
+		Tracks: []SnapshotTrack{
 			{Index: 0, Name: "Drums"},
 			{Index: 1, Name: "Bass"},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("getSessionSnapshot() = %#v, want %#v", got, want)
+		t.Errorf("buildSnapshot() = %#v, want %#v", got, want)
 	}
 }
 
-func TestGetSessionSnapshotReturnsContextualError(t *testing.T) {
+func TestSnapshotReturnsContextualError(t *testing.T) {
 	t.Parallel()
 
 	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
 		"/live/song/get/tempo": {err: errors.New("timeout")},
 	}}
 
-	_, err := getSessionSnapshot(context.Background(), live.New(stub))
+	_, err := buildSnapshot(context.Background(), live.New(stub), SnapshotInput{})
 	if err == nil {
-		t.Fatal("getSessionSnapshot() error = nil, want error")
+		t.Fatal("buildSnapshot() error = nil, want error")
 	}
 	if !strings.Contains(err.Error(), "get tempo") {
-		t.Errorf("getSessionSnapshot() error = %q, want tempo context", err)
+		t.Errorf("buildSnapshot() error = %q, want tempo context", err)
 	}
 }
 
-func TestGetSessionSnapshotReturnsEmptyTrackList(t *testing.T) {
+func TestSnapshotReturnsEmptyTrackList(t *testing.T) {
 	t.Parallel()
 
 	stub := snapshotQuerierStub{results: map[string]snapshotQueryResult{
 		"/live/song/get/tempo":       {values: []any{float64(120)}},
 		"/live/song/get/is_playing":  {values: []any{false}},
-		"/live/song/get/num_scenes":  {values: []any{0}},
+		"/live/song/get/scenes/name": {values: []any{}},
 		"/live/song/get/track_names": {values: []any{}},
 	}}
 
-	got, err := getSessionSnapshot(context.Background(), live.New(stub))
+	got, err := buildSnapshot(context.Background(), live.New(stub), SnapshotInput{})
 	if err != nil {
-		t.Fatalf("getSessionSnapshot() error = %v", err)
+		t.Fatalf("buildSnapshot() error = %v", err)
 	}
 	if got.Tracks == nil {
-		t.Fatal("getSessionSnapshot() Tracks = nil, want empty list")
+		t.Fatal("buildSnapshot() Tracks = nil, want empty list")
 	}
 	if len(got.Tracks) != 0 {
-		t.Errorf("getSessionSnapshot() Tracks = %v, want empty list", got.Tracks)
+		t.Errorf("buildSnapshot() Tracks = %v, want empty list", got.Tracks)
 	}
 }

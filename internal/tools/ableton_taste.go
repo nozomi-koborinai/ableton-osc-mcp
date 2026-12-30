@@ -14,11 +14,15 @@ import (
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/variation"
 )
 
-type RecordVariationPreferenceInput struct {
-	Instrument string `json:"instrument" jsonschema:"Comparison family: drum, bass, scene, mix, or fx"`
-	Variation  string `json:"variation" jsonschema:"Variation that was compared (e.g. groove, lift, volume, bypass)"`
-	Preferred  string `json:"preferred" jsonschema:"Which version you preferred: source or variation"`
-	Note       string `json:"note,omitempty" jsonschema:"Optional short reason for the choice (max 500 characters)"`
+type TasteInput struct {
+	Action     string                 `json:"action" jsonschema:"Action: get (summarize saved preferences, recent audition choices, and next suggestions), record_preference (record drum/bass/scene/mix/fx A/B preference), or record_audition_choice (record what the listener picked in an ableton_audition)" schema:"enum=get,enum=record_preference,enum=record_audition_choice"`
+	Instrument string                 `json:"instrument,omitempty" jsonschema:"For record_preference: drum, bass, scene, mix, or fx"`
+	Variation  string                 `json:"variation,omitempty" jsonschema:"For record_preference: variation that was compared (e.g. groove, lift, volume, bypass)"`
+	Preferred  string                 `json:"preferred,omitempty" jsonschema:"For record_preference: source or variation"`
+	Topic      string                 `json:"topic,omitempty" jsonschema:"For record_audition_choice: what the audition was about (1-80 characters)"`
+	Options    []AuditionChoiceOption `json:"options,omitempty" jsonschema:"For record_audition_choice: every variant the listener heard (2-8)"`
+	Chosen     string                 `json:"chosen,omitempty" jsonschema:"For record_audition_choice: label of the variant the listener picked (X when keeping current state)"`
+	Note       string                 `json:"note,omitempty" jsonschema:"Optional listener note (max 500 characters)"`
 }
 
 type TastePreferenceOutput struct {
@@ -35,27 +39,9 @@ type TasteSummary struct {
 	Rejected   int    `json:"rejected"`
 }
 
-type TasteProfileOutput struct {
-	ProfilePath             string                 `json:"profile_path"`
-	PreferencesRecorded     int                    `json:"preferences_recorded"`
-	Summaries               []TasteSummary         `json:"summaries"`
-	NextSuggestions         []string               `json:"next_suggestions"`
-	AuditionChoicesRecorded int                    `json:"audition_choices_recorded"`
-	RecentAuditionChoices   []AuditionChoiceOutput `json:"recent_audition_choices,omitempty"`
-	RecordedPreference      *TastePreferenceOutput `json:"recorded_preference,omitempty"`
-	RecordedAuditionChoice  *AuditionChoiceOutput  `json:"recorded_audition_choice,omitempty"`
-}
-
 type AuditionChoiceOption struct {
 	Label       string `json:"label" jsonschema:"The label the listener heard, e.g. X or P"`
 	Description string `json:"description" jsonschema:"What that variant changed (1-60 characters)"`
-}
-
-type RecordAuditionChoiceInput struct {
-	Topic   string                 `json:"topic" jsonschema:"What the audition was about, in the listener's language, e.g. how the 808 plays (1-80 characters)"`
-	Options []AuditionChoiceOption `json:"options" jsonschema:"Every variant the listener heard (2-8), not only the winner: a choice means something next to what it was chosen over"`
-	Chosen  string                 `json:"chosen" jsonschema:"Label of the variant the listener picked. X when they kept the current state"`
-	Note    string                 `json:"note,omitempty" jsonschema:"The listener's own words about the choice (max 500 characters)"`
 }
 
 // AuditionChoiceOutput is one recorded choice, shaped for reading back.
@@ -66,6 +52,17 @@ type AuditionChoiceOutput struct {
 	Others            []string `json:"others,omitempty"` // "label: description" of what it was chosen over
 	Note              string   `json:"note,omitempty"`
 	RecordedOn        string   `json:"recorded_on"`
+}
+
+type TasteProfileOutput struct {
+	ProfilePath             string                 `json:"profile_path"`
+	PreferencesRecorded     int                    `json:"preferences_recorded"`
+	Summaries               []TasteSummary         `json:"summaries"`
+	NextSuggestions         []string               `json:"next_suggestions"`
+	AuditionChoicesRecorded int                    `json:"audition_choices_recorded"`
+	RecentAuditionChoices   []AuditionChoiceOutput `json:"recent_audition_choices,omitempty"`
+	RecordedPreference      *TastePreferenceOutput `json:"recorded_preference,omitempty"`
+	RecordedAuditionChoice  *AuditionChoiceOutput  `json:"recorded_audition_choice,omitempty"`
 }
 
 const recentAuditionChoices = 10
@@ -79,59 +76,67 @@ type TasteStore interface {
 
 var tasteInstrumentOrder = []string{"bass", "drum", "fx", "mix", "scene"}
 
-func newAbletonRecordVariationPreference(store TasteStore) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[RecordVariationPreferenceInput, TasteProfileOutput]{
-		Name:        "ableton_record_variation_preference",
-		Description: "Ableton Live: record which side won (drum, bass, scene, mix, or fx), after the listener has actually heard an A/B comparison and said which they prefer. Never call this on your own — it writes to the taste profile on disk. Nothing to record until a preference has been stated.",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input RecordVariationPreferenceInput) (TasteProfileOutput, error) {
-			preference, err := validateTastePreference(input)
-			if err != nil {
-				return TasteProfileOutput{}, err
-			}
-			profile, err := store.Record(preference)
-			if err != nil {
-				return TasteProfileOutput{}, err
-			}
-			out := tasteProfileOutput(profile, store.Path())
-			out.RecordedPreference = &TastePreferenceOutput{
-				Instrument: preference.Instrument,
-				Variation:  preference.Variation,
-				Preferred:  preference.Preferred,
-				Note:       preference.Note,
-			}
-			return out, nil
-		},
-	})
-}
-
-func newAbletonRecordAuditionChoice(store TasteStore) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[RecordAuditionChoiceInput, TasteProfileOutput]{
-		Name:        "ableton_record_audition_choice",
-		Description: "Ableton Live: keep what the listener picked in an ableton_audition — the topic, every variant they heard, the label they chose and their own words. Never call this on your own: it writes to the taste profile on disk, and there is nothing to record until the listener has named a choice. Not for ableton_compare_ab_variation (ableton_record_variation_preference keeps those).",
+func newAbletonTaste(store TasteStore) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[TasteInput, TasteProfileOutput]{
+		Name:        "ableton_taste",
+		Description: "Ableton Live: read or update the persistent listener taste profile on disk — summarize saved preferences and recent audition choices (action=get), record an A/B variation preference (action=record_preference), or record a multi-variant ableton_audition choice (action=record_audition_choice). Never record a choice on your own; only record after the listener has heard and stated their choice.",
 		Annotations: mcpserver.Mutation(),
-		Handler: func(ctx context.Context, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
-			return recordAuditionChoice(store, input)
+		Handler: func(ctx context.Context, in TasteInput) (TasteProfileOutput, error) {
+			if store == nil {
+				return TasteProfileOutput{}, errors.New("taste store is not configured")
+			}
+			switch strings.ToLower(strings.TrimSpace(in.Action)) {
+			case "get":
+				return loadTasteProfile(store)
+			case "record_preference":
+				pref, err := validateTastePreference(in)
+				if err != nil {
+					return TasteProfileOutput{}, err
+				}
+				profile, err := store.Record(pref)
+				if err != nil {
+					return TasteProfileOutput{}, err
+				}
+				out := tasteProfileOutput(profile, store.Path())
+				out.RecordedPreference = &TastePreferenceOutput{
+					Instrument: pref.Instrument,
+					Variation:  pref.Variation,
+					Preferred:  pref.Preferred,
+					Note:       pref.Note,
+				}
+				return out, nil
+			case "record_audition_choice":
+				choice, err := validateAuditionChoice(in)
+				if err != nil {
+					return TasteProfileOutput{}, err
+				}
+				profile, err := store.RecordAuditionChoice(choice)
+				if err != nil {
+					return TasteProfileOutput{}, err
+				}
+				out := tasteProfileOutput(profile, store.Path())
+				recorded := auditionChoiceOutput(profile.AuditionChoices[len(profile.AuditionChoices)-1])
+				out.RecordedAuditionChoice = &recorded
+				return out, nil
+			default:
+				return TasteProfileOutput{}, fmt.Errorf("action must be get, record_preference, or record_audition_choice, got %q", in.Action)
+			}
 		},
 	})
 }
 
-func recordAuditionChoice(store TasteStore, input RecordAuditionChoiceInput) (TasteProfileOutput, error) {
-	choice, err := validateAuditionChoice(input)
+func loadTasteProfile(store TasteStore) (TasteProfileOutput, error) {
+	if store == nil {
+		return TasteProfileOutput{}, errors.New("taste store is not configured")
+	}
+	profile, err := store.Load()
 	if err != nil {
 		return TasteProfileOutput{}, err
 	}
-	profile, err := store.RecordAuditionChoice(choice)
-	if err != nil {
-		return TasteProfileOutput{}, err
-	}
-	out := tasteProfileOutput(profile, store.Path())
-	recorded := auditionChoiceOutput(profile.AuditionChoices[len(profile.AuditionChoices)-1])
-	out.RecordedAuditionChoice = &recorded
-	return out, nil
+	return tasteProfileOutput(profile, store.Path()), nil
 }
 
-func validateAuditionChoice(input RecordAuditionChoiceInput) (taste.AuditionChoice, error) {
+func validateAuditionChoice(input TasteInput) (taste.AuditionChoice, error) {
 	topic := strings.TrimSpace(input.Topic)
 	if n := utf8.RuneCountInString(topic); n < 1 || n > 80 {
 		return taste.AuditionChoice{}, errors.New("topic must be 1 to 80 characters")
@@ -189,39 +194,24 @@ func auditionChoiceOutput(choice taste.AuditionChoice) AuditionChoiceOutput {
 	return out
 }
 
-func newAbletonGetTasteProfile(store TasteStore) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, TasteProfileOutput]{
-		Name:        "ableton_get_taste_profile",
-		Description: "Ableton Live: summarize saved A/B preferences, list the last audition choices, and suggest the next comparison. Use when the listener asks what to try next; not needed when they have already said what to compare.",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, _ EmptyInput) (TasteProfileOutput, error) {
-			profile, err := store.Load()
-			if err != nil {
-				return TasteProfileOutput{}, err
-			}
-			return tasteProfileOutput(profile, store.Path()), nil
-		},
-	})
-}
-
-func validateTastePreference(input RecordVariationPreferenceInput) (taste.Preference, error) {
+func validateTastePreference(input TasteInput) (taste.Preference, error) {
 	instrument := strings.ToLower(strings.TrimSpace(input.Instrument))
-	variation := strings.ToLower(strings.TrimSpace(input.Variation))
+	v := strings.ToLower(strings.TrimSpace(input.Variation))
 	preferred := strings.ToLower(strings.TrimSpace(input.Preferred))
 	note := strings.TrimSpace(input.Note)
 
-	if err := validateTasteInstrumentVariation(instrument, variation); err != nil {
+	if err := validateTasteInstrumentVariation(instrument, v); err != nil {
 		return taste.Preference{}, err
 	}
 	if preferred != "source" && preferred != "variation" {
 		return taste.Preference{}, errors.New("preferred must be source or variation")
 	}
-	if len(note) > 500 {
+	if utf8.RuneCountInString(note) > 500 {
 		return taste.Preference{}, errors.New("note must be 500 characters or fewer")
 	}
 	return taste.Preference{
 		Instrument: instrument,
-		Variation:  variation,
+		Variation:  v,
 		Preferred:  preferred,
 		Note:       note,
 	}, nil
@@ -294,7 +284,6 @@ func tasteProfileOutput(profile taste.Profile, path string) TasteProfileOutput {
 		return summaries[i].Instrument < summaries[j].Instrument
 	})
 
-	// The newest choices first: they say where the listener's taste is now.
 	var recent []AuditionChoiceOutput
 	for i := len(profile.AuditionChoices) - 1; i >= 0 && len(recent) < recentAuditionChoices; i-- {
 		recent = append(recent, auditionChoiceOutput(profile.AuditionChoices[i]))

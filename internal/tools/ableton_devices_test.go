@@ -3,6 +3,8 @@ package tools
 import (
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestBuildDeviceParametersMergesDisplayAndQuantized(t *testing.T) {
@@ -13,7 +15,7 @@ func TestBuildDeviceParametersMergesDisplayAndQuantized(t *testing.T) {
 	displays := []interface{}{"37.0 Hz", "Low Shelf"}
 	quantized := []interface{}{false, true}
 
-	params, err := buildDeviceParameters(names, values, mins, maxs, displays, quantized)
+	params, err := live.BuildDeviceParameters(names, values, mins, maxs, displays, quantized)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -42,7 +44,7 @@ func TestBuildDeviceParametersBestEffortOptionalFields(t *testing.T) {
 	maxs := []interface{}{float32(1), float32(1)}
 
 	// Patch missing: no display strings and no quantized flags at all.
-	params, err := buildDeviceParameters(names, values, mins, maxs, nil, nil)
+	params, err := live.BuildDeviceParameters(names, values, mins, maxs, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -56,7 +58,7 @@ func TestBuildDeviceParametersBestEffortOptionalFields(t *testing.T) {
 	}
 
 	// Shorter displays slice: only the first parameter gets a display value.
-	params, err = buildDeviceParameters(names, values, mins, maxs, []interface{}{"-6.0 dB"}, nil)
+	params, err = live.BuildDeviceParameters(names, values, mins, maxs, []interface{}{"-6.0 dB"}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -74,14 +76,14 @@ func TestBuildDeviceParametersLengthMismatch(t *testing.T) {
 	mins := []interface{}{float32(0), float32(0)}
 	maxs := []interface{}{float32(1), float32(1)}
 
-	if _, err := buildDeviceParameters(names, values, mins, maxs, nil, nil); err == nil {
+	if _, err := live.BuildDeviceParameters(names, values, mins, maxs, nil, nil); err == nil {
 		t.Fatal("expected error on length mismatch, got nil")
 	}
 }
 
 func TestParseSetDeviceParameterStringResponseSet(t *testing.T) {
 	res := []interface{}{int32(3), int32(1), int32(12), "set", float32(1), "Ins"}
-	out, err := parseSetDeviceParameterStringResponse(res)
+	out, err := live.ParseSetDeviceParameterString(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -98,7 +100,7 @@ func TestParseSetDeviceParameterStringResponseSet(t *testing.T) {
 
 func TestParseSetDeviceParameterStringResponseNoMatchWithOptions(t *testing.T) {
 	res := []interface{}{int32(3), int32(1), int32(12), "no_match", "Xyz", "Mix", "Ins", "Gate"}
-	out, err := parseSetDeviceParameterStringResponse(res)
+	out, err := live.ParseSetDeviceParameterString(res)
 	if err == nil {
 		t.Fatal("expected error for no_match, got nil")
 	}
@@ -109,7 +111,7 @@ func TestParseSetDeviceParameterStringResponseNoMatchWithOptions(t *testing.T) {
 
 func TestParseSetDeviceParameterStringResponseInvalid(t *testing.T) {
 	res := []interface{}{int32(3), int32(1), int32(99), "invalid_parameter_index"}
-	out, err := parseSetDeviceParameterStringResponse(res)
+	out, err := live.ParseSetDeviceParameterString(res)
 	if err == nil {
 		t.Fatal("expected error for invalid status, got nil")
 	}
@@ -120,7 +122,7 @@ func TestParseSetDeviceParameterStringResponseInvalid(t *testing.T) {
 
 func TestParseDeleteDeviceResponseDeleted(t *testing.T) {
 	res := []interface{}{int32(2), int32(1), "deleted", "EQ Eight", int32(3), int32(2)}
-	out, err := parseDeleteDeviceResponse(res)
+	out, err := live.ParseDeleteDevice(res)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -140,7 +142,7 @@ func TestParseDeleteDeviceResponseDeleted(t *testing.T) {
 
 func TestParseDeleteDeviceResponseInvalid(t *testing.T) {
 	res := []interface{}{int32(2), int32(9), "invalid_device_index"}
-	out, err := parseDeleteDeviceResponse(res)
+	out, err := live.ParseDeleteDevice(res)
 	if err == nil {
 		t.Fatal("expected error for invalid_device_index, got nil")
 	}
@@ -154,7 +156,7 @@ func TestParseDeleteDeviceResponseInvalid(t *testing.T) {
 
 func TestParseDeleteDeviceResponseError(t *testing.T) {
 	res := []interface{}{int32(2), int32(0), "error", "boom"}
-	_, err := parseDeleteDeviceResponse(res)
+	_, err := live.ParseDeleteDevice(res)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

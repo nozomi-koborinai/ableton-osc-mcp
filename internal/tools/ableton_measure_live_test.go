@@ -127,7 +127,7 @@ func TestLiveMixerDB(t *testing.T) {
 	track := liveProbeTrack(t, client)
 
 	for _, want := range []float64{-6, -24, -40, 0, 6} {
-		got, err := setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &want})
+		got, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: track, DB: &want})
 		if err != nil {
 			t.Fatalf("set %v dB: %v", want, err)
 		}
@@ -139,11 +139,11 @@ func TestLiveMixerDB(t *testing.T) {
 	}
 
 	minus24 := -24.0
-	if _, err := setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &minus24}); err != nil {
+	if _, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: track, DB: &minus24}); err != nil {
 		t.Fatal(err)
 	}
 	delta := -2.0
-	got, err := setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DeltaDB: &delta})
+	got, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: track, DeltaDB: &delta})
 	if err != nil {
 		t.Fatalf("delta: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestLiveMixerDB(t *testing.T) {
 
 	tooHigh := 10.0
 	before, _ := mixer.QueryLevel(ctx, client, live.TrackVolumeTarget(track))
-	_, err = setTrackVolume(ctx, client, SetTrackVolumeInput{TrackIndex: track, DB: &tooHigh})
+	_, err = handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: track, DB: &tooHigh})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "level_out_of_range" {
 		t.Errorf("+10 dB on a track fader: error = %v, want level_out_of_range", err)
@@ -168,7 +168,8 @@ func TestLiveMixerDB(t *testing.T) {
 
 	// Sends and master, if the set has a return track.
 	minus12 := -12.0
-	send, err := setTrackSend(ctx, client, SetTrackSendInput{TrackIndex: track, SendIndex: 0, DB: &minus12})
+	sendZero := 0
+	send, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: track, SendIndex: &sendZero, DB: &minus12})
 	if err != nil {
 		t.Logf("send check skipped or failed: %v", err)
 	} else {
@@ -177,7 +178,7 @@ func TestLiveMixerDB(t *testing.T) {
 			t.Errorf("send shows %q, want -12.0 dB", send.Display)
 		}
 		off := -70.0
-		if _, err := setTrackSend(ctx, client, SetTrackSendInput{TrackIndex: track, SendIndex: 0, DB: &off}); err != nil {
+		if _, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: track, SendIndex: &sendZero, DB: &off}); err != nil {
 			t.Errorf("turn the send off again: %v", err)
 		}
 	}
@@ -186,17 +187,17 @@ func TestLiveMixerDB(t *testing.T) {
 		t.Fatalf("read master: %v", err)
 	}
 	minus3 := -3.0
-	moved, err := setMasterVolume(ctx, client, SetMasterVolumeInput{DeltaDB: &minus3})
+	moved, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: live.MasterTrack, DeltaDB: &minus3})
 	if err != nil {
 		t.Fatalf("master delta: %v", err)
 	}
 	t.Logf("master %q, delta -3 -> %q", master.Display, moved.Display)
-	if _, err := setMasterVolume(ctx, client, SetMasterVolumeInput{Volume: &master.Raw}); err != nil {
+	if _, err := handleMixerLevel(ctx, client, MixerLevelInput{TrackIndex: live.MasterTrack, Value: &master.Raw}); err != nil {
 		t.Errorf("restore master volume: %v", err)
 	}
 
-	snapshot, err := captureMixSnapshot(ctx, client, []int{track})
-	if err != nil || len(snapshot.Tracks) != 1 || snapshot.Tracks[0].VolumeDB == "" {
+	snapshot, err := mixer.CaptureSnapshot(ctx, client, []int{track})
+	if err != nil || len(snapshot) != 1 || snapshot[0].VolumeDB == "" {
 		t.Errorf("snapshot = %+v, %v; want volume_db filled in", snapshot, err)
 	}
 }

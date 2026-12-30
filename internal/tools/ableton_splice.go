@@ -16,28 +16,24 @@ type SpliceLibrarySettings struct {
 	ConfiguredPath string
 }
 
-type GetSpliceLibraryOutput struct {
-	Path   string `json:"path,omitempty"`
-	Source string `json:"source"`
-	Exists bool   `json:"exists"`
-	Hint   string `json:"hint,omitempty"`
-	Note   string `json:"note"`
-}
-
-type SearchSpliceSamplesInput struct {
-	Query      string `json:"query,omitempty" jsonschema:"Substring match against sample name or relative path"`
+type SpliceSearchInput struct {
+	Query      string `json:"query,omitempty" jsonschema:"Substring match against sample name or relative path; omit to list samples or inspect library"`
 	MaxResults *int   `json:"max_results,omitempty" jsonschema:"Max matches to return (default 20, max 50)" schema:"minimum=1,maximum=50"`
+	InfoOnly   bool   `json:"info_only,omitempty" jsonschema:"If true, return only the resolved local Splice library path and availability without scanning files"`
 }
 
-type SearchSpliceSamplesOutput struct {
-	LibraryPath string          `json:"library_path"`
+type SpliceSearchOutput struct {
+	LibraryPath string          `json:"library_path,omitempty"`
+	Source      string          `json:"source"`
+	Exists      bool            `json:"exists"`
+	Hint        string          `json:"hint,omitempty"`
 	Query       string          `json:"query,omitempty"`
-	Samples     []splice.Sample `json:"samples"`
+	Samples     []splice.Sample `json:"samples,omitempty"`
 	Note        string          `json:"note"`
 }
 
 type LoadSpliceSampleInput struct {
-	AbsolutePath string `json:"absolute_path,omitempty" jsonschema:"Absolute path from ableton_search_splice_samples"`
+	AbsolutePath string `json:"absolute_path,omitempty" jsonschema:"Absolute path from ableton_splice_search"`
 	RelativePath string `json:"relative_path,omitempty" jsonschema:"Path relative to the resolved Splice library root"`
 	TrackIndex   int    `json:"track_index" jsonschema:"Destination audio track index" schema:"minimum=0"`
 	ClipIndex    int    `json:"clip_index" jsonschema:"Session clip slot index" schema:"minimum=0"`
@@ -52,32 +48,21 @@ type LoadSpliceSampleOutput struct {
 	Note         string `json:"note"`
 }
 
-func newAbletonGetSpliceLibrary(settings SpliceLibrarySettings) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, GetSpliceLibraryOutput]{
-		Name:        "ableton_get_splice_library",
-		Description: "Locate the local Splice content folder (synced downloads only; does not call the Splice cloud API)",
+func newAbletonSpliceSearch(settings SpliceLibrarySettings) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SpliceSearchInput, SpliceSearchOutput]{
+		Name:        "ableton_splice_search",
+		Description: "Locate and search audio files under the local synced Splice library folder (already downloaded samples only; does not call the Splice cloud API). Set info_only=true to only inspect the resolved library path.",
 		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, _ EmptyInput) (GetSpliceLibraryOutput, error) {
-			return getSpliceLibrary(settings.ConfiguredPath), nil
-		},
-	})
-}
-
-func newAbletonSearchSpliceSamples(settings SpliceLibrarySettings) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SearchSpliceSamplesInput, SearchSpliceSamplesOutput]{
-		Name:        "ableton_search_splice_samples",
-		Description: "Search audio files under the local Splice library folder (already downloaded/synced samples only)",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, input SearchSpliceSamplesInput) (SearchSpliceSamplesOutput, error) {
+		Handler: func(ctx context.Context, input SpliceSearchInput) (SpliceSearchOutput, error) {
 			return searchSpliceSamples(settings.ConfiguredPath, input)
 		},
 	})
 }
 
-func newAbletonLoadSpliceSample(client *live.Client, settings SpliceLibrarySettings) mcpserver.Tool {
+func newAbletonSpliceLoad(client *live.Client, settings SpliceLibrarySettings) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[LoadSpliceSampleInput, LoadSpliceSampleOutput]{
-		Name:        "ableton_load_splice_sample",
-		Description: "Load a local Splice audio file into an empty session clip slot on an audio track (requires Live 12.0.5+ and the AbletonOSC browser patch)",
+		Name:        "ableton_splice_load",
+		Description: "Load a local Splice audio file into an empty Session clip slot on an audio track (requires Live 12.0.5+ and the AbletonOSC browser patch).",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input LoadSpliceSampleInput) (LoadSpliceSampleOutput, error) {
 			return loadSpliceSample(ctx, client, settings.ConfiguredPath, input)
@@ -85,43 +70,44 @@ func newAbletonLoadSpliceSample(client *live.Client, settings SpliceLibrarySetti
 	})
 }
 
-func getSpliceLibrary(configured string) GetSpliceLibraryOutput {
+func searchSpliceSamples(configured string, input SpliceSearchInput) (SpliceSearchOutput, error) {
 	lib, err := splice.Resolve(configured)
 	if err != nil {
-		return GetSpliceLibraryOutput{
-			Path:   lib.Path,
-			Source: lib.Source,
-			Exists: false,
-			Hint:   err.Error(),
-			Note:   "Cloud Splice search/download is not supported. Sync samples in the Splice desktop app, then point ABLETON_OSC_SPLICE_PATH at that folder if auto-detect fails.",
+		if input.InfoOnly {
+			return SpliceSearchOutput{
+				LibraryPath: lib.Path,
+				Source:      lib.Source,
+				Exists:      false,
+				Hint:        err.Error(),
+				Note:        "Cloud Splice search/download is not supported. Sync samples in the Splice desktop app, then point ABLETON_OSC_SPLICE_PATH at that folder if auto-detect fails.",
+			}, nil
 		}
+		return SpliceSearchOutput{}, err
 	}
-	return GetSpliceLibraryOutput{
-		Path:   lib.Path,
-		Source: lib.Source,
-		Exists: true,
-		Note:   "Local synced Splice library only. Use ableton_search_splice_samples, then ableton_load_splice_sample on an audio track.",
+	if input.InfoOnly {
+		return SpliceSearchOutput{
+			LibraryPath: lib.Path,
+			Source:      lib.Source,
+			Exists:      true,
+			Note:        "Local synced Splice library found. Call ableton_splice_search with query, then ableton_splice_load on an audio track.",
+		}, nil
 	}
-}
 
-func searchSpliceSamples(configured string, input SearchSpliceSamplesInput) (SearchSpliceSamplesOutput, error) {
-	lib, err := splice.Resolve(configured)
-	if err != nil {
-		return SearchSpliceSamplesOutput{}, err
-	}
 	maxResults := 0
 	if input.MaxResults != nil {
 		maxResults = *input.MaxResults
 	}
 	samples, err := splice.Search(lib.Path, input.Query, maxResults)
 	if err != nil {
-		return SearchSpliceSamplesOutput{}, err
+		return SpliceSearchOutput{}, err
 	}
-	return SearchSpliceSamplesOutput{
+	return SpliceSearchOutput{
 		LibraryPath: lib.Path,
+		Source:      lib.Source,
+		Exists:      true,
 		Query:       strings.TrimSpace(input.Query),
 		Samples:     samples,
-		Note:        "These files are already on disk. Load one with ableton_load_splice_sample (audio track, Live 12.0.5+).",
+		Note:        "These files are already on disk. Load one with ableton_splice_load (audio track, Live 12.0.5+).",
 	}, nil
 }
 

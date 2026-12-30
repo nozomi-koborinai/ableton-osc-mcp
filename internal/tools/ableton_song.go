@@ -2,175 +2,135 @@ package tools
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 )
 
-type AbletonTestOutput struct {
-	OK string `json:"ok" jsonschema:"Should be 'ok' when AbletonOSC is reachable"`
+type TransportInput struct {
+	Action string `json:"action" jsonschema:"Transport action: play, stop, or stop_all_clips" schema:"enum=play,enum=stop,enum=stop_all_clips"`
 }
 
-type SentOutput struct {
-	Sent bool `json:"sent"`
+type TransportOutput struct {
+	Action     string `json:"action"`
+	IsPlaying  *bool  `json:"is_playing,omitempty"`
+	StoppedAll *bool  `json:"stopped_all,omitempty"`
 }
 
-type TempoOutput struct {
-	TempoBPM float64 `json:"tempo_bpm"`
+type SongInput struct {
+	TempoBPM      *float64 `json:"tempo_bpm,omitempty" jsonschema:"Set song tempo in BPM (> 0)"`
+	RootNote      *int     `json:"root_note,omitempty" jsonschema:"Set song scale root note pitch class (0=C, 1=C#, ..., 11=B); requires scale_name" schema:"minimum=0,maximum=11"`
+	ScaleName     string   `json:"scale_name,omitempty" jsonschema:"Set Live scale name (e.g. Major, Minor, Dorian); requires root_note"`
+	Metronome     *bool    `json:"metronome,omitempty" jsonschema:"Enable or disable the metronome"`
+	SessionRecord *bool    `json:"session_record,omitempty" jsonschema:"Enable or disable Session Record"`
 }
 
-type SetTempoInput struct {
-	TempoBPM float64 `json:"tempo_bpm" jsonschema:"Tempo in BPM" schema:"minimum=10,maximum=400"`
+type SongOutput struct {
+	TempoBPM      float64 `json:"tempo_bpm"`
+	IsPlaying     bool    `json:"is_playing"`
+	RootNote      *int    `json:"root_note,omitempty"`
+	ScaleName     string  `json:"scale_name,omitempty"`
+	Metronome     *bool   `json:"metronome,omitempty"`
+	SessionRecord *bool   `json:"session_record,omitempty"`
 }
 
-type StopAllClipsOutput struct {
-	Stopped bool `json:"stopped"`
-}
-
-type SetSongKeyInput struct {
-	RootNote  int    `json:"root_note" jsonschema:"Root note (0=C 1=C# 2=D ... 11=B)" schema:"minimum=0,maximum=11"`
-	ScaleName string `json:"scale_name" jsonschema:"Scale name (e.g. Major Minor Dorian Mixolydian Pentatonic)"`
-}
-
-type SongKeyOutput struct {
-	RootNote  int    `json:"root_note"`
-	ScaleName string `json:"scale_name"`
-}
-
-type PlayingOutput struct {
-	IsPlaying bool `json:"is_playing"`
-}
-
-type MetronomeInput struct {
-	Enabled bool `json:"enabled" jsonschema:"true to enable metronome; false to disable"`
-}
-
-type MetronomeOutput struct {
-	Enabled bool `json:"enabled"`
-}
-
-func newAbletonTest(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, AbletonTestOutput]{
-		Name:        "ableton_test",
-		Description: "AbletonOSC: test connection",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, _ EmptyInput) (AbletonTestOutput, error) {
-			ok, err := client.Test(ctx)
-			if err != nil {
-				return AbletonTestOutput{}, err
+func newAbletonTransport(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[TransportInput, TransportOutput]{
+		Name:        "ableton_transport",
+		Description: "Ableton Live: control transport playback (play, stop, or stop_all_clips).",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, in TransportInput) (TransportOutput, error) {
+			action := strings.ToLower(strings.TrimSpace(in.Action))
+			switch action {
+			case "play":
+				if err := client.StartPlaying(ctx); err != nil {
+					return TransportOutput{}, err
+				}
+				playing := true
+				return TransportOutput{Action: "play", IsPlaying: &playing}, nil
+			case "stop":
+				if err := client.StopPlaying(ctx); err != nil {
+					return TransportOutput{}, err
+				}
+				playing := false
+				return TransportOutput{Action: "stop", IsPlaying: &playing}, nil
+			case "stop_all_clips":
+				if err := client.StopAllClips(ctx); err != nil {
+					return TransportOutput{}, err
+				}
+				stopped := true
+				return TransportOutput{Action: "stop_all_clips", StoppedAll: &stopped}, nil
+			default:
+				return TransportOutput{}, fmt.Errorf("action must be play, stop, or stop_all_clips, got %q", in.Action)
 			}
-			return AbletonTestOutput{OK: ok}, nil
 		},
 	})
 }
 
-func newAbletonGetTempo(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, TempoOutput]{
-		Name:        "ableton_get_tempo",
-		Description: "Ableton Live: get tempo",
-		Annotations: mcpserver.ReadOnly(),
-		Handler: func(ctx context.Context, _ EmptyInput) (TempoOutput, error) {
+func newAbletonSong(client *live.Client) mcpserver.Tool {
+	return mcpserver.MustNewTool(mcpserver.Spec[SongInput, SongOutput]{
+		Name:        "ableton_song",
+		Description: "Ableton Live: get current tempo/playback state (when called with no arguments) or set tempo_bpm, song key (root_note + scale_name), metronome, and/or session_record.",
+		Annotations: mcpserver.Idempotent(),
+		Handler: func(ctx context.Context, in SongInput) (SongOutput, error) {
+			scaleName := strings.TrimSpace(in.ScaleName)
+			if in.TempoBPM != nil && *in.TempoBPM <= 0 {
+				return SongOutput{}, fmt.Errorf("tempo_bpm must be > 0")
+			}
+			if (in.RootNote != nil) != (scaleName != "") {
+				return SongOutput{}, fmt.Errorf("root_note and scale_name must both be provided together")
+			}
+			if in.RootNote != nil && (*in.RootNote < 0 || *in.RootNote > 11) {
+				return SongOutput{}, fmt.Errorf("root_note must be 0..11 (0=C, 11=B)")
+			}
+
+			var out SongOutput
+			if in.TempoBPM != nil {
+				if _, err := client.SetTempo(ctx, *in.TempoBPM); err != nil {
+					return SongOutput{}, err
+				}
+			}
+			if in.RootNote != nil {
+				if err := client.SetSongKey(ctx, *in.RootNote, scaleName); err != nil {
+					return SongOutput{}, err
+				}
+				rn := *in.RootNote
+				out.RootNote = &rn
+				out.ScaleName = scaleName
+			}
+			if in.Metronome != nil {
+				if err := client.SetMetronome(ctx, *in.Metronome); err != nil {
+					return SongOutput{}, err
+				}
+				m := *in.Metronome
+				out.Metronome = &m
+			}
+			if in.SessionRecord != nil {
+				if err := client.SetSessionRecord(ctx, *in.SessionRecord); err != nil {
+					return SongOutput{}, err
+				}
+				sr := *in.SessionRecord
+				out.SessionRecord = &sr
+			}
+
 			tempo, err := client.Tempo(ctx)
 			if err != nil {
-				return TempoOutput{}, err
+				return SongOutput{}, fmt.Errorf("get tempo: %w", err)
 			}
-			return TempoOutput{TempoBPM: tempo}, nil
-		},
-	})
-}
-
-func newAbletonPlay(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
-		Name:        "ableton_play",
-		Description: "Ableton Live: start playback",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, _ EmptyInput) (PlayingOutput, error) {
-			if err := client.StartPlaying(ctx); err != nil {
-				return PlayingOutput{}, err
-			}
-			return PlayingOutput{IsPlaying: true}, nil
-		},
-	})
-}
-
-func newAbletonStop(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, PlayingOutput]{
-		Name:        "ableton_stop",
-		Description: "Ableton Live: stop playback",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, _ EmptyInput) (PlayingOutput, error) {
-			if err := client.StopPlaying(ctx); err != nil {
-				return PlayingOutput{}, err
-			}
-			return PlayingOutput{IsPlaying: false}, nil
-		},
-	})
-}
-
-func newAbletonStopAllClips(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[EmptyInput, StopAllClipsOutput]{
-		Name:        "ableton_stop_all_clips",
-		Description: "Ableton Live: stop all playing clips",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, _ EmptyInput) (StopAllClipsOutput, error) {
-			if err := client.StopAllClips(ctx); err != nil {
-				return StopAllClipsOutput{}, err
-			}
-			return StopAllClipsOutput{Stopped: true}, nil
-		},
-	})
-}
-
-func newAbletonSetSongKey(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetSongKeyInput, SongKeyOutput]{
-		Name:        "ableton_set_song_key",
-		Description: "Ableton Live: set song root note and scale (0=C 1=C# 2=D ... 11=B)",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SetSongKeyInput) (SongKeyOutput, error) {
-			if input.RootNote < 0 || input.RootNote > 11 {
-				return SongKeyOutput{}, errors.New("root_note must be 0-11 (0=C, 1=C#, 2=D, ... 11=B)")
-			}
-			if strings.TrimSpace(input.ScaleName) == "" {
-				return SongKeyOutput{}, errors.New("scale_name is required")
-			}
-			if err := client.SetSongKey(ctx, input.RootNote, input.ScaleName); err != nil {
-				return SongKeyOutput{}, err
-			}
-			return SongKeyOutput(input), nil
-		},
-	})
-}
-
-func newAbletonSetMetronome(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[MetronomeInput, MetronomeOutput]{
-		Name:        "ableton_set_metronome",
-		Description: "Ableton Live: enable or disable metronome",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input MetronomeInput) (MetronomeOutput, error) {
-			if err := client.SetMetronome(ctx, input.Enabled); err != nil {
-				return MetronomeOutput{}, err
-			}
-			return MetronomeOutput(input), nil
-		},
-	})
-}
-
-func newAbletonSetTempo(client *live.Client) mcpserver.Tool {
-	return mcpserver.MustNewTool(mcpserver.Spec[SetTempoInput, TempoOutput]{
-		Name:        "ableton_set_tempo",
-		Description: "Ableton Live: set tempo",
-		Annotations: mcpserver.Idempotent(),
-		Handler: func(ctx context.Context, input SetTempoInput) (TempoOutput, error) {
-			if input.TempoBPM <= 0 {
-				return TempoOutput{}, errors.New("tempo_bpm must be positive")
-			}
-			tempo, err := client.SetTempo(ctx, input.TempoBPM)
+			isPlaying, err := client.IsPlaying(ctx)
 			if err != nil {
-				return TempoOutput{}, err
+				return SongOutput{}, fmt.Errorf("get playback state: %w", err)
 			}
-			return TempoOutput{TempoBPM: tempo}, nil
+			out.TempoBPM = tempo
+			out.IsPlaying = isPlaying
+			if out.SessionRecord == nil {
+				if sr, err := client.SessionRecord(ctx); err == nil {
+					out.SessionRecord = &sr
+				}
+			}
+			return out, nil
 		},
 	})
 }

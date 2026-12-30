@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -62,7 +63,7 @@ func TestAnalyzeLocalAudioSavesAReferenceProfile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ref.wav")
 	writeToneWAV(t, path, 100, 3)
 
-	got, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, SaveReferenceAs: "  Low-Tone "}, store)
+	got, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, SaveReferenceAs: "  Low-Tone "}, store)
 	if err != nil {
 		t.Fatalf("analyzeLocalAudio() error = %v", err)
 	}
@@ -89,7 +90,7 @@ func TestAnalyzeLocalAudioLeavesTheStoreAloneUnlessAsked(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mine.wav")
 	writeToneWAV(t, path, 100, 2)
 
-	if _, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path}, store); err != nil {
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path}, store); err != nil {
 		t.Fatalf("analyzeLocalAudio() error = %v", err)
 	}
 	if list, _ := store.List(); len(list) != 0 {
@@ -105,11 +106,11 @@ func TestAnalyzeLocalAudioComparesAgainstSavedReferences(t *testing.T) {
 	refPath, minePath := filepath.Join(dir, "ref.wav"), filepath.Join(dir, "mine.wav")
 	writeToneWAV(t, refPath, 100, 3)   // all energy in 60-120
 	writeToneWAV(t, minePath, 3000, 3) // all energy in 2-4k
-	if _, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: refPath, SaveReferenceAs: "low"}, store); err != nil {
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: refPath, SaveReferenceAs: "low"}, store); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: minePath, References: []reference.Weight{{Name: "low"}}}, store)
+	got, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: minePath, References: []reference.Weight{{Name: "low"}}}, store)
 	if err != nil {
 		t.Fatalf("analyzeLocalAudio() error = %v", err)
 	}
@@ -138,11 +139,11 @@ func TestAnalyzeLocalAudioUnknownReferenceListsWhatIsSaved(t *testing.T) {
 	store := newReferenceTestStore(t)
 	path := filepath.Join(t.TempDir(), "mine.wav")
 	writeToneWAV(t, path, 100, 2)
-	if _, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, SaveReferenceAs: "envy"}, store); err != nil {
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, SaveReferenceAs: "envy"}, store); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, References: []reference.Weight{{Name: "rainy"}}}, store)
+	_, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, References: []reference.Weight{{Name: "rainy"}}}, store)
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "unknown_reference" {
 		t.Fatalf("error = %v, want ActionableError unknown_reference", err)
@@ -156,7 +157,7 @@ func TestAnalyzeLocalAudioRejectsABadReferenceNameBeforeAnalyzing(t *testing.T) 
 	t.Parallel()
 
 	// The path does not exist: reaching the analysis would fail differently.
-	_, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: "/nonexistent/x.wav", SaveReferenceAs: "not valid"}, newReferenceTestStore(t))
+	_, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: "/nonexistent/x.wav", SaveReferenceAs: "not valid"}, newReferenceTestStore(t))
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "invalid_reference_name" {
 		t.Fatalf("error = %v, want ActionableError invalid_reference_name", err)
@@ -170,7 +171,7 @@ func TestAnalyzeLocalAudioPassesTheWindowThrough(t *testing.T) {
 	writeToneWAV(t, path, 100, 4)
 	start, end := 1.0, 3.0
 
-	got, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, StartSec: &start, EndSec: &end}, nil)
+	got, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, StartSec: &start, EndSec: &end}, nil)
 	if err != nil {
 		t.Fatalf("analyzeLocalAudio() error = %v", err)
 	}
@@ -185,7 +186,7 @@ func TestAnalyzeLocalAudioWithoutAStoreExplainsItself(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mine.wav")
 	writeToneWAV(t, path, 100, 2)
 
-	_, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, SaveReferenceAs: "x"}, nil)
+	_, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, SaveReferenceAs: "x"}, nil)
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "reference_store_unavailable" {
 		t.Fatalf("error = %v, want ActionableError reference_store_unavailable", err)
@@ -198,7 +199,7 @@ func TestListReferenceProfilesSummarizesTheStore(t *testing.T) {
 	store := newReferenceTestStore(t)
 	path := filepath.Join(t.TempDir(), "ref.wav")
 	writeToneWAV(t, path, 100, 3)
-	if _, err := analyzeLocalAudio(AnalyzeLocalAudioInput{Path: path, SaveReferenceAs: "low"}, store); err != nil {
+	if _, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, SaveReferenceAs: "low"}, store); err != nil {
 		t.Fatal(err)
 	}
 

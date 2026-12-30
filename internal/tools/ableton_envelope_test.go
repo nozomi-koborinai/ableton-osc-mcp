@@ -3,6 +3,8 @@ package tools
 import (
 	"strings"
 	"testing"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 )
 
 func TestParseEnvelopeGetOK(t *testing.T) {
@@ -11,7 +13,7 @@ func TestParseEnvelopeGetOK(t *testing.T) {
 		float32(0), float32(0.5),
 		float32(1), float32(0.8),
 	}
-	out, err := parseEnvelopeGet(res, -1, 0)
+	out, err := live.ParseClipEnvelope(res, -1, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -24,27 +26,25 @@ func TestParseEnvelopeGetOK(t *testing.T) {
 }
 
 func TestParseEnvelopeGetMissing(t *testing.T) {
-	out, err := parseEnvelopeGet([]interface{}{int32(0), int32(0), "missing", "Volume"}, -1, 0)
+	out, err := live.ParseClipEnvelope([]interface{}{int32(0), int32(0), "missing", "Volume"}, -1, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if out.Exists {
 		t.Error("expected exists=false")
 	}
-	if !strings.Contains(out.Hint, "set_clip_envelope") {
-		t.Errorf("hint = %q", out.Hint)
-	}
 }
 
 func TestParseEnvelopeGetNoClip(t *testing.T) {
-	_, err := parseEnvelopeGet([]interface{}{int32(0), int32(0), "no_clip"}, -1, 0)
-	if err == nil || !strings.Contains(err.Error(), "no_clip") {
-		t.Fatalf("got %v", err)
+	_, err := live.ParseClipEnvelope([]interface{}{int32(0), int32(0), "no_clip"}, -1, 0)
+	mapped := mapEnvelopeError(err)
+	if mapped == nil || !strings.Contains(mapped.Error(), "no_clip") {
+		t.Fatalf("got %v", mapped)
 	}
 }
 
 func TestParseEnvelopeSetStepsOK(t *testing.T) {
-	out, err := parseEnvelopeSetSteps([]interface{}{int32(0), int32(0), "ok", int32(3), "Volume"})
+	out, err := live.ParseSetClipEnvelopeSteps([]interface{}{int32(0), int32(0), "ok", int32(3), "Volume"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -54,17 +54,28 @@ func TestParseEnvelopeSetStepsOK(t *testing.T) {
 }
 
 func TestParseEnvelopeSetStepsCreateError(t *testing.T) {
-	_, err := parseEnvelopeSetSteps([]interface{}{int32(0), int32(0), "error", "create", "boom"})
-	if err == nil || !strings.Contains(err.Error(), "envelope_write_failed") {
-		t.Fatalf("got %v", err)
+	_, err := live.ParseSetClipEnvelopeSteps([]interface{}{int32(0), int32(0), "error", "create", "boom"})
+	mapped := mapEnvelopeError(err)
+	if mapped == nil || !strings.Contains(mapped.Error(), "envelope_write_failed") {
+		t.Fatalf("got %v", mapped)
 	}
 }
 
-func TestValidateEnvelopeTarget(t *testing.T) {
-	if err := validateEnvelopeTarget(ClipEnvelopeTarget{TrackIndex: 0, ClipIndex: 0, DeviceIndex: -1, ParameterIndex: 0}); err != nil {
+func TestValidateEnvelopeIndices(t *testing.T) {
+	if err := validateEnvelopeIndices(-1, 0); err != nil {
 		t.Fatalf("valid mixer target failed: %v", err)
 	}
-	if err := validateEnvelopeTarget(ClipEnvelopeTarget{TrackIndex: 0, ClipIndex: 0, DeviceIndex: -2, ParameterIndex: 0}); err == nil {
+	if err := validateEnvelopeIndices(-2, 0); err == nil {
 		t.Fatal("expected error for device_index < -1")
+	}
+	if err := validateEnvelopeIndices(0, -1); err == nil {
+		t.Fatal("expected error for parameter_index < 0")
+	}
+	zero := 0
+	if _, _, err := resolveEnvelopeIndices(nil, &zero); err == nil {
+		t.Fatal("expected error for missing device_index")
+	}
+	if _, _, err := resolveEnvelopeIndices(&zero, nil); err == nil {
+		t.Fatal("expected error for missing parameter_index")
 	}
 }

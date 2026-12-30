@@ -10,31 +10,28 @@ This enables AI assistants (Claude, Cursor, etc.) to interact with Ableton Live 
 
 ## Features
 
-- Control Ableton Live from AI assistants via MCP
-- Create MIDI tracks and clips
+- Control Ableton Live from AI assistants via MCP (**42 cohesive tools** + **5 read-only MCP Resources**)
+- Unified Track and Master operations (`track_index: -1` targets the Master track for levels, meters, devices, parameters, and Browser path loads)
+- Create MIDI, audio, and return tracks, inspect or batch-edit track state, duplicate/delete tracks with built-in dry-run previews (`confirm=false`)
 - Read and write MIDI clip contents as clip notation — one text format covering position, pitch, length, velocity and mute, with a stale-edit check and a round-trip check on every write
-- Get/set tempo
-- Inspect tempo, playback state, scenes, and indexed tracks in one snapshot
-- List devices on a track
-- Load Drum Racks / presets from Live's Browser (with the included AbletonOSC patch)
-- Browse Live Browser folders by path and load items onto tracks
+- Inspect tempo, playback state, scenes, return tracks, and indexed tracks (or full sounding/device/clip grid) in one snapshot (`ableton_snapshot`)
+- Load Drum Racks, instruments, effects, and presets from Live's Browser by name or exact folder path (with the included AbletonOSC patch)
 - Search the local synced Splice library and load samples onto audio tracks (Live 12.0.5+)
-- Set up a drum track with kit + clip + pattern in one recipe
+- Set up a drum track with kit + clip + pattern in one recipe (`ableton_setup_drum_track`)
 - Audition 2–8 labelled variants back to back on bar lines — other clips, track volume changes in dB, devices on or off — with the current state (X) in the line-up, everything put back afterwards, and the winner written in on request (`ableton_audition`)
-- Run drum / bass / scene A/B comparisons through one create→audition recipe, then save taste locally
-- Keep what the listener chose, next to what they chose it over (`ableton_record_audition_choice`)
-- Capture and restore track volumes as mix snapshots
-- Match an audio clip to the project tempo with Warp (e.g. after loading a sample)
-- Analyze a local `.wav`/`.aif`, or reference-analyze an `http(s)`/YouTube URL, for duration, levels, BPM/key alternatives, chords, section map, rhythm density, rms_per_beat, band balance, match axes, texture, and a mix profile (integrated LUFS, true peak, crest, 9-band spectrum, per-band stereo width) (URL streams in memory and is never saved; no melody extraction)
-- Study a reference in depth (`deep`): its tuning, a beat and bar grid, extended chords with bass and scale degrees and the loop they make, and the drum pattern of kick/808, snare/clap and hats on sixteenths — from the full mix, no stem separation, no melody
+- Run drum / bass / scene A/B comparisons through one create→audition recipe (`ableton_compare_ab_variation`), then save taste and audition choices locally (`ableton_taste`)
+- Capture and restore track volumes as mix snapshots (`ableton_mix_snapshot`)
+- Edit audio clip pitch, warp/tempo-match, and markers/loop points (`ableton_clip_properties`), or extract non-destructive regions (`ableton_clip_extract_region`)
+- Analyze a local `.wav`/`.aif` or an `http(s)`/YouTube URL with one unified tool (`ableton_analyze_audio`) for duration, levels, BPM/key alternatives, chords, section map, rhythm density, `rms_per_beat`, band balance, match axes, texture, and a mix profile (integrated LUFS, true peak, crest, 9-band spectrum, per-band stereo width) (URL streams in memory and is never saved; no melody extraction)
+- Study a reference in depth (`deep: true`): its tuning, a beat and bar grid, extended chords with bass and scale degrees and the loop they make, and the drum pattern of kick/808, snare/clap and hats on sixteenths — from the full mix, no stem separation, no melody
 - Save a track's mix profile as a named reference (numbers only, never audio) and compare your own bounce against a weighted blend of references
 - Bounce a whole song in one pass — sections of different lengths, then a tail in which everything rings out — without an export dialog (`ableton_bounce_session_pass` with `sections`)
 - Lay the same sections out in the Arrangement, with a `Sections` track that names them, and read the Arrangement back in bars (`ableton_write_arrangement`, `ableton_get_arrangement`)
 - Turn a bounce into a delivery file — 44.1 kHz / 24-bit WAV under a true-peak ceiling, with gain only — and get it checked: clipped source, cut-off ending, true peak (`ableton_finalize_audio`, works without Live)
 - Measure what Live is putting out — LUFS, true peak, crest, 9 bands, stereo width — from a Resampling pass, against saved references and per track group (`ableton_measure_mix`); no export dialog, no screen automation
-- Autogain tracks toward a target meter level while audio is playing
-- Diagnose AbletonOSC connection and browser/master patch readiness
-- Fire clip slots and send raw OSC for advanced control
+- Autogain tracks toward a target meter level while audio is playing (`ableton_autogain`)
+- Diagnose AbletonOSC connection and browser/master patch readiness (`ableton_diagnose`, with `quick: true` for a fast ping)
+- Send raw OSC for advanced control (`ableton_osc_send`)
 
 ## Browser loading (AbletonOSC patch)
 
@@ -145,7 +142,7 @@ Live's OSC/API only exposes a coarse version string (e.g. `11.0`), so this proje
 | Capability / tool area | Live 11.0.12 | Notes |
 |------------------------|--------------|--------|
 | Most transport, MIDI, browser load, Simpler slice, intents, routing, envelopes, FX bypass A/B, analysis | Available (with patch where noted) | Primary workflow |
-| `ableton_load_splice_sample` / `create_audio_clip` (path → Session slot) | **Not available** | Needs Live **12.0.5+** (`ClipSlot.create_audio_clip`) |
+| `ableton_splice_load` / `create_audio_clip` (path → Session slot) | **Not available** | Needs Live **12.0.5+** (`ClipSlot.create_audio_clip`) |
 | Drum Rack pad ← one-shot file load | **Not available** | Live 11 LOM cannot load a raw sample onto a single pad without replacing the rack |
 | Clip envelope breakpoint *lists* | Limited | Live 11 samples via `value_at_time`; full breakpoint lists need Live 12+ |
 | Destructive audio edit (crop / reverse / split / consolidate) | **Not exposed** | No stable LOM path; use non-destructive region extract / warp / pitch instead |
@@ -200,6 +197,12 @@ Choose the installation method that best fits your environment:
 ```bash
 brew tap nozomi-koborinai/tap
 brew install ableton-osc-mcp
+```
+
+To upgrade an existing Homebrew installation to the latest release:
+
+```bash
+brew upgrade ableton-osc-mcp
 ```
 
 The binary will be installed to `/opt/homebrew/bin/ableton-osc-mcp` (Apple Silicon) or `/usr/local/bin/ableton-osc-mcp` (Intel/Linux).
@@ -299,8 +302,8 @@ thing, played back to back, answered with one letter.
 3. Ask the listener which came closest. They answer with a label.
 4. Optional: `ableton_audition` again with `commit` set to that label. It plays
    nothing, writes the variant into the set, and that state is X from then on.
-   Then `ableton_record_audition_choice` keeps the choice, with everything it
-   was chosen over, in the taste profile.
+   Then `ableton_taste` (`action: "record_audition_choice"`) keeps the choice,
+   with everything it was chosen over, in the taste profile.
 
 ```jsonc
 // ableton_audition
@@ -338,15 +341,15 @@ What it does in Live, so nothing comes as a surprise:
 For the drum / bass / scene variations this server can generate itself there is
 a one-call recipe on the same engine:
 
-1. Optional: `ableton_get_taste_profile` — see what to try next
+1. Optional: `ableton_taste` (`action: "get"`) — see what to try next
 2. `ableton_compare_ab_variation` — create one-axis B, play A→B, get a preference prompt
-3. Ask the listener which they prefer, then `ableton_record_variation_preference`
+3. Ask the listener which they prefer, then `ableton_taste` (`action: "record_preference"`)
 
 | When you need… | Use |
 |---|---|
-| Create B without auditioning yet | `ableton_create_scene_energy_variation` |
+| Create B without auditioning yet (e.g. scene energy variation) | `ableton_compare_ab_variation` with `audition: false` (optional `fire: true`) |
 | Compare anything that already exists: clips, levels, devices, 2 to 8 ways | `ableton_audition` |
-| Keep a set of fader positions to come back to later | `ableton_capture_mix_snapshot` → … → `ableton_restore_mix_snapshot` |
+| Keep a set of fader positions to come back to later | `ableton_mix_snapshot` (`action: "capture"` → … → `action: "restore"`) |
 
 ## From loops to a delivered song
 
@@ -392,16 +395,16 @@ names the clip.
 
 ## Audio analysis
 
-Two entry points estimate duration, peak/RMS level, onset density, BPM, and an
-approximate musical key/scale to help you place or warp a sample and build a
-part in a matching key. Both are **reference analysis only**: they extract
-factual metadata and never transcribe lyrics or extract note-for-note MIDI of a
-performance.
+`ableton_analyze_audio` accepts either a **local `.wav` / `.aif` `path`** (no
+network access) or an **`http(s)` / YouTube `url`** (streamed in memory via
+`yt-dlp` + `ffmpeg` and discarded, bounded to ~15 min, nothing written to disk).
+It is **reference analysis only**: it extracts factual metadata and never
+transcribes lyrics or extracts note-for-note MIDI of a performance.
 
 Key/scale is a chroma-based estimate (Krumhansl profiles) reported with a
 confidence; treat it as a starting hint, since dense mixes can fool it.
 
-They also return an approximate **chord progression**: the audio is split into
+It also returns an approximate **chord progression**: the audio is split into
 short windows, each matched to a major/minor triad, and consecutive matches are
 merged into a timed sequence (`chord_progression`) plus a compact summary
 (`chord_summary`, e.g. `C | G | Am | F`). Low-confidence spans are marked
@@ -415,8 +418,8 @@ pitched as a whole; 45 cents flat puts every note half way between two pitch
 classes, and a G major scale played that flat reads as B minor without the
 correction. It is measured on every analysis and applied when it can be trusted.
 
-With `deep: true` both tools go further into a reference track, on up to two
-minutes of the window (`start_sec` / `end_sec` choose which):
+With `deep: true` it goes further into a reference track, on up to two minutes
+of the window (`start_sec` / `end_sec` choose which):
 
 - `grid` — beats and bar lines: tempo, first beat, first downbeat with a
   confidence. An estimated tempo is often a simple ratio off (two thirds, on a
@@ -446,7 +449,7 @@ analyze the stretch that loops), a downbeat that is only a guess. A plain
 analysis — and every mix measurement — computes none of this and is as fast as
 before.
 
-They also return an approximate **section map** (`sections`): the track is
+It also returns an approximate **section map** (`sections`): the track is
 divided by a self-similarity/novelty analysis, and each span is labeled by
 relative energy (`low` / `medium` / `high`) with its start time. Use it to spot
 likely intros/breakdowns (low energy) versus drops/choruses (high energy). It is
@@ -459,20 +462,20 @@ Finally, a few **texture indicators** describe the mix objectively:
 URL sources are decoded in stereo so width can be measured, then downmixed for
 the rest of the analysis.
 
-Both tools also return a **mix profile** (`mix_profile`) for judging a mix
-against another: `lufs_integrated` (ITU-R BS.1770-4), `true_peak_dbtp` (4x
+It also returns a **mix profile** (`mix_profile`) for judging a mix against
+another: `lufs_integrated` (ITU-R BS.1770-4), `true_peak_dbtp` (4x
 oversampled), `crest_db`, `bands` (nine bands from 20 Hz to 16 kHz, each in dB
 relative to their total), and `width` (left/right correlation and side-minus-mid
 in three bands). It is measured over the whole file or window, not just the
 first minute. Pass `start_sec` / `end_sec` to skip a long intro or a fade.
 
 **Reference profiles.** `save_reference_as` keeps the numbers of an analysis —
-never the audio — under a name. `ableton_analyze_local_audio` then accepts
-`references: [{name, weight}]` and reports `reference`: per-band deltas (mine
-minus the blended reference), the bands more than 3 dB out, and the LUFS,
-crest and width differences. It reports differences and stops there; what to
-do about them is a decision for ears. References with vocals read high between
-1 and 8 kHz, and every comparison says so.
+never the audio — under a name. Passing `references: [{name, weight}]` with a
+local `path` reports `reference`: per-band deltas (mine minus the blended
+reference), the bands more than 3 dB out, and the LUFS, crest and width
+differences. It reports differences and stops there; what to do about them is a
+decision for ears. References with vocals read high between 1 and 8 kHz, and
+every comparison says so.
 
 Live on macOS records AIFF, so `.aif` files bounced inside Live are read
 directly (PCM 8/16/24/32-bit, `sowt`, and `fl32`).
@@ -486,120 +489,141 @@ would otherwise record on those tracks too, and launching a scene would stop the
 take); both are restored afterwards, and the recorded clip is deleted unless you
 ask to keep it. The audio files stay in the Live project's recordings folder.
 
-For production decisions (not melody extraction), both tools also return:
+For production decisions (not melody extraction), `ableton_analyze_audio` also returns:
 - `bpm_alternatives` / `key_alternatives` — half/double tempo and second-best key when in range
 - `rhythm_density` — onsets per bar at the estimated tempo
 - `rms_per_beat` — per-beat energy envelope (capped) for chop / fill placement
 - `band_balance` — relative low / mid / high energy shares
 - `match_axes` — three observation axes (`drum_density`, `low_end_role`, `space_amount`) with short hints
 
-- `ableton_analyze_local_audio` — inspects a **local `.wav` / `.aif` path you already have**. No network access.
-- `ableton_analyze_audio_url` — reference-analyzes an `http(s)` URL (e.g. YouTube). It streams the track through `yt-dlp` + `ffmpeg` **in memory, analyzes it, and discards it** — nothing is written to disk (bounded to ~15 min for safety).
-
-`ableton_analyze_audio_url` requires `yt-dlp` and `ffmpeg` on `PATH`; this server
-never downloads on its own. Accessing some sites may violate their terms of
-service, and you are responsible for your right to use any source you analyze.
+URL mode (`url`) requires `yt-dlp` and `ffmpeg` on `PATH`; this server never
+downloads on its own. Accessing some sites may violate their terms of service,
+and you are responsible for your right to use any source you analyze.
 
 Use results with files you have rights to use, then load into Live and call
-`ableton_match_clip_tempo` if needed.
+`ableton_clip_properties` with `match_tempo: true` if needed.
 
 To turn a reference into a starting point, write the progression as clip
 notation and send it with `ableton_clip_write`. A chord is just several notes
 sharing a position, so a block-chord sketch is a few lines of text.
 
-## Available Tools
+## Available Tools (42)
+
+All tools declare accurate MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Destructive operations return a rich dry-run preview when called with `confirm: false` (the default) and execute only when `confirm: true`.
+
+### Diagnostics & Session
 
 | Tool | Description |
 |------|-------------|
-| `ableton_test` | Test connection to AbletonOSC |
-| `ableton_diagnose` | Diagnose AbletonOSC connection, browser/master patches, Live version, and feature capabilities (e.g. `create_audio_clip` needs Live 12.0.5+) |
-| `ableton_preview_destructive` | Preview a destructive action (delete track/clip/device, clear notes/scene) as a diff summary without executing |
-| `ableton_get_tempo` / `ableton_set_tempo` | Get/set tempo (BPM) |
-| `ableton_play` / `ableton_stop` / `ableton_stop_all_clips` | Transport |
-| `ableton_set_song_key` | Set root note and scale |
-| `ableton_set_metronome` | Enable/disable metronome |
-| `ableton_get_session_snapshot` | Get tempo, playback state, scene count, and indexed track names |
-| `ableton_get_sounding_snapshot` | Conversation-resume anchor: mute/solo/playing slot, device chain, clip presence grid, scene names |
-| `ableton_get_track_names` | List track names |
-| `ableton_get_track_devices` | List devices on a track |
-| `ableton_create_midi_track` | Create a MIDI track |
-| `ableton_create_audio_track` | Create an audio track |
-| `ableton_duplicate_track` | Duplicate a track (clips + devices); confirms via track count |
-| `ableton_delete_track` | Delete a track (requires `confirm=true`; preview via `ableton_preview_destructive`) |
-| `ableton_set_track_name` | Rename a track |
-| `ableton_mute_track` / `ableton_solo_track` | Mute/solo |
-| `ableton_arm_track` | Arm/disarm for recording |
-| `ableton_get_track_input_routing` / `ableton_set_track_input_routing` | Input routing (e.g. Resampling) |
-| `ableton_set_monitoring` | Monitoring state (0=In 1=Auto 2=Off) |
-| `ableton_set_track_volume` | Set track volume as dB (`db`), a change in dB (`delta_db`), or a raw position; returns the level Live displays (dB needs the patch) |
-| `ableton_clip_read` / `ableton_clip_write` | Read and replace a MIDI clip's notes as clip notation |
-| `ableton_match_clip_tempo` | Enable Warp on an audio clip so it follows the project tempo (`beats` or `complex`) |
-| `ableton_analyze_local_audio` | Analyze a local `.wav`/`.aif` (BPM/key alternatives, density, rms_per_beat, band_balance, match_axes, sections, onset grid, texture, mix_profile). Optional window, `references` to compare against saved profiles, `save_reference_as` to keep the numbers. Rejects URLs; no melody/note extraction Reports `tuning` and corrects key and chords for it; `deep` adds `grid`, `harmony` and `drum_grid` |
-| `ableton_analyze_audio_url` | Reference-analyze an `http(s)`/YouTube URL (same production fields and mix_profile as local, minus the full onset list). Optional window and `save_reference_as`. Streams via yt-dlp+ffmpeg in memory; requires yt-dlp+ffmpeg Reports `tuning` and corrects key and chords for it; `deep` adds `grid`, `harmony` and `drum_grid` |
-| `ableton_finalize_audio` | Turn a recording (.wav/.aif) into a delivery WAV: tail trimmed, DC out, fade-out, 44.1/48 kHz, 24/16 bit, level set against a true-peak ceiling with gain only; never touches the source; reports what the written file measures and what speaks against handing it in |
-| `ableton_list_reference_profiles` | List saved reference mix profiles (name, source, LUFS, crest, 9 bands) |
-| `ableton_audition` | Play 2–8 labelled variants back to back on bar lines (clips, track volume deltas in dB, devices on/off), show which one is sounding on an `Audition` track, put everything back; `commit` writes the chosen one in (real time) |
-| `ableton_record_audition_choice` | Keep what the listener chose in an audition, with every option they heard and their own words |
-| `ableton_compare_ab_variation` | One-call A/B for generated variations: create one drum/bass/scene variation, play A→B on the audition engine, return a preference prompt |
-| `ableton_create_scene_energy_variation` | Create-only scene energy variation (lift / pullback); keeps B if fire fails |
-| `ableton_record_variation_preference` | Save whether the source or variation matched your taste (drum, bass, scene, mix, or fx) |
-| `ableton_get_taste_profile` | Summarize saved A/B choices, list the last ten audition choices, and suggest the next comparison |
-| `ableton_fire_clip_slot` / `ableton_stop_clip` | Fire/stop a clip |
-| `ableton_duplicate_clip_to` | Duplicate clip to another slot (same track, or cross-track via `target_track_index`) |
-| `ableton_delete_clip` | Delete a clip from a slot (requires `confirm=true` when a clip is present) |
-| `ableton_get_clip_properties` | Get a clip's edit state: pitch/transpose, detune, warp mode, gain, markers, loop (audio + MIDI) |
-| `ableton_set_clip_pitch` | Transpose (semitones) and/or detune (cents) an audio clip |
-| `ableton_set_clip_warp` | Set an audio clip's warping on/off and warp mode (Beats/Tones/Texture/Re-Pitch/Complex/REX/Complex Pro) |
-| `ableton_set_clip_region` | Set a clip's start/end markers and loop points (beats) |
-| `ableton_extract_clip_region` | Copy a region `[start_beats, end_beats]` of an audio clip into an empty slot as a new clip (non-destructive chop) |
-| `ableton_get_clip_envelope` | Sample a Session clip automation envelope (volume/pan/send/device); Live 11 cannot list breakpoints (requires browser patch) |
-| `ableton_set_clip_envelope_steps` | Write Session clip automation steps; creates envelope if needed (requires browser patch) |
-| `ableton_clear_clip_envelope` | Clear one or all Session clip envelopes (`confirm=true`; requires browser patch) |
-| `ableton_chop_draft` | Generate a MIDI draft that rearranges chop slices without reproducing the source order (`avoid_copy`); apply with `ableton_clip_write` |
-| `ableton_fire_scene` | Fire a scene |
-| `ableton_get_scene_names` | List scene names with indices |
-| `ableton_set_scene_name` | Rename a scene (e.g. Intro, Verse, Hook) |
-| `ableton_create_named_scenes` | Append empty named scenes for section structure |
-| `ableton_set_scene_clip_presence` | Subtractive arrangement: hide (delete) or restore clips on a scene row from a source scene |
-| `ableton_get_device_parameters` | Device parameters, with human-readable `display_value` (units/enum names) and `is_quantized` (requires browser patch) |
-| `ableton_set_device_parameter` | Set a device parameter by raw numeric value |
-| `ableton_set_device_parameter_string` | Set a device parameter from a display string (e.g. `Ins`, `180 Hz`, `-3.5 dB`, `50 %`); requires browser patch |
-| `ableton_delete_device` | Delete a device (requires `confirm=true`); confirms with device name and before/after count (requires browser patch) |
-| `ableton_get_simpler` | Get Simpler state: playback/slicing mode, style, beat division, slice count, with readable names (requires browser patch) |
-| `ableton_set_simpler_playback_mode` | Set Simpler playback mode: classic / one_shot / slicing (requires browser patch) |
-| `ableton_set_simpler_slicing` | Set Simpler slicing style and/or beat division (requires browser patch) |
-| `ableton_get_simpler_slices` | Get Simpler slice map: start in samples/seconds + default C1-based MIDI note (requires browser patch) |
-| `ableton_save_slice_preset` | Save a Simpler's slice map to a reusable JSON preset (requires browser patch) |
-| `ableton_load_slice_preset` | Restore a saved slice preset onto the same sample; guards by sample length (requires browser patch) |
-| `ableton_list_slice_presets` | List saved slice presets |
-| `ableton_apply_device_intent` | Apply human-readable parameter settings (e.g. HP 180 Hz) to a device in one call, resolving params by name; optionally save/load named intents (requires browser patch) |
-| `ableton_list_intents` | List saved device intents |
-| `ableton_duplicate_track_for_processing` | Duplicate a track into a dry/wet pair (original stays dry, copy becomes processed) |
-| `ableton_get_return_tracks` | List return tracks (A/B/…) with send indices (requires browser patch) |
-| `ableton_create_return_track` | Create a new return track |
-| `ableton_get_track_sends` / `ableton_set_track_send` | Get/set send amounts to returns, raw or in dB (`db`, `delta_db`) |
-| `ableton_get_device_sidechain` / `ableton_set_device_sidechain` | Compressor sidechain input routing (Live 11+; requires browser patch) |
-| `ableton_find_browser_item` | Search Live Browser (requires patch) |
-| `ableton_list_browser_folder` | List Browser roots or folder children (requires patch) |
-| `ableton_load_browser_item` | Load Drum Rack / instrument onto a track by name |
-| `ableton_load_browser_path` | Load Browser item onto a track by exact path (requires patch) |
-| `ableton_load_device_preset` | Hotswap a preset onto a device |
-| `ableton_get_splice_library` | Locate the local Splice content folder (synced downloads only) |
-| `ableton_search_splice_samples` | Search audio files under the local Splice library |
-| `ableton_load_splice_sample` | Load a local Splice audio file into an empty audio-track clip slot (Live 12.0.5+, patch) |
-| `ableton_get_track_meter` | Track output meter levels |
-| `ableton_autogain_tracks` | Iteratively adjust track volumes toward a target meter level |
-| `ableton_capture_mix_snapshot` / `ableton_restore_mix_snapshot` | Capture track volumes and come back to them later (an audition puts its own faders back) |
-| `ableton_get_master_meter` / `ableton_get_master_volume` / `ableton_set_master_volume` | Master meter/volume, raw or in dB (requires master patch) |
-| `ableton_get_master_devices` / `ableton_get_master_device_parameters` / `ableton_set_master_device_parameter` | Master devices (requires master patch) |
-| `ableton_load_on_master` | Load Browser item onto master (requires browser+master patch) |
-| `ableton_get_session_record` / `ableton_set_session_record` | Session Record on/off |
-| `ableton_bounce_session_pass` | Record a pass of scenes onto a Bounce track via Resampling and return the audio file Live wrote (real time; not a rendered export). `sections` records a whole song, each section for its own number of bars, then `tail_bars` with everything stopped so the ending rings out |
-| `ableton_write_arrangement` | Lay `sections` out in the Arrangement (clips copied end to end, a `Sections` track naming each section), read back and verified; refuses to write over what is there unless `overwrite` (requires patch) |
-| `ableton_get_arrangement` | Read the Arrangement in bars: sections, locators, each track's clips with copies in a row folded into one line (requires patch) |
-| `ableton_measure_mix` | Record N bars of Live's output and measure them (LUFS, true peak, crest, 9 bands, width), optionally against saved reference profiles and per track group; deletes its own clip afterwards (real time) |
-| `ableton_setup_drum_track` | Create MIDI drum track, load kit, fill clip with preset pattern (requires browser patch) |
-| `ableton_osc_send` | Send raw OSC message |
+| `ableton_diagnose` | Diagnose AbletonOSC connection, Live version, browser/master patches, and capabilities (`quick: true` for a fast connection ping) |
+| `ableton_snapshot` | Snapshot the Live session: `detail: "basic"` (tempo, playback, scenes, track names, return tracks) or `detail: "full"` (adds mute/solo/playing slot, device chains, clip presence grid) |
+
+### Song & Transport
+
+| Tool | Description |
+|------|-------------|
+| `ableton_transport` | Transport control (`action`: `play`, `stop`, `stop_all_clips`) |
+| `ableton_song` | Read or update song-level settings (`tempo_bpm`, `root_note` + `scale_name`, `metronome`, `session_record`) |
+
+### Tracks
+
+| Tool | Description |
+|------|-------------|
+| `ableton_track_create` | Create a new `midi`, `audio`, or `return` track (optional `name` and insert `index`) |
+| `ableton_track_state` | Read or batch-update track state (`name`, `mute`, `solo`, `arm`, `monitoring`, `input_routing`) |
+| `ableton_track_manage` | Manage track lifecycle (`action`: `duplicate`, `duplicate_for_processing` dry/wet pair, or `delete` with `confirm` preview) |
+
+### Mixer & Master (`track_index: -1` = Master)
+
+| Tool | Description |
+|------|-------------|
+| `ableton_mixer_level` | Read or set track volume, track send (`send_index`), or Master volume (`track_index: -1`) via `db`, `delta_db`, or raw `value`; reading a track also returns all sends and return track names |
+| `ableton_meter` | Read real-time output meter (`level`, `left`, `right`) for any regular track or Master (`track_index: -1`) |
+| `ableton_mix_snapshot` | Capture or restore track volume snapshots (`action`: `capture` or `restore`, with automatic rollback on failure) |
+| `ableton_autogain` | Iteratively adjust track volumes toward a target meter level while audio is playing |
+
+### Clips & Envelopes
+
+| Tool | Description |
+|------|-------------|
+| `ableton_clip_read` | Read a MIDI clip's notes as clip notation |
+| `ableton_clip_write` | Replace a MIDI clip's notes from clip notation (with stale-edit and round-trip verification) |
+| `ableton_clip_action` | Clip slot actions (`action`: `fire`, `stop`, `duplicate` same-track or cross-track, `delete` with `confirm` preview) |
+| `ableton_clip_properties` | Read or update clip properties: `pitch_coarse`, `pitch_fine`, `warping`, `warp_mode`, `match_tempo`, markers/loop region, and optional `fire` |
+| `ableton_clip_extract_region` | Copy a region `[start_beats, end_beats]` of an audio clip into an empty slot (non-destructive chop) |
+| `ableton_clip_envelope` | Session clip automation envelopes (`action`: `get`, `set_steps`, `clear`, `clear_all`; mixer or device target; requires browser patch) |
+| `ableton_chop_draft` | Generate a non-copying MIDI chop draft rearranging Simpler slices (`avoid_copy`); apply with `ableton_clip_write` |
+
+### Scenes
+
+| Tool | Description |
+|------|-------------|
+| `ableton_scene_fire` | Fire a scene by index |
+| `ableton_scene_manage` | Manage scenes (`action`: `create` named scenes, `rename`, or `set_clip_presence` subtractive arrangement with `confirm` preview) |
+
+### Devices & Simpler
+
+| Tool | Description |
+|------|-------------|
+| `ableton_devices` | List devices on a regular track or Master (`track_index: -1`), or `delete` a track device with `confirm` preview (requires patch) |
+| `ableton_device_params` | Read all device parameters (with `display_value` and `is_quantized` when patched) or set one by raw `value` or `display_value` (Track or Master via `track_index: -1`) |
+| `ableton_device_sidechain` | Read or set Compressor sidechain input routing (`routing_type`, `routing_channel`; requires browser patch) |
+| `ableton_device_intent` | Apply human-readable parameter intents (`action: "apply"`, resolving params by name and optionally saving/loading named intents) or `list` saved intents (requires browser patch) |
+| `ableton_simpler` | Inspect or configure Simpler (`action`: `get`, `get_slices`, or `set` playback mode / slicing style / beat division; requires browser patch) |
+| `ableton_slice_preset` | Save, load, or list reusable Simpler manual slice-map presets (`action`: `save`, `load`, `list`; guards by sample length) |
+
+### Browser & Local Splice
+
+| Tool | Description |
+|------|-------------|
+| `ableton_browser_browse` | Search Live's Browser (`action: "find"`) or list Browser roots and folders (`action: "list_folder"`; requires browser patch) |
+| `ableton_browser_load` | Load from Live's Browser (`mode`: `item` by name, `path` by exact path including Master via `track_index: -1`, or `preset` hotswap onto a device; requires patch) |
+| `ableton_splice_search` | Locate and search the local synced Splice library (`info_only: true` returns folder metadata only; no cloud API) |
+| `ableton_splice_load` | Load a local Splice audio file into an empty audio-track clip slot (Live 12.0.5+, requires browser patch) |
+
+### Arrangement, Recording & Measurement
+
+| Tool | Description |
+|------|-------------|
+| `ableton_get_arrangement` | Read the Arrangement timeline in bars: sections, locators, and folded track clips (requires patch) |
+| `ableton_write_arrangement` | Lay `sections` out in the Arrangement with a `Sections` track and read-back verification (`overwrite` optional; requires patch) |
+| `ableton_bounce_session_pass` | Record scenes or song `sections` (+ `tail_bars`) onto a Bounce track via Resampling in real time |
+| `ableton_measure_mix` | Record N bars of Live's output and measure LUFS, true peak, crest, 9-band spectrum, and width against saved references and track groups (real time) |
+
+### Audition, Variations, Recipes & Taste
+
+| Tool | Description |
+|------|-------------|
+| `ableton_audition` | Play 2–8 labelled variants back to back on bar lines (clips, dB mix deltas, device on/off) with automatic restore and optional `commit` (real time) |
+| `ableton_compare_ab_variation` | Create one drum/bass/scene variation and audition A→B (or set `audition: false` for create-only / scene energy variation) |
+| `ableton_setup_drum_track` | Create a MIDI drum track, load a kit, and write a preset pattern in one recipe (requires browser patch) |
+| `ableton_taste` | Manage taste profile (`action`: `get` summary & next suggestions, `record_preference` for A/B choices, or `record_audition_choice`) |
+
+### Audio Analysis & Delivery
+
+| Tool | Description |
+|------|-------------|
+| `ableton_analyze_audio` | Analyze a local `.wav`/`.aif` (`path`) or `http(s)`/YouTube `url`: BPM/key/tuning/chords, sections, texture, mix profile, optional `deep: true` grid/harmony/drum_grid, `save_reference_as`, and `references` comparison |
+| `ableton_reference_profiles` | List saved reference mix profiles (name, source, LUFS, crest, 9 bands) |
+| `ableton_finalize_audio` | Turn a recording (`.wav`/`.aif`) into a delivery WAV (trim tail, DC removal, fade-out, sample rate/bit depth, true-peak gain ceiling) with quality checks; works without Live |
+
+### Raw OSC
+
+| Tool | Description |
+|------|-------------|
+| `ableton_osc_send` | Send or query any raw AbletonOSC message |
+
+## MCP Resources (Read-Only)
+
+Clients that support MCP Resources can also read live session state and local stores directly via `resources/list` and `resources/read`. All of this information remains available through the tools above for tool-only MCP clients.
+
+| URI | Description |
+|-----|-------------|
+| `ableton://session/snapshot` | Full live session snapshot (tempo, playback, scenes, tracks, devices, occupied clip slots, return tracks) |
+| `ableton://profiles/taste` | Current taste profile summary, recent audition choices, and next suggested comparison |
+| `ableton://profiles/references` | Saved reference mix profiles (numbers only) |
+| `ableton://presets/intents` | Saved device parameter intents |
+| `ableton://presets/slices` | Saved Simpler slice-map presets |
 
 ## Example Usage
 
@@ -688,7 +712,7 @@ This does **not** call the Splice cloud API or download new sounds. It uses samp
 1. Sync/download sounds in the Splice app
 2. Optional: set `ABLETON_OSC_SPLICE_PATH` if auto-detect misses your folder
 3. Run `ableton-osc-mcp install-patch` (or copy `remote-script/abletonosc/*.py` into AbletonOSC) and restart Live
-4. Use `ableton_search_splice_samples` → `ableton_load_splice_sample` on an **audio** track empty slot
+4. Use `ableton_splice_search` → `ableton_splice_load` on an **audio** track empty slot
 
 Loading into a clip slot needs **Ableton Live 12.0.5+** (`ClipSlot.create_audio_clip`).
 
