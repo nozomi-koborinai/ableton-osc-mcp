@@ -140,7 +140,7 @@ func (c *Client) AppendNamedTrack(ctx context.Context, kind TrackKind, name stri
 		}
 	}
 	if count <= tracksBefore {
-		return 0, errors.New("Live did not add a track")
+		return 0, errors.New("ableton live did not add a track")
 	}
 
 	track := count - 1
