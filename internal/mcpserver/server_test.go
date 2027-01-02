@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -415,5 +416,75 @@ func TestResourcesListReadAndCallScope(t *testing.T) {
 	}
 	if !ranInsideScope || !scopeClosed {
 		t.Errorf("call scope not honored on resource read: ranInsideScope=%v scopeClosed=%v", ranInsideScope, scopeClosed)
+	}
+}
+
+func TestServerValidatesInputAgainstSchema(t *testing.T) {
+	type input struct {
+		Action string `json:"action" schema:"enum=fire,enum=delete"`
+		Index  int    `json:"index" schema:"minimum=0"`
+		Count  *int   `json:"count,omitempty" schema:"maximum=8"`
+	}
+	calls := 0
+	tl := MustNewTool(Spec[input, probeOutput]{
+		Name:        "probe_validate",
+		Description: "counts calls that reach the handler",
+		Annotations: ReadOnly(),
+		Handler: func(context.Context, input) (probeOutput, error) {
+			calls++
+			return probeOutput{Label: "ok"}, nil
+		},
+	})
+	s := New("test", "0.0.1", []Tool{tl})
+	initServer(t, s)
+
+	for _, tc := range []struct {
+		name    string
+		args    string
+		wantErr string
+	}{
+		{"valid", `{"action":"fire","index":0,"count":8}`, ""},
+		{"null optional", `{"action":"delete","index":2,"count":null}`, ""},
+		{"misspelled argument", `{"action":"delete","idx":3}`, "idx"},
+		{"unknown extra argument", `{"action":"delete","index":1,"force":true}`, "force"},
+		{"missing required", `{"action":"delete"}`, "index"},
+		{"unknown enum value", `{"action":"explode","index":1}`, "/action"},
+		{"below minimum", `{"action":"fire","index":-1}`, "/index"},
+		{"above maximum", `{"action":"fire","index":1,"count":9}`, "/count"},
+		{"wrong type", `{"action":"fire","index":"1"}`, "/index"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := calls
+			body := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call",` +
+				`"params":{"name":"probe_validate","arguments":` + tc.args + `}}`)
+			raw, err := json.Marshal(s.HandleMessage(context.Background(), body))
+			if err != nil {
+				t.Fatalf("marshal response: %v", err)
+			}
+			var env struct {
+				Result struct {
+					IsError bool `json:"isError"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(raw, &env); err != nil || len(env.Result.Content) == 0 {
+				t.Fatalf("unexpected response %s (%v)", raw, err)
+			}
+			text := env.Result.Content[0].Text
+			if tc.wantErr == "" {
+				if env.Result.IsError || calls != before+1 {
+					t.Errorf("valid call was rejected: %s", text)
+				}
+				return
+			}
+			if !env.Result.IsError || !strings.Contains(text, tc.wantErr) {
+				t.Errorf("result = %+v, want an error mentioning %q", env.Result, tc.wantErr)
+			}
+			if calls != before {
+				t.Error("invalid call reached the handler")
+			}
+		})
 	}
 }

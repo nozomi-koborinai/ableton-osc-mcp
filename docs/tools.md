@@ -7,6 +7,7 @@ Complete reference for the **42 MCP tools** and **5 read-only MCP Resources** ex
 ## Conventions
 
 - **MCP Annotations:** Every tool declares accurate annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
+- **Input Validation:** The server checks every call's arguments against the tool's input schema before running it. Unknown or missing arguments, wrong types, values outside an enum, and out-of-range values return a tool error (`input schema validation failed: ...`) and change nothing in Live. Enum values must match exactly, and an optional argument that should take its default is left out.
 - **Dry-Run Previews:** Destructive operations return a rich dry-run preview when called with `confirm: false` (the default) and execute only when `confirm: true`.
 - **Master Track Targeting:** Mixer, meter, device, parameter, and Browser path-load tools accept `track_index: -1` to target Live's Master track.
 - **Patch & Version Requirements:** Tools marked *requires patch* or *requires browser patch* need `ableton-osc-mcp install-patch` (see [`remote-script/README.md`](../remote-script/README.md)). Run `ableton_diagnose` to inspect live `capabilities[]` on your Ableton Live build (see [Supported Ableton Live versions](configuration.md#supported-ableton-live-versions)).

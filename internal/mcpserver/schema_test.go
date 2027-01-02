@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -91,18 +93,93 @@ func TestBuildInputSchemaEmptyStructHasPropertiesObject(t *testing.T) {
 	}
 }
 
-func TestBuildInputSchemaErrors(t *testing.T) {
-	type badConstraint struct {
-		X int `json:"x" schema:"minimum=notanumber"`
+func TestBuildInputSchemaEnumSpellings(t *testing.T) {
+	type input struct {
+		Repeated string  `json:"repeated" schema:"enum=fire,enum=stop,enum=delete"`
+		Piped    string  `json:"piped" schema:"enum=fire|stop|delete"`
+		Mixed    string  `json:"mixed" schema:"enum=fire|stop, enum=delete"`
+		Spaced   string  `json:"spaced" schema:"enum=Re-Pitch,enum=Complex Pro"`
+		Nullable *string `json:"nullable,omitempty" schema:"enum=fire,enum=stop"`
 	}
-	if _, err := BuildInputSchema[badConstraint](); err == nil {
-		t.Error("expected error for non-numeric minimum")
+	raw, err := BuildInputSchema[input]()
+	if err != nil {
+		t.Fatalf("BuildInputSchema: %v", err)
+	}
+	var got struct {
+		Properties map[string]struct {
+			Enum []any `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal schema: %v", err)
+	}
+	actions := []any{"fire", "stop", "delete"}
+	for name, want := range map[string][]any{
+		"repeated": actions,
+		"piped":    actions,
+		"mixed":    actions,
+		"spaced":   {"Re-Pitch", "Complex Pro"},
+		"nullable": {"fire", "stop", nil},
+	} {
+		if enum := got.Properties[name].Enum; !reflect.DeepEqual(enum, want) {
+			t.Errorf("%s enum = %v, want %v", name, enum, want)
+		}
+	}
+}
+
+func TestBuildInputSchemaErrors(t *testing.T) {
+	intT, strT, sliceT := reflect.TypeFor[int](), reflect.TypeFor[string](), reflect.TypeFor[[]string]()
+	tests := []struct {
+		name string
+		typ  reflect.Type
+		tag  string
+		want string
+	}{
+		{"non-numeric", intT, `schema:"minimum=notanumber"`, "invalid minimum"},
+		{"non-finite", intT, `schema:"maximum=Inf"`, "must be finite"},
+		{"unknown key", intT, `schema:"bogus=1"`, "unsupported constraint"},
+		{"missing equals", strT, `schema:"enum=a,b"`, "expected key=value"},
+		{"empty tag", intT, `schema:""`, "empty directive"},
+		{"empty directive", intT, `schema:"minimum=1,"`, "empty directive"},
+		{"empty value", strT, `schema:"enum="`, "needs a value"},
+		{"empty enum value", strT, `schema:"enum=a||b"`, "must not be empty"},
+		{"repeated enum value", strT, `schema:"enum=a,enum=a"`, "repeated"},
+		{"repeated constraint", intT, `schema:"minimum=1,minimum=2"`, "more than once"},
+		{"repeated alias", intT, `schema:"minimum=1,min=2"`, "more than once"},
+		{"bound on string", strT, `schema:"minimum=1"`, "field is string"},
+		{"enum on int", intT, `schema:"enum=1,enum=2"`, "field is integer"},
+		{"enum on slice", sliceT, `schema:"enum=a,enum=b"`, "field is array"},
+		{"items on int", intT, `schema:"maxItems=2"`, "field is integer"},
+		{"negative count", sliceT, `schema:"minItems=-1"`, "must not be negative"},
+		{"bad pattern", strT, `schema:"pattern=["`, "invalid pattern"},
+		{"inverted bounds", intT, `schema:"minimum=5,maximum=1"`, "allow no value"},
+		{"empty exclusive range", intT, `schema:"exclusiveMinimum=1,maximum=1"`, "allow no value"},
+		{"inverted items", sliceT, `schema:"minItems=3,maxItems=2"`, "exceeds maxItems"},
+		{"inverted length", strT, `schema:"minLength=3,maxLength=2"`, "exceeds maxLength"},
+		{"unknown tag key", strT, `jsonschema_extras:"enum=a"`, "unsupported struct tag key"},
+		{"repeated tag key", strT, `schema:"enum=a" schema:"enum=b"`, "is repeated"},
+		{"constraint in description", intT, `jsonschema:"Bar count,minimum=0"`, "put constraints in a schema tag"},
+		{"unsupported type", reflect.TypeFor[map[int]string](), ``, "generate input schema"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := reflect.StructOf([]reflect.StructField{{
+				Name: "X", Type: tc.typ, Tag: reflect.StructTag(`json:"x" ` + tc.tag),
+			}})
+			_, err := buildInputSchema(in)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
 	}
 
-	type unknownKey struct {
-		X int `json:"x" schema:"bogus=1"`
+	type ignored struct {
+		X int `json:"-" schema:"minimum=0"`
 	}
-	if _, err := BuildInputSchema[unknownKey](); err == nil {
-		t.Error("expected error for unsupported schema constraint")
+	if _, err := BuildInputSchema[ignored](); err == nil {
+		t.Error("expected error for a constraint on an ignored field")
+	}
+	if _, err := BuildInputSchema[string](); err == nil {
+		t.Error("expected error for a non-object input type")
 	}
 }

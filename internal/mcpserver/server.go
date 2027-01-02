@@ -53,6 +53,8 @@ func CallScopeMiddleware(open func() func()) server.ToolHandlerMiddleware {
 }
 
 // New builds a native mark3labs/mcp-go server exposing toolList.
+// Arguments of every tool call are validated against the tool's input schema;
+// a call that does not match gets a tool error and never reaches the handler.
 // Duplicate tool names are skipped with a warning.
 func New(name, version string, toolList []Tool, opts ...Option) *server.MCPServer {
 	var o options
@@ -67,6 +69,7 @@ func New(name, version string, toolList []Tool, opts ...Option) *server.MCPServe
 
 	serverOpts := []server.ServerOption{
 		server.WithToolCapabilities(false),
+		server.WithInputSchemaValidation(),
 	}
 	if len(o.resources) > 0 {
 		serverOpts = append(serverOpts, server.WithResourceCapabilities(false, false))
