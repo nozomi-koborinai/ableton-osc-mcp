@@ -1,7 +1,6 @@
 package audioanalyze
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"testing"
@@ -62,7 +61,10 @@ func BenchmarkStages(b *testing.B) {
 		name string
 		run  func()
 	}{
-		{"decode", func() { _, _, _ = loadAudio(bytes.NewReader(benchWAV)) }},
+		{"decode", func() {
+			src, _ := openBytesSource(benchWAV)
+			_, _ = src.decode(background, 0, src.frames, true)
+		}},
 		{"tempo", func() { estimateBPM(benchMono, 44100) }},
 		{"tuning", func() { estimateTuning(benchMono, 44100) }},
 		{"key", func() { estimateKey(benchMono, 44100, 0) }},
