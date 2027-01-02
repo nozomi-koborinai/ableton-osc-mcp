@@ -1,0 +1,98 @@
+package audioanalyze
+
+import (
+	"bytes"
+	"fmt"
+	"math"
+	"testing"
+)
+
+func BenchmarkAnalyze(b *testing.B) {
+	benchSong(b)
+	path := tempWAV(b, benchWAV)
+	for _, bc := range []struct {
+		name string
+		opts Options
+	}{
+		{"plain", Options{}},
+		{"deep", Options{Deep: true}},
+		{"deep-known-tempo", Options{Deep: true, ProjectTempo: 120}},
+		{"window", Options{StartSec: 10, EndSec: 14}},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := AnalyzeFile(path, bc.opts); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkFinalize(b *testing.B) {
+	benchSong(b)
+	path := tempWAV(b, benchDelivery)
+	opts := DefaultFinalizeOptions()
+	opts.Overwrite = true
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Finalize(path, opts); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkProbeDuration(b *testing.B) {
+	benchSong(b)
+	path := tempWAV(b, benchWAV)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ProbeDuration(path); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkStages(b *testing.B) {
+	benchSong(b)
+	stereo := [][]float64{benchL, benchR}
+	grid := BeatGrid{BPM: 120, DownbeatConfidence: 1, Bars: 15}
+	for _, bc := range []struct {
+		name string
+		run  func()
+	}{
+		{"decode", func() { _, _, _ = loadAudio(bytes.NewReader(benchWAV)) }},
+		{"tempo", func() { estimateBPM(benchMono, 44100) }},
+		{"tuning", func() { estimateTuning(benchMono, 44100) }},
+		{"key", func() { estimateKey(benchMono, 44100, 0) }},
+		{"mix", func() { measureMix(benchL, benchR, 44100, 2) }},
+		{"lufs", func() { integratedLUFS(stereo, 44100) }},
+		{"truepeak", func() { truePeakDBTP(stereo) }},
+		{"onsets", func() { onsetEnvelopes(benchMono, 44100) }},
+		{"grid", func() { buildBeatGrid(benchMono, 44100, beatGridOptions{BPM: 120}) }},
+		{"harmony", func() { estimateHarmony(benchMono, 44100, grid, 0, KeyResult{}, false) }},
+		{"resample", func() { _, _ = resampleRational(benchMono, 48000, 44100) }},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				bc.run()
+			}
+		})
+	}
+}
+
+func BenchmarkFFT(b *testing.B) {
+	for _, n := range []int{1024, 4096, 8192} {
+		in := testNoise(n)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				fftReal(in)
+			}
+			// The usual count for a real transform: half of 5 n log2 n.
+			b.ReportMetric(2.5*float64(n)*math.Log2(float64(n))/float64(b.Elapsed().Nanoseconds())*float64(b.N), "GFLOP/s")
+		})
+	}
+}

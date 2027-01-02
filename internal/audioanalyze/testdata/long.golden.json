@@ -1,0 +1,1265 @@
+{
+ "path": "",
+ "format": "wav",
+ "duration_sec": 70,
+ "sample_rate": 40000,
+ "channels": 1,
+ "peak_level": 0.6466064453125,
+ "rms_level": 0.11419312913825126,
+ "estimated_bpm": 93.8,
+ "bpm_confidence": 0.51,
+ "bpm_alternatives": [
+  {
+   "bpm": 93.8,
+   "confidence": 0.51,
+   "label": "primary"
+  }
+ ],
+ "onset_count": 178,
+ "onsets": [
+  {
+   "beat": 0,
+   "sec": 0,
+   "strength": 0.82
+  },
+  {
+   "beat": 0.19,
+   "sec": 0.12,
+   "strength": 0.58
+  },
+  {
+   "beat": 1.02,
+   "sec": 0.65,
+   "strength": 0.83
+  },
+  {
+   "beat": 1.7,
+   "sec": 1.09,
+   "strength": 0.53
+  },
+  {
+   "beat": 1.81,
+   "sec": 1.16,
+   "strength": 0.45
+  },
+  {
+   "beat": 2.02,
+   "sec": 1.29,
+   "strength": 0.49
+  },
+  {
+   "beat": 2.69,
+   "sec": 1.72,
+   "strength": 0.79
+  },
+  {
+   "beat": 2.85,
+   "sec": 1.82,
+   "strength": 0.44
+  },
+  {
+   "beat": 3.52,
+   "sec": 2.25,
+   "strength": 0.42
+  },
+  {
+   "beat": 3.71,
+   "sec": 2.37,
+   "strength": 0.69
+  },
+  {
+   "beat": 3.86,
+   "sec": 2.47,
+   "strength": 0.46
+  },
+  {
+   "beat": 4.38,
+   "sec": 2.8,
+   "strength": 0.81
+  },
+  {
+   "beat": 4.55,
+   "sec": 2.91,
+   "strength": 0.46
+  },
+  {
+   "beat": 4.69,
+   "sec": 3,
+   "strength": 0.5
+  },
+  {
+   "beat": 5.38,
+   "sec": 3.44,
+   "strength": 0.96
+  },
+  {
+   "beat": 5.93,
+   "sec": 3.79,
+   "strength": 0.49
+  },
+  {
+   "beat": 6.1,
+   "sec": 3.9,
+   "strength": 0.49
+  },
+  {
+   "beat": 6.24,
+   "sec": 3.99,
+   "strength": 0.43
+  },
+  {
+   "beat": 6.36,
+   "sec": 4.07,
+   "strength": 0.77
+  },
+  {
+   "beat": 7.05,
+   "sec": 4.51,
+   "strength": 0.88
+  },
+  {
+   "beat": 7.21,
+   "sec": 4.61,
+   "strength": 0.43
+  },
+  {
+   "beat": 7.36,
+   "sec": 4.71,
+   "strength": 0.49
+  },
+  {
+   "beat": 8.07,
+   "sec": 5.16,
+   "strength": 0.76
+  },
+  {
+   "beat": 8.71,
+   "sec": 5.57,
+   "strength": 0.58
+  },
+  {
+   "beat": 9.05,
+   "sec": 5.79,
+   "strength": 0.68
+  },
+  {
+   "beat": 9.72,
+   "sec": 6.22,
+   "strength": 0.88
+  },
+  {
+   "beat": 9.91,
+   "sec": 6.34,
+   "strength": 0.47
+  },
+  {
+   "beat": 10.05,
+   "sec": 6.43,
+   "strength": 0.53
+  },
+  {
+   "beat": 21.45,
+   "sec": 13.72,
+   "strength": 0.96
+  },
+  {
+   "beat": 22.45,
+   "sec": 14.36,
+   "strength": 0.86
+  },
+  {
+   "beat": 23.11,
+   "sec": 14.78,
+   "strength": 0.58
+  },
+  {
+   "beat": 23.28,
+   "sec": 14.89,
+   "strength": 0.46
+  },
+  {
+   "beat": 23.45,
+   "sec": 15,
+   "strength": 0.52
+  },
+  {
+   "beat": 24.15,
+   "sec": 15.45,
+   "strength": 0.74
+  },
+  {
+   "beat": 24.33,
+   "sec": 15.56,
+   "strength": 0.5
+  },
+  {
+   "beat": 25.14,
+   "sec": 16.08,
+   "strength": 0.71
+  },
+  {
+   "beat": 25.81,
+   "sec": 16.51,
+   "strength": 0.79
+  },
+  {
+   "beat": 25.97,
+   "sec": 16.61,
+   "strength": 0.44
+  },
+  {
+   "beat": 26.83,
+   "sec": 17.16,
+   "strength": 0.8
+  },
+  {
+   "beat": 26.97,
+   "sec": 17.25,
+   "strength": 0.55
+  },
+  {
+   "beat": 27.3,
+   "sec": 17.46,
+   "strength": 0.49
+  },
+  {
+   "beat": 27.44,
+   "sec": 17.55,
+   "strength": 0.48
+  },
+  {
+   "beat": 27.61,
+   "sec": 17.66,
+   "strength": 0.47
+  },
+  {
+   "beat": 27.8,
+   "sec": 17.78,
+   "strength": 0.65
+  },
+  {
+   "beat": 28.47,
+   "sec": 18.21,
+   "strength": 0.8
+  },
+  {
+   "beat": 28.66,
+   "sec": 18.33,
+   "strength": 0.46
+  },
+  {
+   "beat": 28.81,
+   "sec": 18.43,
+   "strength": 0.49
+  },
+  {
+   "beat": 29.47,
+   "sec": 18.85,
+   "strength": 0.66
+  },
+  {
+   "beat": 29.59,
+   "sec": 18.93,
+   "strength": 0.77
+  },
+  {
+   "beat": 30.02,
+   "sec": 19.2,
+   "strength": 0.48
+  },
+  {
+   "beat": 30.14,
+   "sec": 19.28,
+   "strength": 0.52
+  },
+  {
+   "beat": 30.47,
+   "sec": 19.49,
+   "strength": 0.67
+  },
+  {
+   "beat": 31.16,
+   "sec": 19.93,
+   "strength": 0.82
+  },
+  {
+   "beat": 31.28,
+   "sec": 20.01,
+   "strength": 0.56
+  },
+  {
+   "beat": 31.5,
+   "sec": 20.15,
+   "strength": 0.5
+  },
+  {
+   "beat": 32.17,
+   "sec": 20.58,
+   "strength": 0.92
+  },
+  {
+   "beat": 33.17,
+   "sec": 21.22,
+   "strength": 0.83
+  },
+  {
+   "beat": 33.86,
+   "sec": 21.66,
+   "strength": 0.56
+  },
+  {
+   "beat": 34.17,
+   "sec": 21.86,
+   "strength": 0.49
+  },
+  {
+   "beat": 34.83,
+   "sec": 22.28,
+   "strength": 0.72
+  },
+  {
+   "beat": 35,
+   "sec": 22.39,
+   "strength": 0.45
+  },
+  {
+   "beat": 35.86,
+   "sec": 22.94,
+   "strength": 0.7
+  },
+  {
+   "beat": 36,
+   "sec": 23.03,
+   "strength": 0.45
+  },
+  {
+   "beat": 36.54,
+   "sec": 23.37,
+   "strength": 0.88
+  },
+  {
+   "beat": 36.86,
+   "sec": 23.58,
+   "strength": 0.5
+  },
+  {
+   "beat": 37.54,
+   "sec": 24.01,
+   "strength": 0.87
+  },
+  {
+   "beat": 37.68,
+   "sec": 24.1,
+   "strength": 0.46
+  },
+  {
+   "beat": 38.11,
+   "sec": 24.38,
+   "strength": 0.49
+  },
+  {
+   "beat": 38.3,
+   "sec": 24.5,
+   "strength": 0.47
+  },
+  {
+   "beat": 38.44,
+   "sec": 24.59,
+   "strength": 0.44
+  },
+  {
+   "beat": 38.6,
+   "sec": 24.69,
+   "strength": 0.54
+  },
+  {
+   "beat": 39.21,
+   "sec": 25.08,
+   "strength": 0.82
+  },
+  {
+   "beat": 39.4,
+   "sec": 25.2,
+   "strength": 0.46
+  },
+  {
+   "beat": 39.54,
+   "sec": 25.29,
+   "strength": 0.49
+  },
+  {
+   "beat": 40.21,
+   "sec": 25.72,
+   "strength": 0.77
+  },
+  {
+   "beat": 40.87,
+   "sec": 26.14,
+   "strength": 0.59
+  },
+  {
+   "beat": 41.02,
+   "sec": 26.24,
+   "strength": 0.43
+  },
+  {
+   "beat": 41.21,
+   "sec": 26.36,
+   "strength": 0.67
+  },
+  {
+   "beat": 41.88,
+   "sec": 26.79,
+   "strength": 0.89
+  },
+  {
+   "beat": 42.07,
+   "sec": 26.91,
+   "strength": 0.45
+  },
+  {
+   "beat": 42.21,
+   "sec": 27,
+   "strength": 0.52
+  },
+  {
+   "beat": 53.61,
+   "sec": 34.29,
+   "strength": 0.95
+  },
+  {
+   "beat": 54.61,
+   "sec": 34.93,
+   "strength": 0.72
+  },
+  {
+   "beat": 55.26,
+   "sec": 35.35,
+   "strength": 0.58
+  },
+  {
+   "beat": 55.39,
+   "sec": 35.43,
+   "strength": 0.49
+  },
+  {
+   "beat": 55.61,
+   "sec": 35.57,
+   "strength": 0.55
+  },
+  {
+   "beat": 56.3,
+   "sec": 36.01,
+   "strength": 0.69
+  },
+  {
+   "beat": 56.47,
+   "sec": 36.12,
+   "strength": 0.49
+  },
+  {
+   "beat": 57.3,
+   "sec": 36.65,
+   "strength": 0.72
+  },
+  {
+   "beat": 57.97,
+   "sec": 37.08,
+   "strength": 0.84
+  },
+  {
+   "beat": 58.09,
+   "sec": 37.16,
+   "strength": 0.5
+  },
+  {
+   "beat": 58.3,
+   "sec": 37.29,
+   "strength": 0.54
+  },
+  {
+   "beat": 58.98,
+   "sec": 37.73,
+   "strength": 0.95
+  },
+  {
+   "beat": 59.13,
+   "sec": 37.82,
+   "strength": 0.55
+  },
+  {
+   "beat": 59.63,
+   "sec": 38.14,
+   "strength": 0.63
+  },
+  {
+   "beat": 59.77,
+   "sec": 38.23,
+   "strength": 0.45
+  },
+  {
+   "beat": 59.95,
+   "sec": 38.35,
+   "strength": 0.63
+  },
+  {
+   "beat": 60.66,
+   "sec": 38.8,
+   "strength": 0.82
+  },
+  {
+   "beat": 60.81,
+   "sec": 38.9,
+   "strength": 0.44
+  },
+  {
+   "beat": 60.97,
+   "sec": 39,
+   "strength": 0.53
+  },
+  {
+   "beat": 61.67,
+   "sec": 39.45,
+   "strength": 0.72
+  },
+  {
+   "beat": 62.49,
+   "sec": 39.97,
+   "strength": 0.43
+  },
+  {
+   "beat": 62.63,
+   "sec": 40.06,
+   "strength": 0.66
+  },
+  {
+   "beat": 63.33,
+   "sec": 40.51,
+   "strength": 0.84
+  },
+  {
+   "beat": 63.49,
+   "sec": 40.61,
+   "strength": 0.44
+  },
+  {
+   "beat": 63.66,
+   "sec": 40.72,
+   "strength": 0.51
+  },
+  {
+   "beat": 64.33,
+   "sec": 41.15,
+   "strength": 0.93
+  },
+  {
+   "beat": 65.33,
+   "sec": 41.79,
+   "strength": 0.84
+  },
+  {
+   "beat": 65.99,
+   "sec": 42.21,
+   "strength": 0.58
+  },
+  {
+   "beat": 66.11,
+   "sec": 42.29,
+   "strength": 0.5
+  },
+  {
+   "beat": 66.33,
+   "sec": 42.43,
+   "strength": 0.49
+  },
+  {
+   "beat": 66.99,
+   "sec": 42.85,
+   "strength": 0.63
+  },
+  {
+   "beat": 67.16,
+   "sec": 42.96,
+   "strength": 0.43
+  },
+  {
+   "beat": 68.02,
+   "sec": 43.51,
+   "strength": 0.67
+  },
+  {
+   "beat": 68.69,
+   "sec": 43.94,
+   "strength": 0.89
+  },
+  {
+   "beat": 68.85,
+   "sec": 44.04,
+   "strength": 0.44
+  },
+  {
+   "beat": 69.69,
+   "sec": 44.58,
+   "strength": 0.81
+  },
+  {
+   "beat": 69.82,
+   "sec": 44.66,
+   "strength": 0.45
+  },
+  {
+   "beat": 70.13,
+   "sec": 44.86,
+   "strength": 0.5
+  },
+  {
+   "beat": 70.32,
+   "sec": 44.98,
+   "strength": 0.48
+  },
+  {
+   "beat": 70.46,
+   "sec": 45.07,
+   "strength": 0.47
+  },
+  {
+   "beat": 70.63,
+   "sec": 45.18,
+   "strength": 0.43
+  },
+  {
+   "beat": 70.77,
+   "sec": 45.27,
+   "strength": 0.59
+  },
+  {
+   "beat": 71.35,
+   "sec": 45.64,
+   "strength": 0.79
+  },
+  {
+   "beat": 71.54,
+   "sec": 45.76,
+   "strength": 0.46
+  },
+  {
+   "beat": 71.69,
+   "sec": 45.86,
+   "strength": 0.5
+  },
+  {
+   "beat": 72.35,
+   "sec": 46.28,
+   "strength": 0.7
+  },
+  {
+   "beat": 72.48,
+   "sec": 46.36,
+   "strength": 0.76
+  },
+  {
+   "beat": 72.96,
+   "sec": 46.67,
+   "strength": 0.48
+  },
+  {
+   "beat": 73.12,
+   "sec": 46.77,
+   "strength": 0.46
+  },
+  {
+   "beat": 73.35,
+   "sec": 46.92,
+   "strength": 0.67
+  },
+  {
+   "beat": 74.04,
+   "sec": 47.36,
+   "strength": 0.78
+  },
+  {
+   "beat": 74.23,
+   "sec": 47.48,
+   "strength": 0.47
+  },
+  {
+   "beat": 74.35,
+   "sec": 47.56,
+   "strength": 0.47
+  },
+  {
+   "beat": 85.76,
+   "sec": 54.86,
+   "strength": 0.87
+  },
+  {
+   "beat": 86.77,
+   "sec": 55.5,
+   "strength": 0.85
+  },
+  {
+   "beat": 86.95,
+   "sec": 55.62,
+   "strength": 0.43
+  },
+  {
+   "beat": 87.42,
+   "sec": 55.92,
+   "strength": 0.57
+  },
+  {
+   "beat": 87.55,
+   "sec": 56,
+   "strength": 0.51
+  },
+  {
+   "beat": 87.77,
+   "sec": 56.14,
+   "strength": 0.53
+  },
+  {
+   "beat": 88.45,
+   "sec": 56.58,
+   "strength": 0.7
+  },
+  {
+   "beat": 88.63,
+   "sec": 56.69,
+   "strength": 0.5
+  },
+  {
+   "beat": 89.36,
+   "sec": 57.16,
+   "strength": 0.42
+  },
+  {
+   "beat": 89.5,
+   "sec": 57.25,
+   "strength": 0.66
+  },
+  {
+   "beat": 90.14,
+   "sec": 57.66,
+   "strength": 0.84
+  },
+  {
+   "beat": 90.45,
+   "sec": 57.86,
+   "strength": 0.53
+  },
+  {
+   "beat": 91.14,
+   "sec": 58.3,
+   "strength": 1
+  },
+  {
+   "beat": 91.28,
+   "sec": 58.39,
+   "strength": 0.56
+  },
+  {
+   "beat": 91.64,
+   "sec": 58.62,
+   "strength": 0.5
+  },
+  {
+   "beat": 91.78,
+   "sec": 58.71,
+   "strength": 0.61
+  },
+  {
+   "beat": 91.97,
+   "sec": 58.83,
+   "strength": 0.45
+  },
+  {
+   "beat": 92.14,
+   "sec": 58.94,
+   "strength": 0.74
+  },
+  {
+   "beat": 92.82,
+   "sec": 59.37,
+   "strength": 0.83
+  },
+  {
+   "beat": 92.99,
+   "sec": 59.48,
+   "strength": 0.49
+  },
+  {
+   "beat": 93.13,
+   "sec": 59.57,
+   "strength": 0.5
+  },
+  {
+   "beat": 93.83,
+   "sec": 60.02,
+   "strength": 0.76
+  },
+  {
+   "beat": 94.43,
+   "sec": 60.4,
+   "strength": 0.48
+  },
+  {
+   "beat": 94.6,
+   "sec": 60.51,
+   "strength": 0.44
+  },
+  {
+   "beat": 94.82,
+   "sec": 60.65,
+   "strength": 0.67
+  },
+  {
+   "beat": 95.49,
+   "sec": 61.08,
+   "strength": 0.92
+  },
+  {
+   "beat": 95.64,
+   "sec": 61.18,
+   "strength": 0.43
+  },
+  {
+   "beat": 95.82,
+   "sec": 61.29,
+   "strength": 0.53
+  },
+  {
+   "beat": 96.49,
+   "sec": 61.72,
+   "strength": 0.96
+  },
+  {
+   "beat": 97.49,
+   "sec": 62.36,
+   "strength": 0.86
+  },
+  {
+   "beat": 98.15,
+   "sec": 62.78,
+   "strength": 0.58
+  },
+  {
+   "beat": 98.32,
+   "sec": 62.89,
+   "strength": 0.46
+  },
+  {
+   "beat": 98.49,
+   "sec": 63,
+   "strength": 0.52
+  },
+  {
+   "beat": 99.19,
+   "sec": 63.45,
+   "strength": 0.74
+  },
+  {
+   "beat": 99.37,
+   "sec": 63.56,
+   "strength": 0.5
+  },
+  {
+   "beat": 100.18,
+   "sec": 64.08,
+   "strength": 0.72
+  },
+  {
+   "beat": 100.85,
+   "sec": 64.51,
+   "strength": 0.79
+  },
+  {
+   "beat": 101.01,
+   "sec": 64.61,
+   "strength": 0.44
+  },
+  {
+   "beat": 101.87,
+   "sec": 65.16,
+   "strength": 0.8
+  },
+  {
+   "beat": 102.01,
+   "sec": 65.25,
+   "strength": 0.55
+  },
+  {
+   "beat": 102.34,
+   "sec": 65.46,
+   "strength": 0.49
+  },
+  {
+   "beat": 102.48,
+   "sec": 65.55,
+   "strength": 0.48
+  },
+  {
+   "beat": 102.65,
+   "sec": 65.66,
+   "strength": 0.47
+  },
+  {
+   "beat": 102.84,
+   "sec": 65.78,
+   "strength": 0.65
+  }
+ ],
+ "rhythm_density": 6.51,
+ "rms_per_beat": [
+  0.157,
+  0.131,
+  0.13,
+  0.147,
+  0.133,
+  0.147,
+  0.129,
+  0.125,
+  0.159,
+  0.13,
+  0.09,
+  0.018,
+  0.015,
+  0.017,
+  0.017,
+  0.014,
+  0.019,
+  0.016,
+  0.016,
+  0.018,
+  0.015,
+  0.129,
+  0.132,
+  0.12,
+  0.149,
+  0.145,
+  0.134,
+  0.149,
+  0.129,
+  0.144,
+  0.129,
+  0.125,
+  0.153,
+  0.13,
+  0.124,
+  0.152,
+  0.136,
+  0.142,
+  0.136,
+  0.126,
+  0.155,
+  0.129,
+  0.105,
+  0.019,
+  0.015,
+  0.017,
+  0.017,
+  0.015,
+  0.018,
+  0.016,
+  0.014,
+  0.019,
+  0.015,
+  0.115,
+  0.139,
+  0.122,
+  0.144,
+  0.139,
+  0.13,
+  0.157,
+  0.132,
+  0.139,
+  0.136,
+  0.126,
+  0.147,
+  0.127,
+  0.118,
+  0.152,
+  0.146,
+  0.139,
+  0.143,
+  0.127,
+  0.147,
+  0.125,
+  0.124,
+  0.024,
+  0.016,
+  0.016,
+  0.018,
+  0.015,
+  0.018,
+  0.017,
+  0.014,
+  0.019,
+  0.016,
+  0.097,
+  0.146,
+  0.123,
+  0.136,
+  0.137,
+  0.132,
+  0.156,
+  0.136,
+  0.134,
+  0.146,
+  0.126,
+  0.141,
+  0.134,
+  0.121,
+  0.147,
+  0.145,
+  0.133,
+  0.151
+ ],
+ "band_balance": {
+  "low": 0.82,
+  "mid": 0.14,
+  "high": 0.04
+ },
+ "suggested_warp_mode": "complex",
+ "key": "G",
+ "scale": "minor",
+ "key_confidence": 0.14,
+ "key_alternatives": [
+  {
+   "tonic": "G",
+   "scale": "minor",
+   "confidence": 0.14,
+   "label": "primary"
+  },
+  {
+   "tonic": "G",
+   "scale": "major",
+   "confidence": 0.74,
+   "label": "alternative"
+  }
+ ],
+ "tuning": {
+  "cents": 0.06,
+  "confidence": 0.95,
+  "a4_hz": 440.01
+ },
+ "chord_progression": [
+  {
+   "start_sec": 0,
+   "duration_sec": 11.55,
+   "chord": "N.C.",
+   "confidence": 0.27
+  },
+  {
+   "start_sec": 11.52,
+   "duration_sec": 1.54,
+   "chord": "G",
+   "confidence": 0.48
+  },
+  {
+   "start_sec": 13.06,
+   "duration_sec": 19.25,
+   "chord": "N.C.",
+   "confidence": 0.28
+  },
+  {
+   "start_sec": 32.26,
+   "duration_sec": 1.54,
+   "chord": "G",
+   "confidence": 0.46
+  },
+  {
+   "start_sec": 33.79,
+   "duration_sec": 4.62,
+   "chord": "N.C.",
+   "confidence": 0.19
+  },
+  {
+   "start_sec": 38.4,
+   "duration_sec": 0.77,
+   "chord": "A#m",
+   "confidence": 0.41
+  },
+  {
+   "start_sec": 39.17,
+   "duration_sec": 6.16,
+   "chord": "N.C.",
+   "confidence": 0.24
+  },
+  {
+   "start_sec": 45.31,
+   "duration_sec": 0.77,
+   "chord": "A#m",
+   "confidence": 0.4
+  },
+  {
+   "start_sec": 46.08,
+   "duration_sec": 6.93,
+   "chord": "N.C.",
+   "confidence": 0.29
+  },
+  {
+   "start_sec": 52.99,
+   "duration_sec": 1.54,
+   "chord": "G",
+   "confidence": 0.41
+  },
+  {
+   "start_sec": 54.53,
+   "duration_sec": 4.62,
+   "chord": "N.C.",
+   "confidence": 0.11
+  },
+  {
+   "start_sec": 59.14,
+   "duration_sec": 0.77,
+   "chord": "A#m",
+   "confidence": 0.37
+  },
+  {
+   "start_sec": 59.9,
+   "duration_sec": 6.16,
+   "chord": "N.C.",
+   "confidence": 0.18
+  }
+ ],
+ "chord_summary": "G | G | A#m | A#m | G | A#m",
+ "sections": [
+  {
+   "start_sec": 0,
+   "duration_sec": 13.31,
+   "energy": 0.52,
+   "label": "medium"
+  },
+  {
+   "start_sec": 13.31,
+   "duration_sec": 14.34,
+   "energy": 0.85,
+   "label": "high"
+  },
+  {
+   "start_sec": 27.65,
+   "duration_sec": 20.48,
+   "energy": 0.63,
+   "label": "medium"
+  },
+  {
+   "start_sec": 48.13,
+   "duration_sec": 20.48,
+   "energy": 0.63,
+   "label": "medium"
+  },
+  {
+   "start_sec": 68.61,
+   "duration_sec": 2.05,
+   "energy": 0.09,
+   "label": "low"
+  }
+ ],
+ "match_axes": [
+  {
+   "name": "drum_density",
+   "score": 0.46,
+   "hint": "medium density — pocket and placement matter more than busyness"
+  },
+  {
+   "name": "low_end_role",
+   "score": 1,
+   "hint": "low-end forward — duck competing bass; watch kick/sub masking"
+  },
+  {
+   "name": "space_amount",
+   "score": 0,
+   "hint": "dry / upfront — short amps and tight FX"
+  }
+ ],
+ "brightness_hz": 4692.5,
+ "crest_factor_db": 15.06,
+ "stereo_width": 0,
+ "mix_profile": {
+  "lufs_integrated": -19.46,
+  "true_peak_dbtp": -3.69,
+  "sample_peak_dbfs": -3.79,
+  "crest_db": 15.06,
+  "bands": [
+   {
+    "label": "\u003c60",
+    "lo_hz": 20,
+    "hi_hz": 60,
+    "db": -4.83
+   },
+   {
+    "label": "60-120",
+    "lo_hz": 60,
+    "hi_hz": 120,
+    "db": -4.19
+   },
+   {
+    "label": "120-250",
+    "lo_hz": 120,
+    "hi_hz": 250,
+    "db": -7.92
+   },
+   {
+    "label": "250-500",
+    "lo_hz": 250,
+    "hi_hz": 500,
+    "db": -10.56
+   },
+   {
+    "label": "500-1k",
+    "lo_hz": 500,
+    "hi_hz": 1000,
+    "db": -17.59
+   },
+   {
+    "label": "1-2k",
+    "lo_hz": 1000,
+    "hi_hz": 2000,
+    "db": -32.23
+   },
+   {
+    "label": "2-4k",
+    "lo_hz": 2000,
+    "hi_hz": 4000,
+    "db": -37.32
+   },
+   {
+    "label": "4-8k",
+    "lo_hz": 4000,
+    "hi_hz": 8000,
+    "db": -26.48
+   },
+   {
+    "label": "8-16k",
+    "lo_hz": 8000,
+    "hi_hz": 16000,
+    "db": -16.81
+   }
+  ],
+  "width": [
+   {
+    "label": "250-1k",
+    "lo_hz": 250,
+    "hi_hz": 1000,
+    "lr_correlation": 1,
+    "side_minus_mid_db": -120
+   },
+   {
+    "label": "1-4k",
+    "lo_hz": 1000,
+    "hi_hz": 4000,
+    "lr_correlation": 1,
+    "side_minus_mid_db": -120
+   },
+   {
+    "label": "4-16k",
+    "lo_hz": 4000,
+    "hi_hz": 16000,
+    "lr_correlation": 1,
+    "side_minus_mid_db": -120
+   }
+  ],
+  "analyzed_sec": 70
+ },
+ "note": ""
+}

@@ -1,0 +1,941 @@
+{
+ "path": "",
+ "format": "wav",
+ "duration_sec": 18.4,
+ "sample_rate": 44100,
+ "channels": 2,
+ "peak_level": 0.62982177734375,
+ "rms_level": 0.09940266101640238,
+ "estimated_bpm": 129.2,
+ "bpm_confidence": 0.42,
+ "bpm_alternatives": [
+  {
+   "bpm": 129.2,
+   "confidence": 0.42,
+   "label": "primary"
+  }
+ ],
+ "onset_count": 40,
+ "onsets": [
+  {
+   "beat": 0,
+   "sec": 0,
+   "strength": 0.43
+  },
+  {
+   "beat": 0.99,
+   "sec": 0.46,
+   "strength": 0.81
+  },
+  {
+   "beat": 2.2,
+   "sec": 1.02,
+   "strength": 0.48
+  },
+  {
+   "beat": 2.37,
+   "sec": 1.1,
+   "strength": 0.44
+  },
+  {
+   "beat": 2.67,
+   "sec": 1.24,
+   "strength": 0.41
+  },
+  {
+   "beat": 2.84,
+   "sec": 1.32,
+   "strength": 0.39
+  },
+  {
+   "beat": 3.51,
+   "sec": 1.63,
+   "strength": 0.76
+  },
+  {
+   "beat": 3.79,
+   "sec": 1.76,
+   "strength": 0.41
+  },
+  {
+   "beat": 5,
+   "sec": 2.32,
+   "strength": 0.77
+  },
+  {
+   "beat": 6.01,
+   "sec": 2.79,
+   "strength": 0.61
+  },
+  {
+   "beat": 6.42,
+   "sec": 2.98,
+   "strength": 0.45
+  },
+  {
+   "beat": 6.68,
+   "sec": 3.1,
+   "strength": 0.53
+  },
+  {
+   "beat": 6.85,
+   "sec": 3.18,
+   "strength": 0.38
+  },
+  {
+   "beat": 7.56,
+   "sec": 3.51,
+   "strength": 0.8
+  },
+  {
+   "beat": 7.88,
+   "sec": 3.66,
+   "strength": 0.44
+  },
+  {
+   "beat": 25.19,
+   "sec": 11.7,
+   "strength": 0.79
+  },
+  {
+   "beat": 25.43,
+   "sec": 11.81,
+   "strength": 0.49
+  },
+  {
+   "beat": 26.66,
+   "sec": 12.38,
+   "strength": 0.4
+  },
+  {
+   "beat": 27,
+   "sec": 12.54,
+   "strength": 0.41
+  },
+  {
+   "beat": 27.2,
+   "sec": 12.63,
+   "strength": 0.38
+  },
+  {
+   "beat": 27.76,
+   "sec": 12.89,
+   "strength": 0.97
+  },
+  {
+   "beat": 29.22,
+   "sec": 13.57,
+   "strength": 0.75
+  },
+  {
+   "beat": 30.41,
+   "sec": 14.12,
+   "strength": 0.48
+  },
+  {
+   "beat": 30.69,
+   "sec": 14.25,
+   "strength": 0.41
+  },
+  {
+   "beat": 30.88,
+   "sec": 14.34,
+   "strength": 0.56
+  },
+  {
+   "beat": 31.2,
+   "sec": 14.49,
+   "strength": 0.37
+  },
+  {
+   "beat": 31.78,
+   "sec": 14.76,
+   "strength": 1
+  },
+  {
+   "beat": 31.98,
+   "sec": 14.85,
+   "strength": 0.49
+  },
+  {
+   "beat": 33.29,
+   "sec": 15.46,
+   "strength": 0.81
+  },
+  {
+   "beat": 34.5,
+   "sec": 16.02,
+   "strength": 0.48
+  },
+  {
+   "beat": 34.67,
+   "sec": 16.1,
+   "strength": 0.44
+  },
+  {
+   "beat": 34.97,
+   "sec": 16.24,
+   "strength": 0.41
+  },
+  {
+   "beat": 35.14,
+   "sec": 16.32,
+   "strength": 0.39
+  },
+  {
+   "beat": 35.81,
+   "sec": 16.63,
+   "strength": 0.76
+  },
+  {
+   "beat": 36.09,
+   "sec": 16.76,
+   "strength": 0.4
+  },
+  {
+   "beat": 37.3,
+   "sec": 17.32,
+   "strength": 0.78
+  },
+  {
+   "beat": 38.31,
+   "sec": 17.79,
+   "strength": 0.61
+  },
+  {
+   "beat": 38.72,
+   "sec": 17.98,
+   "strength": 0.45
+  },
+  {
+   "beat": 38.98,
+   "sec": 18.1,
+   "strength": 0.53
+  },
+  {
+   "beat": 39.15,
+   "sec": 18.18,
+   "strength": 0.37
+  }
+ ],
+ "rhythm_density": 4.04,
+ "rms_per_beat": [
+  0.102,
+  0.158,
+  0.127,
+  0.11,
+  0.095,
+  0.166,
+  0.13,
+  0.131,
+  0.097,
+  0.022,
+  0.01,
+  0.01,
+  0.011,
+  0.018,
+  0.012,
+  0.008,
+  0.009,
+  0.018,
+  0.013,
+  0.008,
+  0.008,
+  0.018,
+  0.013,
+  0.009,
+  0.008,
+  0.141,
+  0.138,
+  0.128,
+  0.107,
+  0.155,
+  0.136,
+  0.108,
+  0.107,
+  0.151,
+  0.138,
+  0.108,
+  0.104,
+  0.155,
+  0.139
+ ],
+ "band_balance": {
+  "low": 0.91,
+  "mid": 0.05,
+  "high": 0.04
+ },
+ "suggested_warp_mode": "complex",
+ "key": "A",
+ "scale": "minor",
+ "key_confidence": 0.37,
+ "key_alternatives": [
+  {
+   "tonic": "A",
+   "scale": "minor",
+   "confidence": 0.37,
+   "label": "primary"
+  },
+  {
+   "tonic": "F",
+   "scale": "major",
+   "confidence": 0.53,
+   "label": "alternative"
+  }
+ ],
+ "tuning": {
+  "cents": -17.67,
+  "confidence": 0.9,
+  "a4_hz": 435.53
+ },
+ "grid": {
+  "bpm": 128,
+  "beat_offset_sec": 0.447,
+  "downbeat_sec": 0.447,
+  "downbeat_confidence": 0.89,
+  "bars": 9
+ },
+ "harmony": {
+  "chords": [
+   {
+    "bar": 1,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 0.45,
+    "chord": "Dsus4",
+    "root": "D",
+    "quality": "sus4",
+    "bass": "D",
+    "degree": "♭VI",
+    "confidence": 0.53
+   },
+   {
+    "bar": 1,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 1.38,
+    "chord": "F#m/A",
+    "root": "F#",
+    "quality": "m",
+    "bass": "A",
+    "degree": "i",
+    "confidence": 0.77
+   },
+   {
+    "bar": 2,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 2.32,
+    "chord": "E",
+    "root": "E",
+    "bass": "E",
+    "degree": "♭VII",
+    "confidence": 0.72
+   },
+   {
+    "bar": 2,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 3.26,
+    "chord": "E/B",
+    "root": "E",
+    "bass": "B",
+    "degree": "♭VII",
+    "confidence": 0.79
+   },
+   {
+    "bar": 3,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 4.2,
+    "chord": "A",
+    "root": "A",
+    "bass": "A",
+    "degree": "♭III",
+    "confidence": 0.93
+   },
+   {
+    "bar": 3,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 5.13,
+    "chord": "A/E",
+    "root": "A",
+    "bass": "E",
+    "degree": "♭III",
+    "confidence": 0.89
+   },
+   {
+    "bar": 4,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 6.07,
+    "chord": "F#m",
+    "root": "F#",
+    "quality": "m",
+    "bass": "F#",
+    "degree": "i",
+    "confidence": 0.71
+   },
+   {
+    "bar": 4,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 7.01,
+    "chord": "C#sus4",
+    "root": "C#",
+    "quality": "sus4",
+    "bass": "C#",
+    "degree": "V",
+    "confidence": 0.63
+   },
+   {
+    "bar": 5,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 7.95,
+    "chord": "Dsus4",
+    "root": "D",
+    "quality": "sus4",
+    "bass": "D",
+    "degree": "♭VI",
+    "confidence": 0.53
+   },
+   {
+    "bar": 5,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 8.88,
+    "chord": "F#m/A",
+    "root": "F#",
+    "quality": "m",
+    "bass": "A",
+    "degree": "i",
+    "confidence": 0.8
+   },
+   {
+    "bar": 6,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 9.82,
+    "chord": "E",
+    "root": "E",
+    "bass": "E",
+    "degree": "♭VII",
+    "confidence": 0.72
+   },
+   {
+    "bar": 6,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 10.76,
+    "chord": "E/B",
+    "root": "E",
+    "bass": "B",
+    "degree": "♭VII",
+    "confidence": 0.84
+   },
+   {
+    "bar": 7,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 11.7,
+    "chord": "A",
+    "root": "A",
+    "bass": "A",
+    "degree": "♭III",
+    "confidence": 0.92
+   },
+   {
+    "bar": 7,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 12.63,
+    "chord": "Aadd9/E",
+    "root": "A",
+    "quality": "add9",
+    "bass": "E",
+    "degree": "♭III",
+    "confidence": 0.82
+   },
+   {
+    "bar": 8,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 13.57,
+    "chord": "F#m",
+    "root": "F#",
+    "quality": "m",
+    "bass": "F#",
+    "degree": "i",
+    "confidence": 0.72
+   },
+   {
+    "bar": 8,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 14.51,
+    "chord": "C#sus4",
+    "root": "C#",
+    "quality": "sus4",
+    "bass": "C#",
+    "degree": "V",
+    "confidence": 0.69
+   },
+   {
+    "bar": 9,
+    "beat": 1,
+    "beats": 2,
+    "start_sec": 15.45,
+    "chord": "Dsus4",
+    "root": "D",
+    "quality": "sus4",
+    "bass": "D",
+    "degree": "♭VI",
+    "confidence": 0.53
+   },
+   {
+    "bar": 9,
+    "beat": 3,
+    "beats": 2,
+    "start_sec": 16.38,
+    "chord": "F#m/A",
+    "root": "F#",
+    "quality": "m",
+    "bass": "A",
+    "degree": "i",
+    "confidence": 0.78
+   }
+  ],
+  "cycle_bars": 4,
+  "cycle": [
+   "Dsus4",
+   "F#m/A",
+   "E",
+   "E/B",
+   "A",
+   "A/E",
+   "F#m",
+   "C#sus4"
+  ],
+  "cycle_degrees": [
+   "♭VI",
+   "i",
+   "♭VII",
+   "♭VII",
+   "♭III",
+   "♭III",
+   "i",
+   "V"
+  ],
+  "key": "F# minor",
+  "summary": "Dsus4 F#m/A | E E/B | A A/E | F#m C#sus4",
+  "note": "Chords are read from the full mix: a loud vocal or lead blurs the extensions (7ths, 9ths); roots and the loop are the sturdier part. A distorted 808 can make a minor chord read as major: its fifth harmonic is a major third above the root. The overall key estimate says A minor; degrees here are measured from the loop's own home, F# minor."
+ },
+ "drum_grid": {
+  "cycle_bars": 2,
+  "steps_per_bar": 16,
+  "bars_analyzed": 8,
+  "lanes": [
+   {
+    "name": "low",
+    "hears": "kick and 808 attacks (not told apart)",
+    "pattern": "o.....o...o.....|o.....o...o.....",
+    "steps": [
+     {
+      "step": 0,
+      "share": 0.5,
+      "strength": 0.75
+     },
+     {
+      "step": 6,
+      "share": 0.5,
+      "strength": 0.38
+     },
+     {
+      "step": 10,
+      "share": 0.5,
+      "strength": 0.68
+     },
+     {
+      "step": 16,
+      "share": 0.5,
+      "strength": 0.67
+     },
+     {
+      "step": 22,
+      "share": 0.5,
+      "strength": 0.33
+     },
+     {
+      "step": 26,
+      "share": 0.5,
+      "strength": 0.52
+     }
+    ]
+   },
+   {
+    "name": "mid",
+    "hears": "the crack of snares, claps and rims; a loud vocal muddies this lane",
+    "pattern": "o.o.o.o.o.o.o.o.|o.o.o.o.o.o.o.o.",
+    "steps": [
+     {
+      "step": 0,
+      "share": 0.5,
+      "strength": 0.55
+     },
+     {
+      "step": 2,
+      "share": 0.5,
+      "strength": 0.55
+     },
+     {
+      "step": 4,
+      "share": 0.5,
+      "strength": 0.9
+     },
+     {
+      "step": 6,
+      "share": 0.5,
+      "strength": 0.46
+     },
+     {
+      "step": 8,
+      "share": 0.5,
+      "strength": 0.5
+     },
+     {
+      "step": 10,
+      "share": 0.5,
+      "strength": 0.48
+     },
+     {
+      "step": 12,
+      "share": 0.5,
+      "strength": 0.71
+     },
+     {
+      "step": 14,
+      "share": 0.5,
+      "strength": 0.49
+     },
+     {
+      "step": 16,
+      "share": 0.5,
+      "strength": 0.42
+     },
+     {
+      "step": 18,
+      "share": 0.5,
+      "strength": 0.6
+     },
+     {
+      "step": 20,
+      "share": 0.5,
+      "strength": 0.86
+     },
+     {
+      "step": 22,
+      "share": 0.5,
+      "strength": 0.47
+     },
+     {
+      "step": 24,
+      "share": 0.5,
+      "strength": 0.49
+     },
+     {
+      "step": 26,
+      "share": 0.5,
+      "strength": 0.54
+     },
+     {
+      "step": 28,
+      "share": 0.5,
+      "strength": 0.69
+     },
+     {
+      "step": 30,
+      "share": 0.5,
+      "strength": 0.62
+     }
+    ]
+   },
+   {
+    "name": "high",
+    "hears": "hats and shakers",
+    "pattern": "o.o.o.o.o.o.o.o.|o.o.o.o.o.o.o.o.",
+    "steps": [
+     {
+      "step": 0,
+      "share": 0.5,
+      "strength": 0.36
+     },
+     {
+      "step": 2,
+      "share": 0.5,
+      "strength": 0.41
+     },
+     {
+      "step": 4,
+      "share": 0.5,
+      "strength": 0.86
+     },
+     {
+      "step": 6,
+      "share": 0.5,
+      "strength": 0.33
+     },
+     {
+      "step": 8,
+      "share": 0.5,
+      "strength": 0.42
+     },
+     {
+      "step": 10,
+      "share": 0.5,
+      "strength": 0.37
+     },
+     {
+      "step": 12,
+      "share": 0.5,
+      "strength": 0.98
+     },
+     {
+      "step": 14,
+      "share": 0.5,
+      "strength": 0.45
+     },
+     {
+      "step": 16,
+      "share": 0.5,
+      "strength": 0.37
+     },
+     {
+      "step": 18,
+      "share": 0.5,
+      "strength": 0.37
+     },
+     {
+      "step": 20,
+      "share": 0.5,
+      "strength": 0.93
+     },
+     {
+      "step": 22,
+      "share": 0.5,
+      "strength": 0.35
+     },
+     {
+      "step": 24,
+      "share": 0.5,
+      "strength": 0.43
+     },
+     {
+      "step": 26,
+      "share": 0.5,
+      "strength": 0.4
+     },
+     {
+      "step": 28,
+      "share": 0.5,
+      "strength": 0.92
+     },
+     {
+      "step": 30,
+      "share": 0.5,
+      "strength": 0.43
+     }
+    ]
+   }
+  ],
+  "note": "Folded over the whole track: a pattern type, not any one bar. Kick and 808 share the low lane. Swing is not measured: steps are straight sixteenths."
+ },
+ "chord_progression": [
+  {
+   "start_sec": 0,
+   "duration_sec": 4.44,
+   "chord": "N.C.",
+   "confidence": 0.29
+  },
+  {
+   "start_sec": 4.46,
+   "duration_sec": 0.74,
+   "chord": "A",
+   "confidence": 0.31
+  },
+  {
+   "start_sec": 5.2,
+   "duration_sec": 0.74,
+   "chord": "N.C.",
+   "confidence": 0.23
+  },
+  {
+   "start_sec": 5.94,
+   "duration_sec": 0.74,
+   "chord": "F#m",
+   "confidence": 0.3
+  },
+  {
+   "start_sec": 6.69,
+   "duration_sec": 1.48,
+   "chord": "N.C.",
+   "confidence": 0.29
+  },
+  {
+   "start_sec": 8.17,
+   "duration_sec": 0.74,
+   "chord": "F#m",
+   "confidence": 0.4
+  },
+  {
+   "start_sec": 8.92,
+   "duration_sec": 0.74,
+   "chord": "N.C.",
+   "confidence": 0.23
+  },
+  {
+   "start_sec": 9.66,
+   "duration_sec": 0.74,
+   "chord": "E",
+   "confidence": 0.3
+  },
+  {
+   "start_sec": 10.4,
+   "duration_sec": 7.4,
+   "chord": "N.C.",
+   "confidence": 0.2
+  },
+  {
+   "start_sec": 17.83,
+   "duration_sec": 0.51,
+   "chord": "F",
+   "confidence": 0.41
+  }
+ ],
+ "chord_summary": "A | F#m | F#m | E | F",
+ "sections": [
+  {
+   "start_sec": 0,
+   "duration_sec": 11.24,
+   "energy": 0.38,
+   "label": "low"
+  },
+  {
+   "start_sec": 11.24,
+   "duration_sec": 7.15,
+   "energy": 0.85,
+   "label": "high"
+  }
+ ],
+ "match_axes": [
+  {
+   "name": "drum_density",
+   "score": 0.25,
+   "hint": "sparse hits — leave room; avoid filling every 16th"
+  },
+  {
+   "name": "low_end_role",
+   "score": 1,
+   "hint": "low-end forward — duck competing bass; watch kick/sub masking"
+  },
+  {
+   "name": "space_amount",
+   "score": 0.15,
+   "hint": "dry / upfront — short amps and tight FX"
+  }
+ ],
+ "brightness_hz": 5204.9,
+ "crest_factor_db": 16.04,
+ "stereo_width": 0.28,
+ "range_start_sec": 3.3,
+ "range_end_sec": 21.7,
+ "mix_profile": {
+  "lufs_integrated": -17.23,
+  "true_peak_dbtp": -3.7,
+  "sample_peak_dbfs": -3.7,
+  "crest_db": 16.04,
+  "bands": [
+   {
+    "label": "\u003c60",
+    "lo_hz": 20,
+    "hi_hz": 60,
+    "db": -2.74
+   },
+   {
+    "label": "60-120",
+    "lo_hz": 60,
+    "hi_hz": 120,
+    "db": -5.52
+   },
+   {
+    "label": "120-250",
+    "lo_hz": 120,
+    "hi_hz": 250,
+    "db": -8.53
+   },
+   {
+    "label": "250-500",
+    "lo_hz": 250,
+    "hi_hz": 500,
+    "db": -16.2
+   },
+   {
+    "label": "500-1k",
+    "lo_hz": 500,
+    "hi_hz": 1000,
+    "db": -23.45
+   },
+   {
+    "label": "1-2k",
+    "lo_hz": 1000,
+    "hi_hz": 2000,
+    "db": -40.98
+   },
+   {
+    "label": "2-4k",
+    "lo_hz": 2000,
+    "hi_hz": 4000,
+    "db": -38.33
+   },
+   {
+    "label": "4-8k",
+    "lo_hz": 4000,
+    "hi_hz": 8000,
+    "db": -27.77
+   },
+   {
+    "label": "8-16k",
+    "lo_hz": 8000,
+    "hi_hz": 16000,
+    "db": -17.94
+   }
+  ],
+  "width": [
+   {
+    "label": "250-1k",
+    "lo_hz": 250,
+    "hi_hz": 1000,
+    "lr_correlation": 0.07,
+    "side_minus_mid_db": -0.59
+   },
+   {
+    "label": "1-4k",
+    "lo_hz": 1000,
+    "hi_hz": 4000,
+    "lr_correlation": 0.91,
+    "side_minus_mid_db": -13.36
+   },
+   {
+    "label": "4-16k",
+    "lo_hz": 4000,
+    "hi_hz": 16000,
+    "lr_correlation": 1,
+    "side_minus_mid_db": -26.33
+   }
+  ],
+  "analyzed_sec": 18.4
+ },
+ "length_bars_at_project_tempo": 9.813333333333333,
+ "note": ""
+}
