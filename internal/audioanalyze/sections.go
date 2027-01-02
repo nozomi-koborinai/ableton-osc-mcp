@@ -29,13 +29,12 @@ type Section struct {
 	Label       string  `json:"label"`  // low | medium | high (energy tier)
 }
 
-// estimateSections returns a coarse structural map of the audio. It returns
+// sectionsOf returns a coarse structural map of the audio. It returns
 // ok=false when the audio is too short to segment meaningfully.
-func estimateSections(samples []float64, sampleRate int) ([]Section, bool) {
+func sectionsOf(frames [][12]float64, sampleRate int) ([]Section, bool) {
 	if sampleRate <= 0 {
 		return nil, false
 	}
-	frames := frameChromas(samples, sampleRate)
 	frameSec := frameDurationSec(sampleRate)
 	framesPerBlock := int(math.Round(sectionBlockSec / frameSec))
 	if framesPerBlock < 1 {

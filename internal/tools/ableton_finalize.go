@@ -55,12 +55,12 @@ func newAbletonFinalizeAudio() mcpserver.Tool {
 		Description: "Turn a recorded .wav/.aif (such as a bounce) into a delivery file: cuts the silence after the last sound, takes out DC, fades out, converts to 44.1 kHz (or 48), sets the level against a true-peak ceiling (default -1 dBTP) with gain alone — no limiting, and a quiet recording is lifted by max_gain_db at most — and writes a 24-bit (or dithered 16-bit) WAV next to the source. It writes one new file on disk, never changes the source, and refuses to replace an existing delivery unless overwrite is set. Reports what the written file measures (true peak, LUFS, duration) and `issues`; a clipped source, an ending that is cut off or a true peak over the ceiling give ok=false, and such a file is not ready to hand in. Works without Live. Not for analysis (ableton_analyze_audio), and not a way to make a mix louder.",
 		Annotations: mcpserver.Mutation(),
 		Handler: func(ctx context.Context, input FinalizeAudioInput) (FinalizeAudioOutput, error) {
-			return finalizeAudio(input)
+			return finalizeAudio(ctx, input)
 		},
 	})
 }
 
-func finalizeAudio(input FinalizeAudioInput) (FinalizeAudioOutput, error) {
+func finalizeAudio(ctx context.Context, input FinalizeAudioInput) (FinalizeAudioOutput, error) {
 	opts := audioanalyze.DefaultFinalizeOptions()
 	opts.OutputPath, opts.Overwrite = input.OutputPath, input.Overwrite
 	if input.SampleRate != 0 {
@@ -82,7 +82,7 @@ func finalizeAudio(input FinalizeAudioInput) (FinalizeAudioOutput, error) {
 		opts.FadeOutSec = *input.FadeOutSec
 	}
 
-	got, err := audioanalyze.Finalize(input.Path, opts)
+	got, err := audioanalyze.Finalize(ctx, input.Path, opts)
 	if errors.Is(err, audioanalyze.ErrOutputExists) {
 		return FinalizeAudioOutput{}, actionable("output_exists", err.Error(),
 			"Pass another output_path, or overwrite=true once the person has agreed to replace that file.")

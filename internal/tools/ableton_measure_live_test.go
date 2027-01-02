@@ -289,7 +289,7 @@ func TestLiveRecordWindowLinesUpWithTheBar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recorder.LocateWindow: %v", err)
 	}
-	res, err := audioanalyze.AnalyzeFile(take.FilePaths[0], audioanalyze.Options{StartSec: start, EndSec: end})
+	res, err := audioanalyze.AnalyzeFile(context.Background(), take.FilePaths[0], audioanalyze.Options{StartSec: start, EndSec: end})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestLiveMeasureMix(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps := measureDeps{
-		recorder: recorder.MeasureDeps{Record: realRecordDeps(), Analyze: audioanalyze.AnalyzeFile, Duration: audioanalyze.ProbeDuration},
+		recorder: recorder.MeasureDeps{Record: realRecordDeps(), Analyze: audioanalyze.MeasureMixFile, Duration: audioanalyze.ProbeDuration},
 		store:    store,
 	}
 

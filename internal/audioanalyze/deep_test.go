@@ -40,9 +40,9 @@ func TestAnalyzeGoesDeepOnlyWhenAsked(t *testing.T) {
 	path, beat := writeTestBeat(t)
 	t.Run("plain", func(t *testing.T) {
 		t.Parallel()
-		plain, err := AnalyzeFile(path, Options{})
+		plain, err := AnalyzeFile(background, path, Options{})
 		if err != nil {
-			t.Fatalf("AnalyzeFile() error = %v", err)
+			t.Fatalf("AnalyzeFile(background, ) error = %v", err)
 		}
 		if plain.Tuning == nil {
 			t.Error("tuning is measured on every analysis")
@@ -54,9 +54,9 @@ func TestAnalyzeGoesDeepOnlyWhenAsked(t *testing.T) {
 
 	t.Run("deep", func(t *testing.T) {
 		t.Parallel()
-		deep, err := AnalyzeFile(path, Options{Deep: true, ProjectTempo: beat.bpm, DownbeatSec: beat.offsetSec, DownbeatSet: true})
+		deep, err := AnalyzeFile(background, path, Options{Deep: true, ProjectTempo: beat.bpm, DownbeatSec: beat.offsetSec, DownbeatSet: true})
 		if err != nil {
-			t.Fatalf("AnalyzeFile(deep) error = %v", err)
+			t.Fatalf("AnalyzeFile(background, deep) error = %v", err)
 		}
 		if deep.Grid == nil || deep.Harmony == nil || deep.DrumGrid == nil {
 			t.Fatalf("grid = %v, harmony = %v, drum grid = %v; want all three", deep.Grid, deep.Harmony, deep.DrumGrid)
@@ -77,9 +77,9 @@ func TestAnalyzeDeepFindsItsOwnGrid(t *testing.T) {
 	t.Parallel()
 
 	path, beat := writeTestBeat(t)
-	deep, err := AnalyzeFile(path, Options{Deep: true})
+	deep, err := AnalyzeFile(background, path, Options{Deep: true})
 	if err != nil {
-		t.Fatalf("AnalyzeFile(deep) error = %v", err)
+		t.Fatalf("AnalyzeFile(background, deep) error = %v", err)
 	}
 	if deep.Grid == nil || deep.DrumGrid == nil {
 		t.Fatalf("no grid from an estimated tempo of %.1f BPM: %s", deep.EstimatedBPM, deep.Note)
@@ -99,7 +99,7 @@ func TestAnalyzeRejectsADownbeatOutsideTheAudio(t *testing.T) {
 		"past the end":     {Deep: true, DownbeatSec: 9999, DownbeatSet: true},
 		"without deep set": {DownbeatSec: 0.37, DownbeatSet: true},
 	} {
-		if _, err := AnalyzeFile(path, opts); err == nil {
+		if _, err := AnalyzeFile(background, path, opts); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
@@ -119,7 +119,7 @@ func TestAnalyzeRejectsADownbeatBeyondTheTwoMinutesItReads(t *testing.T) {
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := AnalyzeFile(path, Options{Deep: true, DownbeatSec: 125, DownbeatSet: true})
+	_, err := AnalyzeFile(background, path, Options{Deep: true, DownbeatSec: 125, DownbeatSet: true})
 	if err == nil || !strings.Contains(err.Error(), "120") {
 		t.Errorf("error = %v, want it to say that the deep analysis reads 120 s", err)
 	}

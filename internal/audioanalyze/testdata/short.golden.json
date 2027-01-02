@@ -1,0 +1,162 @@
+{
+ "path": "",
+ "format": "wav",
+ "duration_sec": 0.5,
+ "sample_rate": 44100,
+ "channels": 2,
+ "peak_level": 0.5676422119140625,
+ "rms_level": 0.15842085534560058,
+ "estimated_bpm": 0,
+ "bpm_confidence": 0,
+ "onset_count": 1,
+ "onsets": [
+  {
+   "beat": 0,
+   "sec": 0,
+   "strength": 1
+  }
+ ],
+ "band_balance": {
+  "low": 0.88,
+  "mid": 0.12,
+  "high": 0
+ },
+ "suggested_warp_mode": "complex",
+ "key": "C",
+ "scale": "major",
+ "key_confidence": 0.29,
+ "key_alternatives": [
+  {
+   "tonic": "C",
+   "scale": "major",
+   "confidence": 0.29,
+   "label": "primary"
+  },
+  {
+   "tonic": "C",
+   "scale": "minor",
+   "confidence": 0.6,
+   "label": "alternative"
+  }
+ ],
+ "tuning": {
+  "cents": 2.05,
+  "confidence": 1,
+  "a4_hz": 440.52
+ },
+ "chord_progression": [
+  {
+   "start_sec": 0,
+   "duration_sec": 0.42,
+   "chord": "N.C.",
+   "confidence": 0.13
+  }
+ ],
+ "match_axes": [
+  {
+   "name": "drum_density",
+   "score": 0,
+   "hint": "sparse hits — leave room; avoid filling every 16th"
+  },
+  {
+   "name": "low_end_role",
+   "score": 1,
+   "hint": "low-end forward — duck competing bass; watch kick/sub masking"
+  },
+  {
+   "name": "space_amount",
+   "score": 0.16,
+   "hint": "dry / upfront — short amps and tight FX"
+  }
+ ],
+ "brightness_hz": 2732.4,
+ "crest_factor_db": 11.09,
+ "stereo_width": 0.22,
+ "mix_profile": {
+  "lufs_integrated": -15.24,
+  "true_peak_dbtp": -4.91,
+  "sample_peak_dbfs": -4.92,
+  "crest_db": 10.89,
+  "bands": [
+   {
+    "label": "\u003c60",
+    "lo_hz": 20,
+    "hi_hz": 60,
+    "db": -11.31
+   },
+   {
+    "label": "60-120",
+    "lo_hz": 60,
+    "hi_hz": 120,
+    "db": -1.81
+   },
+   {
+    "label": "120-250",
+    "lo_hz": 120,
+    "hi_hz": 250,
+    "db": -8.39
+   },
+   {
+    "label": "250-500",
+    "lo_hz": 250,
+    "hi_hz": 500,
+    "db": -9.75
+   },
+   {
+    "label": "500-1k",
+    "lo_hz": 500,
+    "hi_hz": 1000,
+    "db": -19.11
+   },
+   {
+    "label": "1-2k",
+    "lo_hz": 1000,
+    "hi_hz": 2000,
+    "db": -30.92
+   },
+   {
+    "label": "2-4k",
+    "lo_hz": 2000,
+    "hi_hz": 4000,
+    "db": -44.28
+   },
+   {
+    "label": "4-8k",
+    "lo_hz": 4000,
+    "hi_hz": 8000,
+    "db": -34.12
+   },
+   {
+    "label": "8-16k",
+    "lo_hz": 8000,
+    "hi_hz": 16000,
+    "db": -26.67
+   }
+  ],
+  "width": [
+   {
+    "label": "250-1k",
+    "lo_hz": 250,
+    "hi_hz": 1000,
+    "lr_correlation": 0.42,
+    "side_minus_mid_db": -3.9
+   },
+   {
+    "label": "1-4k",
+    "lo_hz": 1000,
+    "hi_hz": 4000,
+    "lr_correlation": -0.12,
+    "side_minus_mid_db": 1
+   },
+   {
+    "label": "4-16k",
+    "lo_hz": 4000,
+    "hi_hz": 16000,
+    "lr_correlation": 0.99,
+    "side_minus_mid_db": -21.69
+   }
+  ],
+  "analyzed_sec": 0.5
+ },
+ "note": ""
+}

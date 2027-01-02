@@ -1,39 +1,66 @@
 package audioanalyze
 
-import "fmt"
+import (
+	"cmp"
+	"context"
+	"fmt"
+)
 
 // deepMaxSec bounds the deep analysis: two minutes hold dozens of rounds of
 // any loop, and the window options choose which two minutes.
 const deepMaxSec = 120
 
+// deepInput is what the deep analysis needs before tempo and tuning are known.
+type deepInput struct {
+	n      int
+	onsets onsetLanes
+	low    lowBand
+}
+
+func prepareDeep(ctx context.Context, mono []float64, sampleRate int) (deepInput, error) {
+	mono = mono[:min(len(mono), deepMaxSec*sampleRate)]
+	in := deepInput{n: len(mono)}
+	var err1, err2 error
+	concurrently(
+		func() { in.onsets, err1 = onsetEnvelopesCtx(ctx, mono, sampleRate) }, // the grid and the drum grid read the same envelopes
+		func() { in.low, err2 = decimateLowBand(ctx, mono, sampleRate) },
+	)
+	return in, cmp.Or(err1, err2)
+}
+
 // analyzeDeep adds the grid, the harmony and the drum grid to a result. It
 // returns a note when it could not: deep is a request, not a promise.
-func analyzeDeep(out *Result, mono []float64, sampleRate int, opts Options, estimatedBPM, tuningCents float64, key KeyResult, keyOK bool) string {
-	if limit := deepMaxSec * sampleRate; len(mono) > limit {
-		mono = mono[:limit]
-	}
+func analyzeDeep(ctx context.Context, out *Result, spec *spectrum, tuned [][12]float64, in deepInput, sampleRate int, opts Options, estimatedBPM, tuningCents float64, key KeyResult, keyOK bool) (string, error) {
 	gridOptions := beatGridOptions{BPM: estimatedBPM, DownbeatSec: opts.DownbeatSec, DownbeatSet: opts.DownbeatSet, TuningCents: tuningCents}
 	if opts.ProjectTempo > 0 {
 		gridOptions.BPM, gridOptions.ExactTempo = opts.ProjectTempo, true
 	}
 	if gridOptions.BPM <= 0 {
-		return "No beat grid: no tempo could be estimated. Pass project_tempo when the tempo is known."
+		return "No beat grid: no tempo could be estimated. Pass project_tempo when the tempo is known.", nil
 	}
-	onsets := onsetEnvelopes(mono, sampleRate) // once: the grid and the drum grid read the same envelopes
-	grid, ok := buildBeatGridFrom(onsets, mono, sampleRate, gridOptions)
+	grid, ok, err := beatGridCtx(ctx, in.onsets, in.n, sampleRate, gridOptions, func() [][12]float64 {
+		return tuned[:spec.framesIn(in.n)]
+	})
+	if err != nil {
+		return "", err
+	}
 	if !ok {
-		return fmt.Sprintf("No beat grid: the audio holds fewer than %d bars at %.1f BPM.", beatGridMinBars, gridOptions.BPM)
+		return fmt.Sprintf("No beat grid: the audio holds fewer than %d bars at %.1f BPM.", beatGridMinBars, gridOptions.BPM), nil
 	}
 	out.Grid = &grid
-	if harmony, ok := estimateHarmony(mono, sampleRate, grid, tuningCents, key, keyOK); ok {
+	harmony, ok, err := harmonyCtx(ctx, spec, in.low, in.n, sampleRate, grid, tuningCents, key, keyOK)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		out.Harmony = &harmony
 	}
-	if drums, ok := estimateDrumGridFrom(onsets, sampleRate, grid); ok {
+	if drums, ok := estimateDrumGridFrom(in.onsets, sampleRate, grid); ok {
 		out.DrumGrid = &drums
 	}
 	note := ""
 	if !gridOptions.ExactTempo {
 		note = "The grid stands on an estimated tempo: if it is half or double the real one, the drum grid reads at half or double speed. Pass project_tempo to settle it."
 	}
-	return note
+	return note, nil
 }

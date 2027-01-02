@@ -17,17 +17,15 @@ func TestDecodeChannelsStereo(t *testing.T) {
 		data = binary.LittleEndian.AppendUint16(data, uint16(lv)) // L
 		data = binary.LittleEndian.AppendUint16(data, uint16(rv)) // R
 	}
-	chans, err := decodeChannels(data, 2, 16, 1)
-	if err != nil {
-		t.Fatalf("decodeChannels() error = %v", err)
-	}
+	audio := decodeTest(data, 2)
+	chans := [][]float64{audio.left, audio.right}
 	if len(chans) != 2 || len(chans[0]) != 2 {
 		t.Fatalf("shape = %d x %d, want 2 x 2", len(chans), len(chans[0]))
 	}
 	if chans[0][0] <= 0 || chans[1][0] >= 0 {
 		t.Errorf("channel split wrong: L=%v R=%v", chans[0][0], chans[1][0])
 	}
-	if mono := downmix(chans); math.Abs(mono[0]) > 1e-9 {
+	if mono := audio.mono; math.Abs(mono[0]) > 1e-9 {
 		t.Errorf("downmix of +/- should cancel to ~0, got %v", mono[0])
 	}
 }

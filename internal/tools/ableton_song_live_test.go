@@ -53,7 +53,7 @@ func TestLiveBounceSongWithTail(t *testing.T) {
 	if math.Abs(total-4*barSec) > 0.05 {
 		t.Errorf("the file is %.3f s long, want %.3f: the take must run through the tail", total, 4*barSec)
 	}
-	analysis, err := audioanalyze.AnalyzeFile(got.FilePaths[0], audioanalyze.Options{})
+	analysis, err := audioanalyze.AnalyzeFile(context.Background(), got.FilePaths[0], audioanalyze.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestLiveBounceSongWithTail(t *testing.T) {
 
 	opts := audioanalyze.DefaultFinalizeOptions()
 	opts.OutputPath = filepath.Join(t.TempDir(), "delivery.wav")
-	delivery, err := audioanalyze.Finalize(got.FilePaths[0], opts)
+	delivery, err := audioanalyze.Finalize(context.Background(), got.FilePaths[0], opts)
 	if err != nil {
 		t.Fatalf("Finalize() error = %v", err)
 	}

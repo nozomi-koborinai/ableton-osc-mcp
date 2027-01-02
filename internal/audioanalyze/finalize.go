@@ -1,9 +1,10 @@
 package audioanalyze
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"math/rand"
 	"os"
@@ -83,7 +84,9 @@ type FinalizeResult struct {
 // true-peak ceiling with gain alone (no limiting: loudness is made in Live), and
 // written as WAV. The source file is never touched. The result reports what the
 // written file measures and what speaks against delivering it.
-func Finalize(path string, opts FinalizeOptions) (FinalizeResult, error) {
+// Cancelling ctx stops it until the delivery is written; a delivery is put in
+// place only once it is complete.
+func Finalize(ctx context.Context, path string, opts FinalizeOptions) (FinalizeResult, error) {
 	abs, err := validateLocalAudioPath(path)
 	if err != nil {
 		return FinalizeResult{}, err
@@ -112,13 +115,18 @@ func Finalize(path string, opts FinalizeOptions) (FinalizeResult, error) {
 		}
 	}
 
-	channels, sourceRate, err := decodeForDelivery(abs)
+	channels, sourceRate, err := decodeForDelivery(ctx, abs)
 	if err != nil {
 		return FinalizeResult{}, err
 	}
 	result := FinalizeResult{OutputPath: output, SampleRate: opts.SampleRate, BitDepth: opts.BitDepth, Channels: len(channels)}
-	result.Source = measureLevels(channels, sourceRate)
-	result.Issues = checkSource(channels, sourceRate)
+	concurrently(
+		func() { result.Source, err = measureLevels(ctx, channels, sourceRate) },
+		func() { result.Issues = checkSource(channels, sourceRate) },
+	)
+	if err != nil {
+		return FinalizeResult{}, err
+	}
 
 	// Where the sound ends is read off the recording as it is: taking DC out
 	// first would leave the filter's own settling in the silence after it.
@@ -135,14 +143,18 @@ func Finalize(path string, opts FinalizeOptions) (FinalizeResult, error) {
 	}
 	fadeOut(channels, int(opts.FadeOutSec*float64(sourceRate)))
 
-	for i := range channels {
-		if channels[i], err = resampleRational(channels[i], sourceRate, opts.SampleRate); err != nil {
+	if sourceRate != opts.SampleRate {
+		if channels, err = resampleChannels(ctx, channels, sourceRate, opts.SampleRate); err != nil {
 			return FinalizeResult{}, err
 		}
 	}
 
 	// Gain alone, measured after the conversion: resampling moves inter-sample peaks.
-	wanted := opts.CeilingDBTP - truePeakDBTP(channels)
+	truePeak, err := truePeakCtx(ctx, channels)
+	if err != nil {
+		return FinalizeResult{}, err
+	}
+	wanted := opts.CeilingDBTP - truePeak
 	result.GainDB = math.Min(opts.MaxGainDB, wanted)
 	if wanted > opts.MaxGainDB+1e-9 {
 		result.Issues = append(result.Issues, FinalizeIssue{Code: "gain_limited",
@@ -155,16 +167,23 @@ func Finalize(path string, opts FinalizeOptions) (FinalizeResult, error) {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return FinalizeResult{}, err
+	}
 	if err := writeDelivery(output, channels, opts); err != nil {
 		return FinalizeResult{}, err
 	}
 
 	// What counts is the file, so the file is what gets measured.
-	written, writtenRate, err := decodeForDelivery(output)
+	// The delivery is in place now, so this last measurement runs to the end.
+	done := context.WithoutCancel(ctx)
+	written, writtenRate, err := decodeForDelivery(done, output)
 	if err != nil {
 		return FinalizeResult{}, fmt.Errorf("read back the delivery: %w", err)
 	}
-	result.Delivered = measureLevels(written, writtenRate)
+	if result.Delivered, err = measureLevels(done, written, writtenRate); err != nil {
+		return FinalizeResult{}, err
+	}
 	result.DurationSec = result.Delivered.DurationSec
 	if result.Delivered.TruePeakDBTP > opts.CeilingDBTP+finalizeCeilingSlackDB {
 		result.Issues = append(result.Issues, FinalizeIssue{Code: "true_peak_over_ceiling", Blocking: true,
@@ -207,42 +226,48 @@ func (o FinalizeOptions) resolve(source string) (string, error) {
 }
 
 // decodeForDelivery reads a file into one slice per channel (one or two).
-func decodeForDelivery(path string) ([][]float64, int, error) {
+func decodeForDelivery(ctx context.Context, path string) ([][]float64, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("open audio file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	audio, _, err := loadAudio(io.LimitReader(f, maxFinalizeBytes+1))
+	src, err := openFileSource(f, maxFinalizeBytes+1)
 	if err != nil {
 		return nil, 0, err
 	}
-	if audio.sampleRate <= 0 || len(audio.mono) == 0 {
+	if src.sampleRate <= 0 {
 		return nil, 0, errors.New("no audio samples decoded")
 	}
-	if audio.channels < 2 {
-		return [][]float64{append([]float64(nil), audio.mono...)}, audio.sampleRate, nil
+	audio, err := src.decode(ctx, 0, src.frames, false)
+	if err != nil {
+		return nil, 0, err
 	}
-	return [][]float64{append([]float64(nil), audio.left...), append([]float64(nil), audio.right...)}, audio.sampleRate, nil
+	if audio.channels < 2 {
+		return [][]float64{audio.left}, audio.sampleRate, nil
+	}
+	return [][]float64{audio.left, audio.right}, audio.sampleRate, nil
 }
 
-func measureLevels(channels [][]float64, sampleRate int) AudioLevels {
-	return AudioLevels{
-		TruePeakDBTP:   truePeakDBTP(channels),
-		LUFSIntegrated: integratedLUFS(channels, sampleRate),
-		SamplePeakDBFS: amplitudeDB(peakOf(channels, 0, len(channels[0]))),
-		SampleRate:     sampleRate,
-		DurationSec:    float64(len(channels[0])) / float64(sampleRate),
-	}
+func measureLevels(ctx context.Context, channels [][]float64, sampleRate int) (AudioLevels, error) {
+	l := AudioLevels{SampleRate: sampleRate, DurationSec: float64(len(channels[0])) / float64(sampleRate)}
+	var err1, err2 error
+	concurrently(
+		func() {
+			var pk peakLevels
+			pk, err1 = peaksCtx(ctx, channels, false)
+			l.TruePeakDBTP, l.SamplePeakDBFS = pk.truePeak, amplitudeDB(pk.samplePeak)
+		},
+		func() { l.LUFSIntegrated, err2 = integratedLUFSCtx(ctx, channels, sampleRate) },
+	)
+	return l, cmp.Or(err1, err2)
 }
 
 // peakOf is the largest absolute sample of any channel in [from, to).
 func peakOf(channels [][]float64, from, to int) float64 {
 	peak := 0.0
 	for _, ch := range channels {
-		for _, v := range ch[from:to] {
-			peak = math.Max(peak, math.Abs(v))
-		}
+		peak = max(peak, absMax(ch[from:to]))
 	}
 	return peak
 }
@@ -257,7 +282,7 @@ func checkSource(channels [][]float64, sampleRate int) []FinalizeIssue {
 	for _, ch := range channels {
 		run, clipped := 1, false
 		for i := 1; i < len(ch) && !clipped; i++ {
-			if ch[i] == ch[i-1] && math.Abs(ch[i]) >= finalizeClipLevel {
+			if v := ch[i]; (v >= finalizeClipLevel || v <= -finalizeClipLevel) && v == ch[i-1] {
 				run++
 				clipped = run >= finalizeClipRun
 			} else {
@@ -302,8 +327,9 @@ func checkSource(channels [][]float64, sampleRate int) []FinalizeIssue {
 // (an asymmetrically driven 808) leaves the opposite offset in every silence.
 func blockDC(channels [][]float64, sampleRate int) {
 	r := math.Exp(-2 * math.Pi * finalizeDCCutoffHz / float64(sampleRate))
-	for _, ch := range channels {
-		for pass := 0; pass < 2; pass++ {
+	tasks := make([]func(), len(channels))
+	for c, ch := range channels {
+		tasks[c] = func() {
 			// Start as if the first value had been there forever: no step, no click.
 			prevIn, prevOut := ch[0], 0.0
 			for i, v := range ch {
@@ -311,11 +337,16 @@ func blockDC(channels [][]float64, sampleRate int) {
 				prevIn = v
 				ch[i] = prevOut
 			}
-			for i, j := 0, len(ch)-1; i < j; i, j = i+1, j-1 {
-				ch[i], ch[j] = ch[j], ch[i]
+			prevIn, prevOut = ch[len(ch)-1], 0.0
+			for i := len(ch) - 1; i >= 0; i-- {
+				v := ch[i]
+				prevOut = v - prevIn + r*prevOut
+				prevIn = v
+				ch[i] = prevOut
 			}
 		}
 	}
+	concurrently(tasks...)
 }
 
 // tailEnd is where the file may end: a moment after the last sample above the floor.

@@ -6,8 +6,7 @@ const (
 	bandLowMaxHz  = 200.0
 	bandMidMaxHz  = 2000.0
 	maxRMSBeats   = 128
-	prodFrameSize = 4096
-	prodHopSize   = 2048
+	maxBandFrames = 200 // about 9 s at 44.1 kHz
 )
 
 // TempoHypothesis is one plausible tempo reading (primary / half / double).
@@ -64,37 +63,13 @@ func bpmAlternatives(bpm, confidence float64) []TempoHypothesis {
 	return out
 }
 
-// estimateBandBalance accumulates spectral energy into low/mid/high bands.
-func estimateBandBalance(samples []float64, sampleRate int) (BandBalance, bool) {
-	if sampleRate <= 0 || len(samples) < prodFrameSize {
-		return BandBalance{}, false
-	}
-	window := hannWindow(prodFrameSize)
-	buf := make([]float64, prodFrameSize)
+// bandBalance splits the spectral energy of the first frames into low, mid and high.
+func (s *spectrum) bandBalance(frames int) (BandBalance, bool) {
 	var lowE, midE, highE float64
-	frames := 0
-	for start := 0; start+prodFrameSize <= len(samples); start += prodHopSize {
-		for i := 0; i < prodFrameSize; i++ {
-			buf[i] = samples[start+i] * window[i]
-		}
-		re, im := fftReal(buf)
-		for bin := 1; bin < prodFrameSize/2; bin++ {
-			mag := math.Hypot(re[bin], im[bin])
-			e := mag * mag
-			freq := float64(bin) * float64(sampleRate) / float64(prodFrameSize)
-			switch {
-			case freq < bandLowMaxHz:
-				lowE += e
-			case freq < bandMidMaxHz:
-				midE += e
-			default:
-				highE += e
-			}
-		}
-		frames++
-		if frames >= 200 {
-			break
-		}
+	for _, e := range s.bands[:min(frames, len(s.bands))] {
+		lowE += e[0]
+		midE += e[1]
+		highE += e[2]
 	}
 	total := lowE + midE + highE
 	if total <= 1e-18 {
@@ -131,10 +106,7 @@ func rmsEnvelopePerBeat(samples []float64, sampleRate int, bpm float64) []float6
 		if end > len(samples) {
 			end = len(samples)
 		}
-		var sumSq float64
-		for _, s := range samples[start:end] {
-			sumSq += s * s
-		}
+		sumSq := sumSquares(samples[start:end])
 		n := end - start
 		if n < 1 {
 			out = append(out, 0)

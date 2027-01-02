@@ -1,9 +1,13 @@
 package audioanalyze
 
-import "math"
+import (
+	"cmp"
+	"context"
+	"math"
+)
 
 const (
-	mixFrameSize = 8192 // power of two, required by fftInPlace
+	mixFrameSize = 8192 // power of two, required by the FFT
 	mixHopSize   = 4096
 	mixLoHz      = 20.0
 	mixHiHz      = 16000.0
@@ -51,73 +55,138 @@ var mixBandEdges = []bandEdge{
 
 var widthBandEdges = []bandEdge{{"250-1k", 250, 1000}, {"1-4k", 1000, 4000}, {"4-16k", 4000, 16000}}
 
-// mixSpectra holds power summed over all analysis frames, per FFT bin.
+// mixSpectra holds power summed over all analysis frames, per band.
 type mixSpectra struct {
-	binHz float64
-	mono  []float64 // |(L+R)/2|^2
-	ll    []float64 // |L|^2
-	rr    []float64 // |R|^2
-	cross []float64 // Re(L * conj(R))
+	total float64      // |(L+R)/2|^2 over mixLoHz..mixHiHz
+	bands []float64    // |(L+R)/2|^2 per mix band
+	width [][3]float64 // |L|^2, |R|^2, Re(L*conj(R)) per width band
 }
 
-func accumulateMixSpectra(left, right []float64, sampleRate int) mixSpectra {
-	half := mixFrameSize / 2
-	sp := mixSpectra{
-		binHz: float64(sampleRate) / mixFrameSize,
-		mono:  make([]float64, half),
-		ll:    make([]float64, half),
-		rr:    make([]float64, half),
-		cross: make([]float64, half),
+func newMixSpectra() *mixSpectra {
+	return &mixSpectra{bands: make([]float64, len(mixBandEdges)), width: make([][3]float64, len(widthBandEdges))}
+}
+
+// binRange is the bins whose centre frequency falls in [lo, hi).
+func binRange(binHz, lo, hi float64) (int, int) {
+	from, to := 0, 0
+	for k := range mixFrameSize / 2 {
+		f := float64(k) * binHz
+		if f < lo {
+			from, to = k+1, k+1
+		} else if f < hi {
+			to = k + 1
+		}
 	}
+	return from, to
+}
+
+// accumulateMixSpectra transforms left and right together, left in the real
+// and right in the imaginary part of one complex FFT.
+func accumulateMixSpectra(ctx context.Context, left, right []float64, sampleRate int) (*mixSpectra, error) {
+	out := newMixSpectra()
 	n := len(left)
 	if n == 0 {
-		return sp
+		return out, nil
 	}
-	window := hannWindow(mixFrameSize)
-	lre, lim := make([]float64, mixFrameSize), make([]float64, mixFrameSize)
-	rre, rim := make([]float64, mixFrameSize), make([]float64, mixFrameSize)
+	binHz := float64(sampleRate) / mixFrameSize
+	type span struct{ from, to int }
+	rng := func(lo, hi float64) span { a, b := binRange(binHz, lo, hi); return span{a, b} }
+	all := rng(mixLoHz, mixHiHz)
+	bands := make([]span, len(mixBandEdges))
+	for i, e := range mixBandEdges {
+		bands[i] = rng(e.lo, e.hi)
+	}
+	widths := make([]span, len(widthBandEdges))
+	for i, e := range widthBandEdges {
+		widths[i] = rng(e.lo, e.hi)
+	}
 
 	// Frames that fit entirely, or one zero-padded frame for a short clip.
 	frames := 1
 	if n > mixFrameSize {
 		frames = 1 + (n-mixFrameSize)/mixHopSize
+	} else if n < mixFrameSize {
+		l, r := make([]float64, mixFrameSize), make([]float64, mixFrameSize)
+		copy(l, left)
+		copy(r, right)
+		left, right = l, r
 	}
-	for f := 0; f < frames; f++ {
-		start := f * mixHopSize
-		for i := 0; i < mixFrameSize; i++ {
-			var l, r float64
-			if start+i < n {
-				l, r = left[start+i], right[start+i]
+
+	const chunk = 16
+	parts := make([]*mixSpectra, chunkCount(frames, chunk))
+	window := tablesFor(mixFrameSize).window
+	plan := planFFT(mixFrameSize)
+	rev := plan.rev
+	type scratch struct{ re, im, mono []float64 }
+	err := parallelChunks(ctx, frames, chunk, func() scratch {
+		re, im := fftBuffers(mixFrameSize)
+		return scratch{re, im, make([]float64, mixFrameSize/2)}
+	}, func(sc scratch, c, from, to int) {
+		re, im, mono := sc.re, sc.im, sc.mono
+		clear(mono)
+		acc := newMixSpectra()
+		for f := from; f < to; f++ {
+			l := left[f*mixHopSize : f*mixHopSize+mixFrameSize]
+			r := right[f*mixHopSize : f*mixHopSize+mixFrameSize]
+			for i, w := range window {
+				re[i] = l[i] * w
+				im[i] = r[i] * w
 			}
-			lre[i], lim[i] = l*window[i], 0
-			rre[i], rim[i] = r*window[i], 0
+			plan.transform(re, im)
+			// With Z = L + iR: L = (Z[k]+conj Z[-k])/2, R = (Z[k]-conj Z[-k])/2i.
+			for k := all.from; k < all.to; k++ {
+				i, j := rev[k], rev[(mixFrameSize-k)&(mixFrameSize-1)]
+				ar, ai, br, bi := re[i], im[i], re[j], im[j]
+				mr := (ar + br + ai + bi) * 0.25
+				mi := (ai - bi + br - ar) * 0.25
+				mono[k] += mr*mr + mi*mi
+			}
+			for w, sp := range widths {
+				var ll, rr, cross float64
+				for k := sp.from; k < sp.to; k++ {
+					i, j := rev[k], rev[(mixFrameSize-k)&(mixFrameSize-1)]
+					ar, ai, br, bi := re[i], im[i], re[j], im[j]
+					lr, li := (ar+br)*0.5, (ai-bi)*0.5
+					rre, rim := (ai+bi)*0.5, (br-ar)*0.5
+					ll += lr*lr + li*li
+					rr += rre*rre + rim*rim
+					cross += lr*rre + li*rim
+				}
+				acc.width[w][0] += ll
+				acc.width[w][1] += rr
+				acc.width[w][2] += cross
+			}
 		}
-		fftInPlace(lre, lim)
-		fftInPlace(rre, rim)
-		for k := 0; k < half; k++ {
-			mre, mim := (lre[k]+rre[k])/2, (lim[k]+rim[k])/2
-			sp.mono[k] += mre*mre + mim*mim
-			sp.ll[k] += lre[k]*lre[k] + lim[k]*lim[k]
-			sp.rr[k] += rre[k]*rre[k] + rim[k]*rim[k]
-			sp.cross[k] += lre[k]*rre[k] + lim[k]*rim[k]
+		sum := func(sp span) float64 {
+			t := 0.0
+			for _, v := range mono[sp.from:sp.to] {
+				t += v
+			}
+			return t
+		}
+		acc.total = sum(all)
+		for i, sp := range bands {
+			acc.bands[i] = sum(sp)
+		}
+		parts[c] = acc
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
+		out.total += p.total
+		for i := range p.bands {
+			out.bands[i] += p.bands[i]
+		}
+		for i := range p.width {
+			for j := range 3 {
+				out.width[i][j] += p.width[i][j]
+			}
 		}
 	}
-	return sp
+	return out, nil
 }
 
-// sum adds the bins whose centre frequency falls in [lo, hi).
-func (sp mixSpectra) sum(v []float64, lo, hi float64) float64 {
-	var s float64
-	for k := range v {
-		if f := float64(k) * sp.binHz; f >= lo && f < hi {
-			s += v[k]
-		}
-	}
-	return s
-}
-
-// ratioDB is 10*log10(num/den), pinned to ±maxRatioDB so an empty numerator or
-// denominator never produces an infinity.
 func ratioDB(num, den float64) float64 {
 	if num <= 0 {
 		return -maxRatioDB
@@ -135,41 +204,43 @@ func amplitudeDB(a float64) float64 {
 	return math.Max(20*math.Log10(a), silenceFloorDB)
 }
 
-// measureMix builds the MixProfile of a decoded clip. channels is the source
+// measureMixCtx builds the MixProfile of a decoded clip. channels is the source
 // channel count: a mono source is measured as one channel, as BS.1770 asks,
 // even though left and right hold the same samples.
-func measureMix(left, right []float64, sampleRate, channels int) MixProfile {
+func measureMixCtx(ctx context.Context, left, right []float64, sampleRate, channels int) (MixProfile, error) {
 	chans := [][]float64{left, right}
 	if channels < 2 {
 		chans = [][]float64{left}
 	}
 
-	var peak, sumSq float64
-	var count int
-	for _, ch := range chans {
-		for _, v := range ch {
-			if a := math.Abs(v); a > peak {
-				peak = a
-			}
-			sumSq += v * v
-		}
-		count += len(ch)
+	var (
+		sp               *mixSpectra
+		lufs             float64
+		pk               peakLevels
+		err1, err2, err3 error
+	)
+	concurrently(
+		func() { sp, err1 = accumulateMixSpectra(ctx, left, right, sampleRate) },
+		func() { lufs, err2 = integratedLUFSCtx(ctx, chans, sampleRate) },
+		func() { pk, err3 = peaksCtx(ctx, chans, true) },
+	)
+	if err := cmp.Or(err1, err2, err3); err != nil {
+		return MixProfile{}, err
 	}
+	count := len(chans) * len(left)
 	crest := 0.0
-	if count > 0 && sumSq > 0 {
-		crest = amplitudeDB(peak) - amplitudeDB(math.Sqrt(sumSq/float64(count)))
+	if count > 0 && pk.energy > 0 {
+		crest = amplitudeDB(pk.samplePeak) - amplitudeDB(math.Sqrt(pk.energy/float64(count)))
 	}
 
-	sp := accumulateMixSpectra(left, right, sampleRate)
-	total := sp.sum(sp.mono, mixLoHz, mixHiHz)
 	bands := make([]BandLevel, 0, len(mixBandEdges))
-	for _, e := range mixBandEdges {
-		bands = append(bands, BandLevel{Label: e.label, LoHz: e.lo, HiHz: e.hi, DB: round2(ratioDB(sp.sum(sp.mono, e.lo, e.hi), total))})
+	for i, e := range mixBandEdges {
+		bands = append(bands, BandLevel{Label: e.label, LoHz: e.lo, HiHz: e.hi, DB: round2(ratioDB(sp.bands[i], sp.total))})
 	}
 
 	width := make([]BandWidth, 0, len(widthBandEdges))
-	for _, e := range widthBandEdges {
-		ll, rr, cross := sp.sum(sp.ll, e.lo, e.hi), sp.sum(sp.rr, e.lo, e.hi), sp.sum(sp.cross, e.lo, e.hi)
+	for i, e := range widthBandEdges {
+		ll, rr, cross := sp.width[i][0], sp.width[i][1], sp.width[i][2]
 		corr := 1.0 // nothing in the band: report "not wide" rather than NaN
 		if ll > 0 && rr > 0 {
 			corr = math.Max(-1, math.Min(1, cross/math.Sqrt(ll*rr)))
@@ -194,12 +265,12 @@ func measureMix(left, right []float64, sampleRate, channels int) MixProfile {
 		seconds = float64(len(left)) / float64(sampleRate)
 	}
 	return MixProfile{
-		LUFSIntegrated: round2(integratedLUFS(chans, sampleRate)),
-		TruePeakDBTP:   round2(truePeakDBTP(chans)),
-		SamplePeakDBFS: round2(amplitudeDB(peak)),
+		LUFSIntegrated: round2(lufs),
+		TruePeakDBTP:   round2(pk.truePeak),
+		SamplePeakDBFS: round2(amplitudeDB(pk.samplePeak)),
 		CrestDB:        round2(crest),
 		Bands:          bands,
 		Width:          width,
 		AnalyzedSec:    round2(seconds),
-	}
+	}, nil
 }

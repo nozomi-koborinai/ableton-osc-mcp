@@ -41,15 +41,8 @@ type DrumGrid struct {
 	Note         string     `json:"note"`
 }
 
-// estimateDrumGrid reads the onset envelope of three bands on a grid of
+// estimateDrumGridFrom reads the onset envelope of three bands on a grid of
 // sixteenths and folds it over two bars.
-func estimateDrumGrid(samples []float64, sampleRate int, grid BeatGrid) (DrumGrid, bool) {
-	if grid.Bars < drumMinBars || sampleRate <= 0 {
-		return DrumGrid{}, false
-	}
-	return estimateDrumGridFrom(onsetEnvelopes(samples, sampleRate), sampleRate, grid)
-}
-
 func estimateDrumGridFrom(onsets onsetLanes, sampleRate int, grid BeatGrid) (DrumGrid, bool) {
 	if grid.Bars < drumMinBars || sampleRate <= 0 {
 		return DrumGrid{}, false

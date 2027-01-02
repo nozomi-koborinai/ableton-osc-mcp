@@ -63,9 +63,9 @@ func TestFinalizeConvertsToTheDeliveryFormat(t *testing.T) {
 	source := writeTestWAV(t, "take.wav", left, right)
 	before, _ := os.ReadFile(source)
 
-	got, err := Finalize(source, DefaultFinalizeOptions())
+	got, err := Finalize(background, source, DefaultFinalizeOptions())
 	if err != nil {
-		t.Fatalf("Finalize() error = %v", err)
+		t.Fatalf("Finalize(background, ) error = %v", err)
 	}
 	if want := filepath.Join(filepath.Dir(source), "take_44k1_24b.wav"); got.OutputPath != want {
 		t.Errorf("output path = %s, want %s", got.OutputPath, want)
@@ -117,7 +117,7 @@ func TestFinalizeLiftsNoFurtherThanAllowed(t *testing.T) {
 	t.Parallel()
 
 	x := toneThenSilence(0.1, 2, 1) // -20 dBFS
-	got, err := Finalize(writeTestWAV(t, "quiet.wav", x, x), DefaultFinalizeOptions())
+	got, err := Finalize(background, writeTestWAV(t, "quiet.wav", x, x), DefaultFinalizeOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestFinalizeTurnsDownWhatIsOverTheCeiling(t *testing.T) {
 	t.Parallel()
 
 	x := toneThenSilence(0.99, 2, 1)
-	got, err := Finalize(writeTestWAV(t, "hot.wav", x, x), DefaultFinalizeOptions())
+	got, err := Finalize(background, writeTestWAV(t, "hot.wav", x, x), DefaultFinalizeOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestFinalizeFlagsWhatGainCannotFix(t *testing.T) {
 		for i, v := range clipped {
 			clipped[i] = math.Max(-1, math.Min(1, v)) // flat tops, the way an overloaded master records
 		}
-		got, err := Finalize(writeTestWAV(t, "clipped.wav", clipped, clipped), DefaultFinalizeOptions())
+		got, err := Finalize(background, writeTestWAV(t, "clipped.wav", clipped, clipped), DefaultFinalizeOptions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestFinalizeFlagsWhatGainCannotFix(t *testing.T) {
 	t.Run("ending_cut_off", func(t *testing.T) {
 		t.Parallel()
 		abrupt := resampleTestTone(1000, 0.5, 48000, 2) // the sound runs into the end of the file
-		got, err := Finalize(writeTestWAV(t, "abrupt.wav", abrupt, abrupt), DefaultFinalizeOptions())
+		got, err := Finalize(background, writeTestWAV(t, "abrupt.wav", abrupt, abrupt), DefaultFinalizeOptions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +179,7 @@ func TestFinalizeFlagsWhatGainCannotFix(t *testing.T) {
 	t.Run("leading_silence", func(t *testing.T) {
 		t.Parallel()
 		late := append(make([]float64, 24000), toneThenSilence(0.5, 2, 1)...)
-		got, err := Finalize(writeTestWAV(t, "late.wav", late, late), DefaultFinalizeOptions())
+		got, err := Finalize(background, writeTestWAV(t, "late.wav", late, late), DefaultFinalizeOptions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,19 +195,19 @@ func TestFinalizeNeverOverwritesUnlessTold(t *testing.T) {
 	x := toneThenSilence(0.5, 1, 1)
 	source := writeTestWAV(t, "song.wav", x, x)
 	opts := DefaultFinalizeOptions()
-	if _, err := Finalize(source, opts); err != nil {
+	if _, err := Finalize(background, source, opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Finalize(source, opts); !errors.Is(err, ErrOutputExists) {
+	if _, err := Finalize(background, source, opts); !errors.Is(err, ErrOutputExists) {
 		t.Errorf("second run: error = %v, want ErrOutputExists", err)
 	}
 	opts.Overwrite = true
-	if _, err := Finalize(source, opts); err != nil {
+	if _, err := Finalize(background, source, opts); err != nil {
 		t.Errorf("with overwrite: error = %v", err)
 	}
 	// The source is never a valid destination, whatever the flag says.
 	opts.OutputPath = source
-	if _, err := Finalize(source, opts); !errors.Is(err, ErrOutputExists) {
+	if _, err := Finalize(background, source, opts); !errors.Is(err, ErrOutputExists) {
 		t.Errorf("output = source: error = %v, want ErrOutputExists", err)
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(source)); len(entries) != 2 {
@@ -221,7 +221,7 @@ func TestFinalizeKeepsMonoAndWritesSixteenBit(t *testing.T) {
 	source := writeTestWAV(t, "mono.wav", toneThenSilence(0.5, 1, 1))
 	opts := DefaultFinalizeOptions()
 	opts.BitDepth, opts.SampleRate = 16, 48000
-	got, err := Finalize(source, opts)
+	got, err := Finalize(background, source, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,9 +242,9 @@ func TestFinalizeReadsAIFFAndChecksItsOptions(t *testing.T) {
 	}
 	opts := DefaultFinalizeOptions()
 	opts.TrimTail, opts.FadeOutSec = false, 0
-	got, err := Finalize(path, opts)
+	got, err := Finalize(background, path, opts)
 	if err != nil {
-		t.Fatalf("Finalize(aiff) error = %v", err)
+		t.Fatalf("Finalize(background, aiff) error = %v", err)
 	}
 	if math.Abs(got.DurationSec-2) > 0.001 || got.TrimmedSec != 0 {
 		t.Errorf("duration = %v, trimmed = %v; nothing was to be cut", got.DurationSec, got.TrimmedSec)
@@ -260,7 +260,7 @@ func TestFinalizeReadsAIFFAndChecksItsOptions(t *testing.T) {
 	} {
 		bad := DefaultFinalizeOptions()
 		change(&bad)
-		if _, err := Finalize(path, bad); err == nil {
+		if _, err := Finalize(background, path, bad); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
@@ -273,7 +273,7 @@ func TestFinalizeLeavesTheSubBassAlone(t *testing.T) {
 	x := append(resampleTestTone(40, 0.5, 48000, 3), make([]float64, 48000)...)
 	opts := DefaultFinalizeOptions()
 	opts.FadeOutSec = 0
-	got, err := Finalize(writeTestWAV(t, "sub.wav", x, x), opts)
+	got, err := Finalize(background, writeTestWAV(t, "sub.wav", x, x), opts)
 	if err != nil {
 		t.Fatal(err)
 	}

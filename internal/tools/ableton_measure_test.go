@@ -32,13 +32,13 @@ func (s *scriptedMeasureDeps) deps(f *fakeRecorder, store ReferenceStore) measur
 		recorder: recorder.MeasureDeps{
 			Record:   f.deps(),
 			Duration: func(string) (float64, error) { return 60, nil },
-			Analyze: func(_ string, opts audioanalyze.Options) (audioanalyze.Result, error) {
-				s.windows = append(s.windows, opts)
+			Analyze: func(_ context.Context, _ string, startSec, endSec float64) (audioanalyze.MixProfile, error) {
+				s.windows = append(s.windows, audioanalyze.Options{StartSec: startSec, EndSec: endSec})
 				mix := s.mixes[0]
 				if len(s.mixes) > 1 {
 					s.mixes = s.mixes[1:]
 				}
-				return audioanalyze.Result{MixProfile: &mix}, nil
+				return mix, nil
 			},
 		},
 		store: store,

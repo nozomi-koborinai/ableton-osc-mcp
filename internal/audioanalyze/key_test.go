@@ -15,11 +15,11 @@ func TestFFTSinePeak(t *testing.T) {
 	for i := range in {
 		in[i] = math.Sin(2 * math.Pi * freq * float64(i) / float64(sampleRate))
 	}
-	re, im := fftReal(in)
+	mags := newRealFFT(n).magnitudes(in, 0, n/2)
 	wantBin := int(freq * n / sampleRate)
 	peakBin, peakMag := 0, -1.0
 	for b := 1; b < n/2; b++ {
-		mag := math.Hypot(re[b], im[b])
+		mag := mags[b]
 		if mag > peakMag {
 			peakMag, peakBin = mag, b
 		}

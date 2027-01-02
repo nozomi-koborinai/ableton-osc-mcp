@@ -18,11 +18,10 @@ type Onset struct {
 	Strength float64 `json:"strength"`
 }
 
-func estimateBPM(samples []float64, sampleRate int) (float64, float64) {
-	if len(samples) < sampleRate || sampleRate <= 0 {
+func estimateBPMFrom(env []float64, n, sampleRate int) (float64, float64) {
+	if n < sampleRate || sampleRate <= 0 {
 		return 0, 0
 	}
-	env := energyEnvelope(samples, envelopeHop)
 	if len(env) < 8 {
 		return 0, 0
 	}
@@ -110,11 +109,10 @@ func energyEnvelope(samples []float64, hop int) []float64 {
 	return out
 }
 
-// detectOnsets finds transients via peaks in the energy envelope. Each onset
+// detectOnsetsFrom finds transients via peaks in the energy envelope. Each onset
 // carries its time in seconds and a strength normalized 0..1 against the loudest
 // peak. Beat is filled in by the caller once tempo is known.
-func detectOnsets(samples []float64, sampleRate int) []Onset {
-	env := energyEnvelope(samples, envelopeHop)
+func detectOnsetsFrom(env []float64, sampleRate int) []Onset {
 	if len(env) < 3 {
 		return nil
 	}
