@@ -265,8 +265,8 @@ func TestDiagnoseReportsTheDBMixerCapability(t *testing.T) {
 	old := readyDiagnoseStub()
 	delete(old.results, "/live/track/get/volume_db")
 	missing := find(diagnoseAbleton(context.Background(), live.New(old), settings, false))
-	if missing == nil || missing.OK || !strings.Contains(missing.NextStep, "master.py") {
-		t.Fatalf("mixer_db on an old patch = %+v, want not ok with a next step naming both patch files", missing)
+	if missing == nil || missing.OK || !strings.Contains(missing.NextStep, "install-patch") {
+		t.Fatalf("mixer_db on an old patch = %+v, want not ok with a next step naming install-patch", missing)
 	}
 }
 

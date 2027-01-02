@@ -24,7 +24,7 @@ func dbPatchMissingError() error {
 	return &actionerr.Error{
 		Code:     "mixer_db_patch_missing",
 		Message:  "this AbletonOSC install has no dB mixer handlers",
-		NextStep: "Copy remote-script/abletonosc/browser.py and master.py into AbletonOSC again, then restart Live (or send /live/api/reload). Raw values (0.0-1.0) keep working meanwhile.",
+		NextStep: "Run `ableton-osc-mcp install-patch`, then restart Live (or send /live/api/reload). Raw values (0.0-1.0) keep working meanwhile.",
 		Err:      live.ErrMixerDBPatchMissing,
 	}
 }
