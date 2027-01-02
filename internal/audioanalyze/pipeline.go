@@ -8,13 +8,30 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
-const (
-	maxFileBytes      = 80 << 20 // 80 MiB
-	maxAnalyzeSamples = 44100 * 60
-)
+// MaxAnalyzeSec is the longest stretch of audio one analysis reads. Samples
+// are streamed, so 20 minutes take about 70 MiB and a second at 44.1 kHz, and
+// about 160 MiB and four seconds at 192 kHz. A URL source holds its 16-bit
+// stream as well, another 200 MiB.
+const MaxAnalyzeSec = 20 * 60
+
+// maxFullRate is the highest sample rate that gets all of MaxAnalyzeSec.
+// Above it the limit shrinks, so that no analysis reads more samples.
+const maxFullRate = 192000
+
+// ErrTooLong marks audio longer than one analysis reads.
+var ErrTooLong = errors.New("audio too long to analyze at once")
+
+// maxAnalyzeSec is the longest stretch analyzed at sampleRate.
+func maxAnalyzeSec(sampleRate int) int {
+	if sampleRate <= maxFullRate {
+		return MaxAnalyzeSec
+	}
+	return max(1, int(int64(MaxAnalyzeSec)*maxFullRate/int64(sampleRate)))
+}
 
 // MinWindowSec is the shortest stretch of audio worth analyzing. Callers that
 // decide the window themselves (a recording of N bars) should check against it
@@ -34,17 +51,24 @@ type Options struct {
 	DownbeatSet bool    // DownbeatSec was given (zero is a bar line like any other)
 }
 
+func checkWindow(opts Options) error {
+	if opts.StartSec < 0 || opts.EndSec < 0 {
+		return errors.New("start_sec and end_sec must be >= 0")
+	}
+	if opts.EndSec != 0 && opts.EndSec <= opts.StartSec {
+		return errors.New("end_sec must be greater than start_sec")
+	}
+	return nil
+}
+
 // windowFrames picks the frames of [StartSec, EndSec) out of a source. It
 // returns the window actually used, or a zero window when none was asked for.
 func windowFrames(src *audioSource, opts Options) (from, to int, window [2]float64, err error) {
 	if opts.StartSec == 0 && opts.EndSec == 0 {
 		return 0, src.frames, window, nil
 	}
-	if opts.StartSec < 0 || opts.EndSec < 0 {
-		return 0, 0, window, errors.New("start_sec and end_sec must be >= 0")
-	}
-	if opts.EndSec != 0 && opts.EndSec <= opts.StartSec {
-		return 0, 0, window, errors.New("end_sec must be greater than start_sec")
+	if err := checkWindow(opts); err != nil {
+		return 0, 0, window, err
 	}
 	rate := float64(src.sampleRate)
 	total := float64(src.frames) / rate
@@ -61,6 +85,43 @@ func windowFrames(src *audioSource, opts Options) (from, to int, window [2]float
 	return int(opts.StartSec * rate), min(int(end*rate), src.frames), [2]float64{opts.StartSec, end}, nil
 }
 
+// analysisFrames is windowFrames held to the longest stretch one analysis reads.
+func analysisFrames(src *audioSource, opts Options) (from, to int, window [2]float64, err error) {
+	from, to, window, err = windowFrames(src, opts)
+	if err != nil {
+		return 0, 0, window, err
+	}
+	if limit := maxAnalyzeSec(src.sampleRate); to-from > limit*src.sampleRate {
+		asked := float64(to-from) / float64(src.sampleRate)
+		return 0, 0, window, fmt.Errorf("%w: %s s asked for, at most %d s at %d Hz; choose a part with start_sec and end_sec",
+			ErrTooLong, secondsUp(asked), limit, src.sampleRate)
+	}
+	return from, to, window, nil
+}
+
+// seconds writes a time without trailing zeros.
+func seconds(sec float64) string { return strconv.FormatFloat(sec, 'f', -1, 64) }
+
+// secondsUp writes a duration rounded up to a tenth, so that it never reads
+// as the limit it exceeds.
+func secondsUp(sec float64) string { return seconds(math.Ceil(sec*10-1e-9) / 10) }
+
+// Truncation says that a list in a Result holds only its first entries.
+type Truncation struct {
+	Field    string  `json:"field" jsonschema:"The list that was cut short"`
+	Shown    int     `json:"shown"`
+	Total    int     `json:"total" jsonschema:"Entries found over the whole analyzed audio"`
+	UntilSec float64 `json:"until_sec" jsonschema:"Time of the first entry left out; pass it as start_sec (plus range_start_sec) to see the rest"`
+}
+
+// capList keeps the first limit entries of a list and records the cut.
+func capList[T any](cuts []Truncation, field string, list []T, limit int, at func(T) float64) ([]T, []Truncation) {
+	if len(list) <= limit {
+		return list, cuts
+	}
+	return list[:limit:limit], append(cuts, Truncation{Field: field, Shown: limit, Total: len(list), UntilSec: at(list[limit])})
+}
+
 type Result struct {
 	Path              string            `json:"path"`
 	Format            string            `json:"format"`
@@ -72,10 +133,12 @@ type Result struct {
 	EstimatedBPM      float64           `json:"estimated_bpm"`
 	BPMConfidence     float64           `json:"bpm_confidence"`
 	BPMAlternatives   []TempoHypothesis `json:"bpm_alternatives,omitempty"`
-	OnsetCount        int               `json:"onset_count"`
+	OnsetCount        int               `json:"onset_count" jsonschema:"All onsets in the analyzed audio, also those left out of onsets"`
 	Onsets            []Onset           `json:"onsets,omitempty"`
-	RhythmDensity     float64           `json:"rhythm_density,omitempty" jsonschema:"Onsets per bar at estimated BPM"`
-	RMSPerBeat        []float64         `json:"rms_per_beat,omitempty" jsonschema:"RMS level per beat for chop/energy decisions"`
+	RhythmDensity     float64           `json:"rhythm_density,omitempty" jsonschema:"Onsets per bar at estimated BPM over the whole analyzed audio"`
+	RMSPerBeat        []float64         `json:"rms_per_beat,omitempty" jsonschema:"RMS level per beat over the whole analyzed audio, for chop/energy decisions"`
+	RMSBeatsPerPoint  int               `json:"rms_beats_per_point,omitempty" jsonschema:"Set on long audio: each rms_per_beat value spans this many beats. Without it, one beat each"`
+	Truncated         []Truncation      `json:"truncated,omitempty" jsonschema:"Lists that show only their beginning. Counts and aggregates still cover everything"`
 	BandBalance       *BandBalance      `json:"band_balance,omitempty"`
 	SuggestedWarpMode string            `json:"suggested_warp_mode"`
 	Key               string            `json:"key,omitempty"`
@@ -86,6 +149,7 @@ type Result struct {
 	Grid              *BeatGrid         `json:"grid,omitempty"`
 	Harmony           *Harmony          `json:"harmony,omitempty"`
 	DrumGrid          *DrumGrid         `json:"drum_grid,omitempty"`
+	DeepAnalyzedSec   float64           `json:"deep_analyzed_sec,omitempty" jsonschema:"Seconds from the start of the analyzed audio that grid, harmony and drum_grid describe"`
 	DeepNote          string            `json:"deep_note,omitempty"`
 	ChordProgression  []ChordSegment    `json:"chord_progression,omitempty"`
 	ChordSummary      string            `json:"chord_summary,omitempty"`
@@ -96,13 +160,14 @@ type Result struct {
 	StereoWidth       float64           `json:"stereo_width"`
 	RangeStartSec     float64           `json:"range_start_sec,omitempty" jsonschema:"Set when a window was requested; everything reported describes the window"`
 	RangeEndSec       float64           `json:"range_end_sec,omitempty"`
+	SourceTruncated   bool              `json:"source_truncated,omitempty" jsonschema:"The URL source goes on past range_end_sec, where the length limit of one analysis cut it"`
 	MixProfile        *MixProfile       `json:"mix_profile,omitempty"`
 	LengthBarsAtBPM   float64           `json:"length_bars_at_project_tempo,omitempty"`
 	Note              string            `json:"note"`
 }
 
-// ProbeDuration reads the headers of a local WAV or AIFF file and returns its
-// length in seconds, without decoding any audio.
+// ProbeDuration reads the headers of a local WAV or AIFF file of any size and
+// returns its length in seconds, without decoding any audio.
 func ProbeDuration(path string) (float64, error) {
 	abs, err := validateLocalAudioPath(path)
 	if err != nil {
@@ -113,7 +178,7 @@ func ProbeDuration(path string) (float64, error) {
 		return 0, fmt.Errorf("open audio file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	src, err := openFileSource(f, maxFileBytes+1)
+	src, err := openFileSource(f)
 	if err != nil {
 		return 0, err
 	}
@@ -150,15 +215,11 @@ func MeasureMixFile(ctx context.Context, path string, startSec, endSec float64) 
 		return MixProfile{}, err
 	}
 	defer func() { _ = f.Close() }()
-	from, to, _, err := windowFrames(src, Options{StartSec: startSec, EndSec: endSec})
+	from, to, _, err := analysisFrames(src, Options{StartSec: startSec, EndSec: endSec})
 	if err != nil {
 		return MixProfile{}, err
 	}
-	audio, err := src.decode(ctx, from, to, false)
-	if err != nil {
-		return MixProfile{}, err
-	}
-	return measureMixCtx(ctx, audio.left, audio.right, audio.sampleRate, audio.channels)
+	return measureMixCtx(ctx, src.signal(from, to), src.sampleRate, nil)
 }
 
 func openAnalysisFile(path string) (string, *audioSource, *os.File, error) {
@@ -177,15 +238,12 @@ func openAnalysisFile(path string) (string, *audioSource, *os.File, error) {
 	if info.Size() <= 0 {
 		return "", nil, nil, errors.New("audio file is empty")
 	}
-	if info.Size() > maxFileBytes {
-		return "", nil, nil, fmt.Errorf("audio file too large (%d bytes); max is %d", info.Size(), maxFileBytes)
-	}
 
 	f, err := os.Open(abs)
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("open audio file: %w", err)
 	}
-	src, err := openFileSource(f, maxFileBytes+1)
+	src, err := openFileSource(f)
 	if err == nil && src.sampleRate <= 0 {
 		err = errors.New("no audio samples decoded")
 	}
@@ -196,21 +254,10 @@ func openAnalysisFile(path string) (string, *audioSource, *os.File, error) {
 	return abs, src, f, nil
 }
 
-// analyzeBytes decodes WAV or AIFF audio from b and computes sampling- and
-// mix-oriented metadata. Path and Note are left for the caller to fill in.
-func analyzeBytes(ctx context.Context, b []byte, opts Options) (Result, error) {
-	src, err := openBytesSource(b[:min(len(b), maxFileBytes+1)])
-	if err != nil {
-		return Result{}, err
-	}
-	if src.sampleRate <= 0 {
-		return Result{}, errors.New("no audio samples decoded")
-	}
-	return analyzeSource(ctx, src, opts)
-}
-
+// analyzeSource computes sampling- and mix-oriented metadata. Path and Note
+// are left for the caller to fill in.
 func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result, error) {
-	from, to, window, err := windowFrames(src, opts)
+	from, to, window, err := analysisFrames(src, opts)
 	if err != nil {
 		return Result{}, err
 	}
@@ -226,50 +273,53 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 			return Result{}, fmt.Errorf("downbeat_sec %.2f is beyond the %d s the deep analysis reads; move the window there with start_sec and give the downbeat from its start", opts.DownbeatSec, deepMaxSec)
 		}
 	}
-	audio, err := src.decode(ctx, from, to, true)
-	if err != nil {
-		return Result{}, err
-	}
+	sig := src.signal(from, to)
 	projectTempo := opts.ProjectTempo
-	mono := audio.mono
-	sampleRate := audio.sampleRate
-	channels := audio.channels
+	sampleRate := src.sampleRate
+	channels := src.channels
+	duration := float64(sig.n) / float64(sampleRate)
 
-	duration := float64(len(mono)) / float64(sampleRate)
-	analyze := mono
-	if len(analyze) > maxAnalyzeSamples {
-		analyze = analyze[:maxAnalyzeSamples]
-	}
-
-	// Independent measurements run side by side.
+	// Independent measurements run side by side, each reading the samples it
+	// needs from the source.
 	var (
-		peak, rms, width, bpm, confidence float64
+		sc                                *scanResult
+		bpm, confidence                   float64
 		onsetList                         []Onset
 		spec                              *spectrum
 		mix                               MixProfile
 		deep                              deepInput
-		errSpec, errMix, errDeep          error
+		errSpec, errMix, errDeep, errScan error
+		errTempo                          error
 	)
+	scanned := make(chan struct{})
 	tasks := []func(){
 		func() {
-			spec, errSpec = computeSpectrum(ctx, mono, sampleRate, spectrumNeeds{centroid: true, bands: true})
+			spec, errSpec = computeSpectrum(ctx, sig, sampleRate, spectrumNeeds{centroid: true, bands: true})
 		},
-		func() { mix, errMix = measureMixCtx(ctx, audio.left, audio.right, sampleRate, channels) },
-		func() { peak, rms = levels(mono) },
-		func() { width = stereoWidth(audio.left, audio.right, channels) },
 		func() {
-			env := energyEnvelope(analyze, envelopeHop)
-			bpm, confidence = estimateBPMFrom(env, len(analyze), sampleRate)
-			onsetList = detectOnsetsFrom(env, sampleRate)
+			mix, errMix = measureMixCtx(ctx, sig, sampleRate, func() (*scanResult, error) {
+				<-scanned
+				return sc, errScan
+			})
+		},
+		func() {
+			sc, errScan = scan(ctx, sig, true)
+			close(scanned)
+			if errScan != nil {
+				return
+			}
+			bpm, confidence, errTempo = estimateBPMFrom(ctx, sc.envelope, sig.n, sampleRate)
+			onsetList = detectOnsetsFrom(sc.envelope, sampleRate)
 		},
 	}
 	if opts.Deep {
-		tasks = append(tasks, func() { deep, errDeep = prepareDeep(ctx, mono, sampleRate) })
+		tasks = append(tasks, func() { deep, errDeep = prepareDeep(ctx, sig, sampleRate) })
 	}
 	concurrently(tasks...)
-	if err := errors.Join(errSpec, errMix, errDeep, ctx.Err()); err != nil {
-		return Result{}, cmp.Or(ctx.Err(), err)
+	if err := cmp.Or(ctx.Err(), errSpec, errMix, errDeep, errScan, errTempo); err != nil {
+		return Result{}, err
 	}
+	peak, rms := sc.peak, sc.rms()
 
 	onsets := len(onsetList)
 	warpMode := "beats"
@@ -290,24 +340,19 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 		OnsetCount:        onsets,
 		SuggestedWarpMode: warpMode,
 	}
-	frames := spec.framesIn(len(analyze))
+	frames := spec.frames
 	tuning := spec.tuning(frames)
 	out.Tuning = &tuning
 	correction := tuning.correction()
 
-	// Sections read untuned chroma over everything; key, chords and the
-	// downbeat read tuned chroma over their own stretch.
-	tunedFrames := frames
-	if opts.Deep {
-		tunedFrames = max(frames, spec.framesIn(deep.n))
-	}
-	plain := spec.chroma(spec.frames, 0, keyMinFreq, keyMaxFreq)
+	// Sections read untuned chroma; key, chords and the downbeat read tuned chroma.
+	plain := spec.chroma(frames, 0, keyMinFreq, keyMaxFreq)
 	tuned := plain
 	if correction != 0 {
-		tuned = spec.chroma(tunedFrames, correction, keyMinFreq, keyMaxFreq)
+		tuned = spec.chroma(frames, correction, keyMinFreq, keyMaxFreq)
 	}
 
-	key, keyOK := keyOf(sumChroma(tuned[:frames]))
+	key, keyOK := keyOf(sumChroma(tuned))
 	if keyOK {
 		out.Key = key.Tonic
 		out.Scale = key.Scale
@@ -330,49 +375,61 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 		sections []Section
 		sectOK   bool
 		deepOut  Result
+		rmsList  []float64
+		rmsGroup int
+		errRMS   error
 	)
+	beatBPM := bpm
+	if beatBPM <= 0 {
+		beatBPM = projectTempo
+	}
 	concurrently(
 		func() {
 			if opts.Deep {
 				deepOut.DeepNote, errDeep = analyzeDeep(ctx, &deepOut, spec, tuned, deep, sampleRate, opts, bpm, correction, key, keyOK)
 			}
 		},
-		func() { chords, summary, chordsOK = chordsOf(tuned[:frames], sampleRate) },
-		// Structure uses the full decoded audio (URL sources are already capped at
-		// fetch time), so local files get whole-track sections.
+		func() { chords, summary, chordsOK = chordsOf(tuned, sampleRate) },
 		func() { sections, sectOK = sectionsOf(plain, sampleRate) },
+		func() { rmsList, rmsGroup, errRMS = rmsEnvelope(ctx, sig, sampleRate, beatBPM) },
 	)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if errDeep != nil {
-		return Result{}, errDeep
+	if err := cmp.Or(errDeep, errRMS); err != nil {
+		return Result{}, err
 	}
+	onsetList, out.Truncated = capList(out.Truncated, "onsets", onsetList, maxOnsets, func(o Onset) float64 { return o.Sec })
 	if chordsOK {
-		out.ChordProgression = chords
+		out.ChordProgression, out.Truncated = capList(out.Truncated, "chord_progression", chords, maxChordsListed, func(c ChordSegment) float64 { return c.StartSec })
 		out.ChordSummary = summary
 	}
 	out.Grid, out.Harmony, out.DrumGrid, out.DeepNote = deepOut.Grid, deepOut.Harmony, deepOut.DrumGrid, deepOut.DeepNote
+	if opts.Deep {
+		out.DeepAnalyzedSec = round2(float64(deep.n) / float64(sampleRate))
+		if deep.n < sig.n {
+			out.DeepNote = strings.TrimSpace(fmt.Sprintf("Deep analysis covers only the first %d s of %s s; tempo, tuning and key come from the whole audio. Choose another part with start_sec and end_sec. ", deepMaxSec, secondsUp(duration)) + out.DeepNote)
+		}
+	}
 	if sectOK {
 		out.Sections = sections
 	}
 	out.BrightnessHz = round1(spec.meanCentroid())
 	out.CrestFactorDB = round2(crestOf(peak, rms))
-	out.StereoWidth = round2(width)
+	out.StereoWidth = round2(sc.stereoWidth())
 	bands := BandBalance{}
-	if b, ok := spec.bandBalance(frames); ok {
+	if b, ok := spec.bandBalance(); ok {
 		bands = b
 		out.BandBalance = &b
-	}
-	beatBPM := bpm
-	if beatBPM <= 0 {
-		beatBPM = projectTempo
 	}
 	if beatBPM > 0 {
 		for i := range onsetList {
 			onsetList[i].Beat = round2(onsetList[i].Sec * beatBPM / 60.0)
 		}
-		out.RMSPerBeat = rmsEnvelopePerBeat(analyze, sampleRate, beatBPM)
+		out.RMSPerBeat = rmsList
+		if rmsGroup > 1 {
+			out.RMSBeatsPerPoint = rmsGroup
+		}
 		out.RhythmDensity = rhythmDensityOnsetsPerBar(onsets, duration, beatBPM)
 	}
 	out.Onsets = onsetList
@@ -407,45 +464,6 @@ func validateLocalAudioPath(path string) (string, error) {
 		return "", errors.New("only local .wav, .aif, or .aiff files are supported")
 	}
 	return filepath.Clean(path), nil
-}
-
-func levels(samples []float64) (peak, rms float64) {
-	if len(samples) == 0 {
-		return 0, 0
-	}
-	peak, sumSq := peakAndEnergy(samples)
-	return peak, math.Sqrt(sumSq / float64(len(samples)))
-}
-
-// peakAndEnergy returns the largest |sample| and the sum of squares, summed
-// in fixed chunks so that the result is the same on any number of cores.
-func peakAndEnergy(x []float64) (peak, sumSq float64) {
-	const chunk = 1 << 16
-	parts := make([][2]float64, chunkCount(len(x), chunk))
-	_ = parallelChunks(background, len(x), chunk, noScratch, func(_ struct{}, c, from, to int) {
-		parts[c] = [2]float64{absMax(x[from:to]), sumSquares(x[from:to])}
-	})
-	for _, p := range parts {
-		peak = max(peak, p[0])
-		sumSq += p[1]
-	}
-	return peak, sumSq
-}
-
-func sumSquares(x []float64) float64 {
-	var s0, s1, s2, s3 float64
-	for len(x) >= 4 {
-		v := (*[4]float64)(x)
-		s0 += v[0] * v[0]
-		s1 += v[1] * v[1]
-		s2 += v[2] * v[2]
-		s3 += v[3] * v[3]
-		x = x[4:]
-	}
-	for _, v := range x {
-		s0 += v * v
-	}
-	return (s0 + s1) + (s2 + s3)
 }
 
 func round1(v float64) float64 {

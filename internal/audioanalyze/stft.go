@@ -42,12 +42,12 @@ func (s *spectrum) frame(f int) []float64 {
 	return s.mags[f*w : (f+1)*w]
 }
 
-func computeSpectrum(ctx context.Context, samples []float64, sampleRate int, needs spectrumNeeds) (*spectrum, error) {
+func computeSpectrum(ctx context.Context, sig *signal, sampleRate int, needs spectrumNeeds) (*spectrum, error) {
 	s := &spectrum{sampleRate: sampleRate}
 	if sampleRate <= 0 {
 		return s, nil
 	}
-	s.frames = frameCount(len(samples), keyFrameSize, keyHopSize)
+	s.frames = frameCount(sig.n, keyFrameSize, keyHopSize)
 	s.lo, s.hi = chromaBins(sampleRate, keyMinFreq, keyMaxFreq)
 	s.hi = min(keyFrameSize/2, s.hi+1) // tuning reads one neighbour beyond
 	width := max(0, s.hi-s.lo+1)
@@ -56,16 +56,23 @@ func computeSpectrum(ctx context.Context, samples []float64, sampleRate int, nee
 		s.centroid = make([]float64, s.frames)
 	}
 	if needs.bands {
-		s.bands = make([][3]float64, min(s.frames, maxBandFrames))
+		s.bands = make([][3]float64, s.frames)
 	}
 	freq := make([]float64, keyFrameSize/2)
 	for k := range freq {
 		freq[k] = float64(k) * float64(sampleRate) / float64(keyFrameSize)
 	}
-	err := parallelChunks(ctx, s.frames, 32, func() *realFFT { return newRealFFT(keyFrameSize) },
-		func(fft *realFFT, _, from, to int) {
+	type scratch struct {
+		fft *realFFT
+		rd  *signalReader
+	}
+	err := parallelChunks(ctx, s.frames, 32, func() scratch { return scratch{newRealFFT(keyFrameSize), sig.reader()} },
+		func(sc scratch, _, from, to int) {
+			fft := sc.fft
+			base := from * keyHopSize
+			samples := sc.rd.downmix(base, (to-1)*keyHopSize+keyFrameSize)
 			for f := from; f < to; f++ {
-				x := samples[f*keyHopSize:]
+				x := samples[f*keyHopSize-base:]
 				full := needs.centroid || f < len(s.bands)
 				var mag []float64
 				if full {
@@ -106,7 +113,7 @@ func computeSpectrum(ctx context.Context, samples []float64, sampleRate int, nee
 				}
 			}
 		})
-	return s, err
+	return s, sig.done(err)
 }
 
 // framesIn is how many frames fit into the first n samples.

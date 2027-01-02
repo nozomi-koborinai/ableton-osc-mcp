@@ -7,15 +7,15 @@
  "peak_level": 0.6466064453125,
  "rms_level": 0.11419312913825126,
  "estimated_bpm": 93.8,
- "bpm_confidence": 0.51,
+ "bpm_confidence": 0.5,
  "bpm_alternatives": [
   {
    "bpm": 93.8,
-   "confidence": 0.51,
+   "confidence": 0.5,
    "label": "primary"
   }
  ],
- "onset_count": 178,
+ "onset_count": 188,
  "onsets": [
   {
    "beat": 0,
@@ -171,11 +171,6 @@
    "beat": 23.11,
    "sec": 14.78,
    "strength": 0.58
-  },
-  {
-   "beat": 23.28,
-   "sec": 14.89,
-   "strength": 0.46
   },
   {
    "beat": 23.45,
@@ -906,9 +901,64 @@
    "beat": 102.84,
    "sec": 65.78,
    "strength": 0.65
+  },
+  {
+   "beat": 103.51,
+   "sec": 66.21,
+   "strength": 0.79
+  },
+  {
+   "beat": 103.7,
+   "sec": 66.33,
+   "strength": 0.46
+  },
+  {
+   "beat": 103.85,
+   "sec": 66.43,
+   "strength": 0.49
+  },
+  {
+   "beat": 104.51,
+   "sec": 66.85,
+   "strength": 0.66
+  },
+  {
+   "beat": 104.63,
+   "sec": 66.93,
+   "strength": 0.77
+  },
+  {
+   "beat": 105.06,
+   "sec": 67.2,
+   "strength": 0.48
+  },
+  {
+   "beat": 105.18,
+   "sec": 67.28,
+   "strength": 0.52
+  },
+  {
+   "beat": 105.51,
+   "sec": 67.49,
+   "strength": 0.67
+  },
+  {
+   "beat": 106.2,
+   "sec": 67.93,
+   "strength": 0.83
+  },
+  {
+   "beat": 106.32,
+   "sec": 68.01,
+   "strength": 0.56
+  },
+  {
+   "beat": 106.54,
+   "sec": 68.15,
+   "strength": 0.49
   }
  ],
- "rhythm_density": 6.51,
+ "rhythm_density": 6.87,
  "rms_per_beat": [
   0.157,
   0.131,
@@ -1012,7 +1062,13 @@
   0.147,
   0.145,
   0.133,
-  0.151
+  0.151,
+  0.128,
+  0.142,
+  0.131,
+  0.125,
+  0.042,
+  0.016
  ],
  "band_balance": {
   "low": 0.82,
@@ -1033,14 +1089,14 @@
   {
    "tonic": "G",
    "scale": "major",
-   "confidence": 0.74,
+   "confidence": 0.73,
    "label": "alternative"
   }
  ],
  "tuning": {
-  "cents": 0.06,
+  "cents": 0.08,
   "confidence": 0.95,
-  "a4_hz": 440.01
+  "a4_hz": 440.02
  },
  "chord_progression": [
   {
@@ -1120,9 +1176,21 @@
    "duration_sec": 6.16,
    "chord": "N.C.",
    "confidence": 0.18
+  },
+  {
+   "start_sec": 66.05,
+   "duration_sec": 0.77,
+   "chord": "A#m",
+   "confidence": 0.32
+  },
+  {
+   "start_sec": 66.82,
+   "duration_sec": 3.13,
+   "chord": "N.C.",
+   "confidence": 0.16
   }
  ],
- "chord_summary": "G | G | A#m | A#m | G | A#m",
+ "chord_summary": "G | G | A#m | A#m | G | A#m | A#m",
  "sections": [
   {
    "start_sec": 0,
@@ -1158,7 +1226,7 @@
  "match_axes": [
   {
    "name": "drum_density",
-   "score": 0.46,
+   "score": 0.49,
    "hint": "medium density — pocket and placement matter more than busyness"
   },
   {

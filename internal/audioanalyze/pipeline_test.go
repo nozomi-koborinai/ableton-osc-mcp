@@ -135,20 +135,22 @@ func TestEveryStageHonoursCancellation(t *testing.T) {
 	l, r := defaultSong(8).render()
 	ctx, cancel := context.WithCancel(background)
 	cancel()
-	in, err := prepareDeep(background, l, 44100)
+	m, st := monoSignal(l), memorySignal(l, r)
+	in, err := prepareDeep(background, m, 44100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, _ := computeSpectrum(background, l, 44100, spectrumNeeds{})
+	spec, _ := computeSpectrum(background, m, 44100, spectrumNeeds{})
 	chans := [][]float64{l, r}
 	for name, stage := range map[string]func() error{
-		"spectrum": func() error { _, err := computeSpectrum(ctx, l, 44100, spectrumNeeds{}); return err },
-		"mix":      func() error { _, err := accumulateMixSpectra(ctx, l, r, 44100); return err },
-		"loudness": func() error { _, err := integratedLUFSCtx(ctx, chans, 44100); return err },
-		"peak":     func() error { _, err := truePeakCtx(ctx, chans); return err },
+		"spectrum": func() error { _, err := computeSpectrum(ctx, m, 44100, spectrumNeeds{}); return err },
+		"mix":      func() error { _, err := accumulateMixSpectra(ctx, st, 44100); return err },
+		"loudness": func() error { _, err := integratedLUFSCtx(ctx, st, 44100); return err },
+		"peak":     func() error { _, err := truePeakCtx(ctx, st); return err },
+		"scan":     func() error { _, err := scan(ctx, st, true); return err },
 		"resample": func() error { _, err := resampleChannels(ctx, chans, 48000, 44100); return err },
-		"onsets":   func() error { _, err := onsetEnvelopesCtx(ctx, l, 44100); return err },
-		"low band": func() error { _, err := decimateLowBand(ctx, l, 44100); return err },
+		"onsets":   func() error { _, err := onsetEnvelopesCtx(ctx, m, 44100); return err },
+		"low band": func() error { _, err := decimateLowBand(ctx, m, 44100); return err },
 		"grid": func() error {
 			_, _, err := beatGridCtx(ctx, in.onsets, len(l), 44100, beatGridOptions{BPM: 120}, nil)
 			return err

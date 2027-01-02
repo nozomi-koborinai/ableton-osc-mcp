@@ -150,7 +150,7 @@ func Finalize(ctx context.Context, path string, opts FinalizeOptions) (FinalizeR
 	}
 
 	// Gain alone, measured after the conversion: resampling moves inter-sample peaks.
-	truePeak, err := truePeakCtx(ctx, channels)
+	truePeak, err := truePeakCtx(ctx, memorySignal(channels...))
 	if err != nil {
 		return FinalizeResult{}, err
 	}
@@ -232,21 +232,15 @@ func decodeForDelivery(ctx context.Context, path string) ([][]float64, int, erro
 		return nil, 0, fmt.Errorf("open audio file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	src, err := openFileSource(f, maxFinalizeBytes+1)
+	src, err := openFileSource(f)
 	if err != nil {
 		return nil, 0, err
 	}
 	if src.sampleRate <= 0 {
 		return nil, 0, errors.New("no audio samples decoded")
 	}
-	audio, err := src.decode(ctx, 0, src.frames, false)
-	if err != nil {
-		return nil, 0, err
-	}
-	if audio.channels < 2 {
-		return [][]float64{audio.left}, audio.sampleRate, nil
-	}
-	return [][]float64{audio.left, audio.right}, audio.sampleRate, nil
+	channels, err := src.decodeAll(ctx)
+	return channels, src.sampleRate, err
 }
 
 func measureLevels(ctx context.Context, channels [][]float64, sampleRate int) (AudioLevels, error) {
@@ -255,10 +249,10 @@ func measureLevels(ctx context.Context, channels [][]float64, sampleRate int) (A
 	concurrently(
 		func() {
 			var pk peakLevels
-			pk, err1 = peaksCtx(ctx, channels, false)
+			pk, err1 = peaksCtx(ctx, memorySignal(channels...))
 			l.TruePeakDBTP, l.SamplePeakDBFS = pk.truePeak, amplitudeDB(pk.samplePeak)
 		},
-		func() { l.LUFSIntegrated, err2 = integratedLUFSCtx(ctx, channels, sampleRate) },
+		func() { l.LUFSIntegrated, err2 = integratedLUFSCtx(ctx, memorySignal(channels...), sampleRate) },
 	)
 	return l, cmp.Or(err1, err2)
 }

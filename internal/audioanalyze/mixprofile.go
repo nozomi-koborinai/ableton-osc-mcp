@@ -82,9 +82,9 @@ func binRange(binHz, lo, hi float64) (int, int) {
 
 // accumulateMixSpectra transforms left and right together, left in the real
 // and right in the imaginary part of one complex FFT.
-func accumulateMixSpectra(ctx context.Context, left, right []float64, sampleRate int) (*mixSpectra, error) {
+func accumulateMixSpectra(ctx context.Context, sig *signal, sampleRate int) (*mixSpectra, error) {
 	out := newMixSpectra()
-	n := len(left)
+	n := sig.n
 	if n == 0 {
 		return out, nil
 	}
@@ -106,10 +106,13 @@ func accumulateMixSpectra(ctx context.Context, left, right []float64, sampleRate
 	if n > mixFrameSize {
 		frames = 1 + (n-mixFrameSize)/mixHopSize
 	} else if n < mixFrameSize {
+		left, right := sig.reader().stereo(0, n)
 		l, r := make([]float64, mixFrameSize), make([]float64, mixFrameSize)
 		copy(l, left)
 		copy(r, right)
-		left, right = l, r
+		padded := memorySignal(l, r)
+		padded.fail = sig.fail
+		sig = padded
 	}
 
 	const chunk = 16
@@ -117,17 +120,23 @@ func accumulateMixSpectra(ctx context.Context, left, right []float64, sampleRate
 	window := tablesFor(mixFrameSize).window
 	plan := planFFT(mixFrameSize)
 	rev := plan.rev
-	type scratch struct{ re, im, mono []float64 }
+	type scratch struct {
+		re, im, mono []float64
+		rd           *signalReader
+	}
 	err := parallelChunks(ctx, frames, chunk, func() scratch {
 		re, im := fftBuffers(mixFrameSize)
-		return scratch{re, im, make([]float64, mixFrameSize/2)}
+		return scratch{re, im, make([]float64, mixFrameSize/2), sig.reader()}
 	}, func(sc scratch, c, from, to int) {
 		re, im, mono := sc.re, sc.im, sc.mono
 		clear(mono)
 		acc := newMixSpectra()
+		base := from * mixHopSize
+		left, right := sc.rd.stereo(base, (to-1)*mixHopSize+mixFrameSize)
 		for f := from; f < to; f++ {
-			l := left[f*mixHopSize : f*mixHopSize+mixFrameSize]
-			r := right[f*mixHopSize : f*mixHopSize+mixFrameSize]
+			at := f*mixHopSize - base
+			l := left[at : at+mixFrameSize]
+			r := right[at : at+mixFrameSize]
 			for i, w := range window {
 				re[i] = l[i] * w
 				im[i] = r[i] * w
@@ -170,7 +179,7 @@ func accumulateMixSpectra(ctx context.Context, left, right []float64, sampleRate
 		}
 		parts[c] = acc
 	})
-	if err != nil {
+	if err := sig.done(err); err != nil {
 		return nil, err
 	}
 	for _, p := range parts {
@@ -204,33 +213,35 @@ func amplitudeDB(a float64) float64 {
 	return math.Max(20*math.Log10(a), silenceFloorDB)
 }
 
-// measureMixCtx builds the MixProfile of a decoded clip. channels is the source
-// channel count: a mono source is measured as one channel, as BS.1770 asks,
-// even though left and right hold the same samples.
-func measureMixCtx(ctx context.Context, left, right []float64, sampleRate, channels int) (MixProfile, error) {
-	chans := [][]float64{left, right}
-	if channels < 2 {
-		chans = [][]float64{left}
+// measureMixCtx builds the MixProfile of a clip. A mono source is measured as
+// one channel, as BS.1770 asks. scanned, when given, waits for a scan that
+// another stage is making.
+func measureMixCtx(ctx context.Context, sig *signal, sampleRate int, scanned func() (*scanResult, error)) (MixProfile, error) {
+	if scanned == nil {
+		scanned = func() (*scanResult, error) { return scan(ctx, sig, false) }
 	}
-
 	var (
 		sp               *mixSpectra
-		lufs             float64
-		pk               peakLevels
+		lufs, truePeak   float64
+		sc               *scanResult
 		err1, err2, err3 error
 	)
 	concurrently(
-		func() { sp, err1 = accumulateMixSpectra(ctx, left, right, sampleRate) },
-		func() { lufs, err2 = integratedLUFSCtx(ctx, chans, sampleRate) },
-		func() { pk, err3 = peaksCtx(ctx, chans, true) },
+		func() { sp, err1 = accumulateMixSpectra(ctx, sig, sampleRate) },
+		func() { lufs, err2 = integratedLUFSCtx(ctx, sig, sampleRate) },
+		func() {
+			if sc, err3 = scanned(); err3 == nil {
+				truePeak, err3 = sc.truePeak(ctx)
+			}
+		},
 	)
 	if err := cmp.Or(err1, err2, err3); err != nil {
 		return MixProfile{}, err
 	}
-	count := len(chans) * len(left)
+	count := sig.measured() * sig.n
 	crest := 0.0
-	if count > 0 && pk.energy > 0 {
-		crest = amplitudeDB(pk.samplePeak) - amplitudeDB(math.Sqrt(pk.energy/float64(count)))
+	if count > 0 && sc.channelEnergy > 0 {
+		crest = amplitudeDB(sc.channelPeak) - amplitudeDB(math.Sqrt(sc.channelEnergy/float64(count)))
 	}
 
 	bands := make([]BandLevel, 0, len(mixBandEdges))
@@ -262,12 +273,12 @@ func measureMixCtx(ctx context.Context, left, right []float64, sampleRate, chann
 
 	seconds := 0.0
 	if sampleRate > 0 {
-		seconds = float64(len(left)) / float64(sampleRate)
+		seconds = float64(sig.n) / float64(sampleRate)
 	}
 	return MixProfile{
 		LUFSIntegrated: round2(lufs),
-		TruePeakDBTP:   round2(pk.truePeak),
-		SamplePeakDBFS: round2(amplitudeDB(pk.samplePeak)),
+		TruePeakDBTP:   round2(truePeak),
+		SamplePeakDBFS: round2(amplitudeDB(sc.channelPeak)),
 		CrestDB:        round2(crest),
 		Bands:          bands,
 		Width:          width,

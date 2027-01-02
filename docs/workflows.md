@@ -88,21 +88,23 @@ A bar follows the Live set's time signature in auditions, bounces, measurements,
 
 ### Inputs & streaming behavior
 
-`ableton_analyze_audio` accepts either a **local `.wav` / `.aif` `path`** (no network access) or an **`http(s)` / YouTube `url`** (streamed in memory via `yt-dlp` + `ffmpeg` and discarded, bounded to ~15 min, nothing written to disk). It is **reference analysis only**: it extracts factual metadata and never transcribes lyrics or extracts note-for-note MIDI of a performance.
+`ableton_analyze_audio` accepts either a **local `.wav` / `.aif` `path`** (no network access) or an **`http(s)` / YouTube `url`** (streamed in memory via `yt-dlp` + `ffmpeg` and discarded, nothing written to disk). It is **reference analysis only**: it extracts factual metadata and never transcribes lyrics or extracts note-for-note MIDI of a performance.
 
 - WAV files are read as 16/24-bit PCM or 32-bit float, including the `WAVE_FORMAT_EXTENSIBLE` header that ffmpeg and many DAWs write. Metadata stored after the audio is ignored.
 - Live on macOS records AIFF, so `.aif` files bounced inside Live are read directly (PCM 8/16/24/32-bit, `sowt`, and `fl32`).
+- One analysis reads up to **20 minutes** of audio (less above 192 kHz). The limit applies to the window, so a file of any size works when `start_sec` / `end_sec` pick a part of it. A longer local request fails with `audio_too_long`. A longer URL source is cut at 20 minutes: `source_truncated` is set, `range_start_sec` / `range_end_sec` say what was read, and passing `range_end_sec` as `start_sec` continues from there.
+- Tempo, tuning, key, onset count, rhythm density, band balance, sections, texture, and the mix profile describe the whole file or window. The lists of onsets and chords show only their beginning on long audio; `truncated` then names each shortened list with `shown`, `total`, and `until_sec`, the time of the first entry left out.
 - URL mode (`url`) requires `yt-dlp` and `ffmpeg` on `PATH`; this server never downloads on its own. Accessing some sites may violate their terms of service, and you are responsible for your right to use any source you analyze.
 
 ### Key, tuning & chord progression
 
 - **Key/scale** is a chroma-based estimate (Krumhansl profiles) reported with a confidence; treat it as a starting hint, since dense mixes can fool it.
-- **Chord progression**: the audio is split into short windows, each matched to a major/minor triad, and consecutive matches are merged into a timed sequence (`chord_progression`) plus a compact summary (`chord_summary`, e.g. `C | G | Am | F`). Low-confidence spans are marked `N.C.`. This covers only major/minor triads — extended chords, inversions, and busy mixes will be approximated, so use it as a reference for building your own part, not as a transcription.
+- **Chord progression**: the audio is split into short windows, each matched to a major/minor triad, and consecutive matches are merged into a timed sequence (`chord_progression`) plus a compact summary (`chord_summary`, e.g. `C | G | Am | F`). At most 100 segments are listed. Low-confidence spans are marked `N.C.`. This covers only major/minor triads — extended chords, inversions, and busy mixes will be approximated, so use it as a reference for building your own part, not as a transcription.
 - **Tuning correction** (`tuning`): cents away from A = 440, with a confidence and what A4 is in this track. Records are often pitched as a whole; 45 cents flat puts every note halfway between two pitch classes, and a G major scale played that flat reads as B minor without the correction. It is measured on every analysis and applied when it can be trusted.
 
 ### Deep reference analysis (`deep: true`)
 
-With `deep: true`, `ableton_analyze_audio` goes further into a reference track on up to two minutes of the window (`start_sec` / `end_sec` choose which):
+With `deep: true`, `ableton_analyze_audio` goes further into a reference track on the first two minutes of the window (`start_sec` / `end_sec` choose which). `deep_analyzed_sec` says how many seconds `grid`, `harmony`, and `drum_grid` describe, and `deep_note` points it out when that is less than the whole. The tempo estimate, tuning, and key they start from come from the whole window.
 
 - **`grid`** — beats and bar lines: tempo, first beat, first downbeat with a confidence. An estimated tempo is often a simple ratio off (two thirds, on a swung drill beat), so related tempos are tried and the one whose sixteenths the onsets actually sit on wins. Pass `project_tempo` and `downbeat_sec` (`0` for a bounce) when they are known; they are taken as they are.
 - **`harmony`** — a chord for every half bar instead of every 0.75 s: the root from 30–200 Hz, where an 808 says it plainly, the rest from 200–2000 Hz, fitted against triads, sus2/sus4, dim, 7, maj7, m7, add9, m(add9), maj9, and m9. Each chord carries its bar and beat, its bass (`G#m7/B`), a confidence, and its degree (`i`, `♭VI`, `♭VII`) measured from the loop's own home — the root it keeps coming back to — because the key estimate of a whole mix is easily led astray by a melody. `cycle_bars` and `summary` give the loop itself: `D#m(add9) | D#m(add9) | Badd9 | C#add9`.
@@ -116,14 +118,14 @@ All of it is read from the full mix, without stem separation, and folded over th
 - **Texture indicators**: `brightness_hz` (spectral centroid — higher is brighter), `crest_factor_db` (peak-to-RMS — higher is more dynamic/transient, lower is more compressed), and `stereo_width` (side/mid energy ratio — `0` is mono/centered, larger is wider). URL sources are decoded in stereo so width can be measured, then downmixed for the rest of the analysis.
 - **Additional production fields**:
   - `bpm_alternatives` / `key_alternatives` — half/double tempo and second-best key when in range
-  - `rhythm_density` — onsets per bar at the estimated tempo
-  - `rms_per_beat` — per-beat energy envelope (capped) for chop / fill placement
+  - `onset_count` / `rhythm_density` — all onsets in the analyzed audio, and onsets per bar at the estimated tempo. `onsets` lists the first 512 (local files only)
+  - `rms_per_beat` — energy envelope over the whole analyzed audio for chop / fill placement. Past 128 beats each value spans several beats, given in `rms_beats_per_point`; ask for a shorter window to get single beats
   - `band_balance` — relative low / mid / high energy shares
   - `match_axes` — three observation axes (`drum_density`, `low_end_role`, `space_amount`) with short hints
 
 ### Mix profiles & reference comparisons
 
-`ableton_analyze_audio` returns a **`mix_profile`** for judging one mix against another: `lufs_integrated` (ITU-R BS.1770-4), `true_peak_dbtp` (4× oversampled), `crest_db`, `bands` (nine bands from 20 Hz to 16 kHz, each in dB relative to their total), and `width` (left/right correlation and side-minus-mid in three bands). It is measured over the whole file or window, not just the first minute; pass `start_sec` / `end_sec` to skip a long intro or fade.
+`ableton_analyze_audio` returns a **`mix_profile`** for judging one mix against another: `lufs_integrated` (ITU-R BS.1770-4), `true_peak_dbtp` (4× oversampled), `crest_db`, `bands` (nine bands from 20 Hz to 16 kHz, each in dB relative to their total), and `width` (left/right correlation and side-minus-mid in three bands). It is measured over the whole file or window; pass `start_sec` / `end_sec` to skip a long intro or fade.
 
 - **`save_reference_as`** keeps the numbers of an analysis — never the audio — under a name (list saved profiles with `ableton_reference_profiles` or `ableton://profiles/references`).
 - Passing **`references: [{name, weight}]`** with a local `path` reports `reference`: per-band deltas (mine minus the blended reference), bands more than 3 dB out, and LUFS, crest, and width differences. It reports differences and stops there; what to do about them is a decision for ears. References with vocals read high between 1 and 8 kHz, and every comparison notes this.

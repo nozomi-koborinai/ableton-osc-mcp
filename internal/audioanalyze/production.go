@@ -1,12 +1,14 @@
 package audioanalyze
 
-import "math"
+import (
+	"context"
+	"math"
+)
 
 const (
-	bandLowMaxHz  = 200.0
-	bandMidMaxHz  = 2000.0
-	maxRMSBeats   = 128
-	maxBandFrames = 200 // about 9 s at 44.1 kHz
+	bandLowMaxHz = 200.0
+	bandMidMaxHz = 2000.0
+	maxRMSPoints = 128 // values of rms_per_beat; longer audio groups beats
 )
 
 // TempoHypothesis is one plausible tempo reading (primary / half / double).
@@ -63,10 +65,10 @@ func bpmAlternatives(bpm, confidence float64) []TempoHypothesis {
 	return out
 }
 
-// bandBalance splits the spectral energy of the first frames into low, mid and high.
-func (s *spectrum) bandBalance(frames int) (BandBalance, bool) {
+// bandBalance splits the spectral energy of all frames into low, mid and high.
+func (s *spectrum) bandBalance() (BandBalance, bool) {
 	var lowE, midE, highE float64
-	for _, e := range s.bands[:min(frames, len(s.bands))] {
+	for _, e := range s.bands {
 		lowE += e[0]
 		midE += e[1]
 		highE += e[2]
@@ -82,39 +84,35 @@ func (s *spectrum) bandBalance(frames int) (BandBalance, bool) {
 	}, true
 }
 
-// rmsEnvelopePerBeat returns one RMS level per beat at the given tempo.
-// Caps at maxRMSBeats so replies stay small for chop placement decisions.
-func rmsEnvelopePerBeat(samples []float64, sampleRate int, bpm float64) []float64 {
-	if bpm <= 0 || sampleRate <= 0 || len(samples) == 0 {
-		return nil
+// rmsEnvelope returns the RMS level of every beat at the given tempo. Audio
+// longer than maxRMSPoints beats is covered whole by grouping beats in twos,
+// fours, eights and so on; group says how many beats one value spans. The last
+// group may hold fewer.
+func rmsEnvelope(ctx context.Context, sig *signal, sampleRate int, bpm float64) (out []float64, group int, err error) {
+	if bpm <= 0 || sampleRate <= 0 || sig.n == 0 {
+		return nil, 0, nil
 	}
-	beatSamples := int(math.Round(float64(sampleRate) * 60.0 / bpm))
-	if beatSamples < 1 {
-		return nil
+	beat := int(math.Round(float64(sampleRate) * 60.0 / bpm))
+	if beat < 1 || sig.n < beat {
+		return nil, 0, nil
 	}
-	nBeats := len(samples) / beatSamples
-	if nBeats > maxRMSBeats {
-		nBeats = maxRMSBeats
+	beats := sig.n / beat
+	group = 1
+	for chunkCount(beats, group) > maxRMSPoints {
+		group *= 2
 	}
-	if nBeats < 1 {
-		return nil
-	}
-	out := make([]float64, 0, nBeats)
-	for b := 0; b < nBeats; b++ {
-		start := b * beatSamples
-		end := start + beatSamples
-		if end > len(samples) {
-			end = len(samples)
+	out = make([]float64, chunkCount(beats, group))
+	err = parallelChunks(ctx, len(out), 8, sig.reader, func(r *signalReader, _, from, to int) {
+		for i := from; i < to; i++ {
+			start, end := i*group*beat, min(beats, (i+1)*group)*beat
+			sumSq := 0.0
+			for at := start; at < end; at += readPiece {
+				sumSq += sumSquares(r.downmix(at, min(end, at+readPiece)))
+			}
+			out[i] = round3(math.Sqrt(sumSq / float64(end-start)))
 		}
-		sumSq := sumSquares(samples[start:end])
-		n := end - start
-		if n < 1 {
-			out = append(out, 0)
-			continue
-		}
-		out = append(out, round3(math.Sqrt(sumSq/float64(n))))
-	}
-	return out
+	})
+	return out, group, sig.done(err)
 }
 
 // rhythmDensityOnsetsPerBar is onsets per 4-beat bar at the given tempo.

@@ -8,15 +8,18 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	// urlAnalyzeTimeout bounds the whole fetch+decode. The full track is
-	// streamed (bounded by maxFileBytes), analyzed in memory, and discarded;
-	// nothing is written to disk.
+	// urlAnalyzeTimeout bounds the whole fetch+decode. The track is streamed
+	// up to MaxAnalyzeSec, analyzed in memory, and discarded; nothing is
+	// written to disk.
 	urlAnalyzeTimeout = 240 * time.Second
+	urlSampleRate     = 44100
+	urlFrameBytes     = 4 // 16-bit stereo
 )
 
 // AnalyzeURL streams a short window of audio referenced by a URL through
@@ -29,6 +32,9 @@ const (
 func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error) {
 	clean, err := validateAudioURL(rawURL)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := checkWindow(opts); err != nil {
 		return Result{}, err
 	}
 	ytdlp, err := exec.LookPath("yt-dlp")
@@ -67,17 +73,18 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 		return Result{}, fmt.Errorf("start yt-dlp: %w", err)
 	}
 
-	wav, readErr := io.ReadAll(io.LimitReader(ffOut, maxFileBytes+1))
+	stream, readErr := readStream(ffOut, opts, maxAnalyzeSec(urlSampleRate))
+	timedOut := fetchCtx.Err() == context.DeadlineExceeded
 
-	// Stop both processes once we have enough audio (e.g. hit the byte cap on a
-	// very long source), then reap them. yt-dlp finishing first also closes the
-	// pipe so ffmpeg exits on its own in the common case.
+	// Stop both processes once we have enough audio (e.g. hit the end of the
+	// window or the length limit), then reap them. yt-dlp finishing first also
+	// closes the pipe so ffmpeg exits on its own in the common case.
 	cancel()
 	dlWaitErr := dl.Wait()
 	ffWaitErr := ff.Wait()
 
-	if len(wav) == 0 {
-		if fetchCtx.Err() == context.DeadlineExceeded {
+	if stream.total == 0 {
+		if timedOut {
 			return Result{}, errors.New("timed out fetching audio from URL")
 		}
 		return Result{}, fmt.Errorf("no audio decoded from URL: %s", firstNonEmpty(strings.TrimSpace(dlErr.String()), strings.TrimSpace(ffErr.String()), "yt-dlp/ffmpeg produced no output"))
@@ -88,12 +95,12 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 	_ = dlWaitErr
 	_ = ffWaitErr
 
-	out, err := analyzeBytes(ctx, wav, opts)
+	out, err := stream.analyze(ctx, opts)
 	if err != nil {
 		return Result{}, err
 	}
 	out.Path = clean
-	out.Note = "URL reference analysis: streamed in memory, analyzed, and discarded. Nothing was saved and no melody/notes were extracted. You are responsible for your right to use the source."
+	out.Note = urlNote(out)
 	return out, nil
 }
 
@@ -109,9 +116,113 @@ func ytDlpArgs(u string) []string {
 	}
 }
 
-// ffmpegArgs decodes stdin to a full-length stereo 44.1kHz WAV stream (stereo
-// so mix width can be measured; the analyzer downmixes to mono for the rest).
-// Overall size is bounded downstream by maxFileBytes rather than a duration.
+func urlNote(out Result) string {
+	note := "URL reference analysis: streamed in memory, analyzed, and discarded. Nothing was saved and no melody/notes were extracted. You are responsible for your right to use the source."
+	if out.SourceTruncated {
+		from, to := seconds(out.RangeStartSec), seconds(out.RangeEndSec)
+		note = fmt.Sprintf("The source is longer than one analysis reads: only %s s to %s s were analyzed. Pass start_sec=%s for the next part. ", from, to, to) + note
+	}
+	return note
+}
+
+// urlStream is the part of a decoded stream that one analysis needs.
+type urlStream struct {
+	pcm       chunkedBytes
+	start     int // frame of the stream pcm begins at
+	total     int // frames read or skipped
+	truncated bool
+}
+
+// maxStreamStartSec keeps an absurd start_sec from overflowing.
+const maxStreamStartSec = 1 << 24
+
+// readStream keeps the window opts asks for out of raw 16-bit stereo, at most
+// limitSec of it. What lies before the window is skipped without being kept.
+func readStream(r io.Reader, opts Options, limitSec int) (urlStream, error) {
+	var s urlStream
+	start := int(min(opts.StartSec, maxStreamStartSec) * urlSampleRate)
+	skipped, err := io.CopyN(io.Discard, r, int64(start)*urlFrameBytes)
+	s.start = int(skipped / urlFrameBytes)
+	s.total = s.start
+	if errors.Is(err, io.EOF) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	limit := limitSec * urlSampleRate
+	want, cut := limit, true
+	if opts.EndSec != 0 && opts.EndSec-opts.StartSec <= float64(limitSec) {
+		want, cut = min(limit, int(opts.EndSec*urlSampleRate)-start), false
+	}
+	if err := s.pcm.fill(io.LimitReader(r, int64(want)*urlFrameBytes)); err != nil {
+		return s, err
+	}
+	frames := s.pcm.size / urlFrameBytes
+	s.total += frames
+	if cut && frames == want {
+		// One more byte tells a stream that ends here from one that goes on.
+		var b [1]byte
+		n, err := io.ReadFull(r, b[:])
+		if err != nil && !errors.Is(err, io.EOF) {
+			return s, err
+		}
+		s.truncated = n > 0
+	}
+	return s, nil
+}
+
+const streamChunk = 1 << 20
+
+// chunkedBytes collects a stream of unknown length without copying what it
+// already holds.
+type chunkedBytes struct {
+	chunks [][]byte
+	size   int
+}
+
+func (c *chunkedBytes) fill(r io.Reader) error {
+	for {
+		buf := make([]byte, streamChunk)
+		n, err := io.ReadFull(r, buf)
+		if n > 0 {
+			c.chunks = append(c.chunks, buf[:n])
+			c.size += n
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (c *chunkedBytes) ReadAt(p []byte, off int64) (int, error) {
+	done := 0
+	for done < len(p) {
+		at := int(off) + done
+		if at >= c.size {
+			return done, io.EOF
+		}
+		done += copy(p[done:], c.chunks[at/streamChunk][at%streamChunk:])
+	}
+	return done, nil
+}
+
+func (s urlStream) analyze(ctx context.Context, opts Options) (Result, error) {
+	src := &audioSource{r: &s.pcm, offset: -int64(s.start) * urlFrameBytes,
+		format: "wav", enc: encS16LE, channels: 2, sampleRate: urlSampleRate, frames: s.total}
+	if s.truncated {
+		opts.EndSec = float64(s.total) / urlSampleRate
+	}
+	out, err := analyzeSource(ctx, src, opts)
+	out.SourceTruncated = s.truncated
+	return out, err
+}
+
+// ffmpegArgs decodes stdin to raw 16-bit stereo at 44.1kHz (stereo so mix
+// width can be measured; the analyzer downmixes to mono for the rest).
 func ffmpegArgs() []string {
 	return []string{
 		"-hide_banner",
@@ -119,8 +230,8 @@ func ffmpegArgs() []string {
 		"-i", "pipe:0",
 		"-vn",
 		"-ac", "2",
-		"-ar", "44100",
-		"-f", "wav",
+		"-ar", strconv.Itoa(urlSampleRate),
+		"-f", "s16le",
 		"pipe:1",
 	}
 }

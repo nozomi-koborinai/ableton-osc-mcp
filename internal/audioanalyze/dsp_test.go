@@ -145,7 +145,7 @@ func TestLowBandKeepsTheBassVotes(t *testing.T) {
 		for i, v := range testNoise(len(x)) {
 			x[i] += 0.05 * v
 		}
-		low, err := decimateLowBand(background, x, rate)
+		low, err := decimateLowBand(background, monoSignal(x), rate)
 		if err != nil || low.factor == 1 {
 			t.Fatalf("%d Hz: factor %d, err %v", rate, low.factor, err)
 		}
@@ -174,14 +174,14 @@ func TestSpectrumAtUnusualSampleRates(t *testing.T) {
 	t.Parallel()
 	for _, rate := range []int{1000, 3000, 4000, 8000, 96000} {
 		x := testSine(math.Min(440, float64(rate)/4), 0.5, 0, rate, max(rate*5, 40000))
-		s, err := computeSpectrum(background, x, rate, spectrumNeeds{centroid: true, bands: true})
+		s, err := computeSpectrum(background, monoSignal(x), rate, spectrumNeeds{centroid: true, bands: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		s.tuning(s.frames)
 		s.chroma(s.frames, 10, harmonyUpperMinFreq, harmonyUpperMaxFreq)
-		s.bandBalance(s.frames)
-		in, err := prepareDeep(background, x, rate)
+		s.bandBalance()
+		in, err := prepareDeep(background, monoSignal(x), rate)
 		if err != nil {
 			t.Fatal(err)
 		}

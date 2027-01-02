@@ -5,18 +5,18 @@
   "BitDepth": 24,
   "Channels": 2,
   "DurationSec": 6.2,
-  "GainDB": -0.23265717290410892,
+  "GainDB": -0.2326571729041108,
   "TrimmedSec": 0.8,
   "Source": {
    "TruePeakDBTP": -0.9945231990145477,
-   "LUFSIntegrated": -14.046742130347345,
+   "LUFSIntegrated": -14.046742130347363,
    "SamplePeakDBFS": -3.0432154029818808,
    "SampleRate": 48000,
    "DurationSec": 7
   },
   "Delivered": {
    "TruePeakDBTP": -0.9999996149794446,
-   "LUFSIntegrated": -14.020956447957525,
+   "LUFSIntegrated": -14.02095644795754,
    "SamplePeakDBFS": -1.0620285959229816,
    "SampleRate": 44100,
    "DurationSec": 6.2

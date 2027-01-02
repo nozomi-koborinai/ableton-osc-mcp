@@ -7,7 +7,9 @@ import (
 )
 
 // deepMaxSec bounds the deep analysis: two minutes hold dozens of rounds of
-// any loop, and the window options choose which two minutes.
+// any loop, and the window options choose which two minutes. Over a longer
+// stretch one fixed tempo drifts off the beat and changes of section hide the
+// loop. Results say how much was read.
 const deepMaxSec = 120
 
 // deepInput is what the deep analysis needs before tempo and tuning are known.
@@ -17,9 +19,9 @@ type deepInput struct {
 	low    lowBand
 }
 
-func prepareDeep(ctx context.Context, mono []float64, sampleRate int) (deepInput, error) {
-	mono = mono[:min(len(mono), deepMaxSec*sampleRate)]
-	in := deepInput{n: len(mono)}
+func prepareDeep(ctx context.Context, sig *signal, sampleRate int) (deepInput, error) {
+	mono := sig.head(deepMaxSec * sampleRate)
+	in := deepInput{n: mono.n}
 	var err1, err2 error
 	concurrently(
 		func() { in.onsets, err1 = onsetEnvelopesCtx(ctx, mono, sampleRate) }, // the grid and the drum grid read the same envelopes
