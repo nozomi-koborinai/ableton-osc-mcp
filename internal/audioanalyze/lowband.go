@@ -59,6 +59,11 @@ func decimate(ctx context.Context, x []float64, d int, pass float64) ([]float64,
 		func(buf []float64, _, from, to int) {
 			for j := from; j < to; j++ {
 				first := j*d - half
+				if j+1 < to && first >= 0 && first+d+len(h) <= len(x) {
+					out[j], out[j+1] = dotPair(h, x[first:first+len(h)], h, x[first+d:first+d+len(h)])
+					j++
+					continue
+				}
 				if first >= 0 && first+len(h) <= len(x) {
 					out[j] = dot(h, x[first:first+len(h)])
 					continue

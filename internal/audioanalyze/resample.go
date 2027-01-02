@@ -90,13 +90,22 @@ func resampleChannels(ctx context.Context, channels [][]float64, from, to int) (
 		for c := range bufs {
 			idx, phase := pos/up-half+1-base, pos%up
 			buf, dst := bufs[c], out[c]
-			for k := lo; k < hi; k++ {
-				dst[k] = dot(table[phase*taps:phase*taps+taps], buf[idx:idx+taps])
+			advance := func() {
 				phase += down
 				for phase >= up {
 					phase -= up
 					idx++
 				}
+			}
+			k := lo
+			for ; k+1 < hi; k += 2 {
+				h0, x0 := table[phase*taps:phase*taps+taps], buf[idx:idx+taps]
+				advance()
+				dst[k], dst[k+1] = dotPair(h0, x0, table[phase*taps:phase*taps+taps], buf[idx:idx+taps])
+				advance()
+			}
+			if k < hi {
+				dst[k] = dot(table[phase*taps:phase*taps+taps], buf[idx:idx+taps])
 			}
 		}
 	})
@@ -122,6 +131,30 @@ func dot(h, x []float64) float64 {
 		s0 += h[i] * x[i]
 	}
 	return (s0 + s1) + (s2 + s3)
+}
+
+// dotPair interleaves two independent dot products of equal length.
+func dotPair(h, x, g, y []float64) (float64, float64) {
+	x, g, y = x[:len(h)], g[:len(h)], y[:len(h)]
+	var s0, s1, t0, t1 float64
+	i := 0
+	for ; i+4 <= len(h); i += 4 {
+		hh, xx := (*[4]float64)(h[i:i+4]), (*[4]float64)(x[i:i+4])
+		gg, yy := (*[4]float64)(g[i:i+4]), (*[4]float64)(y[i:i+4])
+		s0 += hh[0] * xx[0]
+		s1 += hh[1] * xx[1]
+		t0 += gg[0] * yy[0]
+		t1 += gg[1] * yy[1]
+		s0 += hh[2] * xx[2]
+		s1 += hh[3] * xx[3]
+		t0 += gg[2] * yy[2]
+		t1 += gg[3] * yy[3]
+	}
+	for ; i < len(h); i++ {
+		s0 += h[i] * x[i]
+		t0 += g[i] * y[i]
+	}
+	return s0 + s1, t0 + t1
 }
 
 // sincLowPass is the impulse response of an ideal low-pass with the given
