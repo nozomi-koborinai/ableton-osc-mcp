@@ -375,6 +375,10 @@ class ModularHandlersTest(unittest.TestCase):
         res = self.h["/live/device/set/parameter/string"]((0, 0, 2, "1.0 kHz"))
         self.assertEqual(res[3], "set")
         self.assertAlmostEqual(20.0 + self.freq_param.value * 1980.0, 1000.0, places=1)
+        before = self.freq_param.value
+        res = self.h["/live/device/set/parameter/string"]((0, 0, 2, "5 kHz"))
+        self.assertEqual(res[3:], ("out_of_range", "5 kHz", "20.0 Hz", "2000.0 Hz"))
+        self.assertEqual(self.freq_param.value, before)
 
         # Sidechain routing
         self.assertEqual(

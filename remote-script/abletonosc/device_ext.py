@@ -1,10 +1,9 @@
 """Extended device OSC handlers: parameter display strings, delete, and sidechain routing."""
 
-import re
 from typing import Any, Tuple
 
 from .handler import AbletonOSCHandler
-from .patch_common import resolve_device, track_or_none
+from .patch_common import find_value_for_display, resolve_device, track_or_none
 
 
 class DeviceExtHandler(AbletonOSCHandler):
@@ -46,9 +45,10 @@ class DeviceExtHandler(AbletonOSCHandler):
             2. Stepped params (e.g. Interval "1/2", Filter On "On") -> integer scan
                for an exact display match.
             3. Continuous params (e.g. "180 Hz", "-3.5 dB", "50 %") -> monotonic
-               binary search over str_for_value, normalizing Hz/kHz.
+               binary search over str_for_value, normalizing Hz/kHz and ms/s.
             Reply: (track_index, device_index, parameter_index, status, value, display),
-            or (..., "no_match", target, *options) when an enum value is not found.
+            (..., "no_match", target, *options) when an enum value is not found,
+            or (..., "out_of_range", target, lowest, highest).
             """
             if len(params) < 4:
                 return ("error", "missing_args")
@@ -68,17 +68,6 @@ class DeviceExtHandler(AbletonOSCHandler):
                     return str(parameter.str_for_value(value))
                 except Exception:
                     return ""
-
-            def numeric_in(text):
-                text = str(text)
-                match = re.search(r"-?\d+(?:\.\d+)?", text)
-                if match is None:
-                    return None
-                value = float(match.group())
-                lowered = text.lower()
-                if "khz" in lowered:
-                    value *= 1000.0
-                return value
 
             # Strategy 1: enumerated parameter with named items.
             try:
@@ -124,32 +113,17 @@ class DeviceExtHandler(AbletonOSCHandler):
                         return (track_index, device_index, parameter_index, "set", parameter.value, display_of(parameter.value))
 
             # Strategy 3: continuous parameter resolved by monotonic binary search.
-            target_num = numeric_in(target)
-            if target_num is not None:
-                lo = float(parameter.min)
-                hi = float(parameter.max)
-                lo_num = numeric_in(display_of(lo))
-                hi_num = numeric_in(display_of(hi))
-                if lo_num is not None and hi_num is not None and lo_num != hi_num:
-                    increasing = hi_num >= lo_num
-                    best = lo
-                    for _ in range(48):
-                        mid = (lo + hi) / 2.0
-                        mid_num = numeric_in(display_of(mid))
-                        if mid_num is None:
-                            break
-                        best = mid
-                        if abs(mid_num - target_num) < 1e-6:
-                            break
-                        if (mid_num < target_num) == increasing:
-                            lo = mid
-                        else:
-                            hi = mid
-                    try:
-                        parameter.value = best
-                    except Exception as exc:
-                        return (track_index, device_index, parameter_index, "error", str(exc))
-                    return (track_index, device_index, parameter_index, "set", parameter.value, display_of(parameter.value))
+            lo, hi = float(parameter.min), float(parameter.max)
+            found = find_value_for_display(display_of, lo, hi, target)
+            if found is not None:
+                status, value = found
+                if status == "out_of_range":
+                    return (track_index, device_index, parameter_index, status, target, display_of(lo), display_of(hi))
+                try:
+                    parameter.value = value
+                except Exception as exc:
+                    return (track_index, device_index, parameter_index, "error", str(exc))
+                return (track_index, device_index, parameter_index, "set", parameter.value, display_of(parameter.value))
 
             return (track_index, device_index, parameter_index, "no_match", target)
 
