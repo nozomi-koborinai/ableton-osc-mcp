@@ -38,6 +38,7 @@ type fakeArrangementLive struct {
 	patchMissing  bool
 	copyMissing   bool // an older patch: it reads and deletes, but cannot copy
 	refuseCheck   bool
+	frozen        map[int]bool
 	failCopyAfter int // copies made before Live refuses the next one; 0: never
 	copiesMade    int
 	dropCopies    int // copies Live silently does not make (to test the read-back)
@@ -158,6 +159,11 @@ func (f *fakeArrangementLive) Query(_ context.Context, address string, args ...a
 		if mode == "check" {
 			if f.refuseCheck {
 				return []any{"error", mode, int32(0), args[1], args[2], "track_frozen"}, nil
+			}
+			for i := 0; i < count; i++ {
+				if f.frozen[intArg(1+3*i)] {
+					return []any{"error", mode, int32(0), args[1+3*i], args[2+3*i], "track_frozen"}, nil
+				}
 			}
 			return []any{"ok", mode, int32(count)}, nil
 		}

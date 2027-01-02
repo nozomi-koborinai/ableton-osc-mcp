@@ -112,10 +112,14 @@ func queryClips(ctx context.Context, c *live.Client, track int, from, to float64
 
 // checkCopies makes sure, before anything is deleted or written, that the
 // handler that copies clips into the Arrangement is installed and accepts every
-// source clip. An older patch can read and delete but not copy.
-func checkCopies(ctx context.Context, c *live.Client, placements []live.ArrangementCopy) error {
+// source clip and, when it exists already, the Sections track. An older patch
+// can read and delete but not copy.
+func checkCopies(ctx context.Context, c *live.Client, placements []live.ArrangementCopy, sectionsTrack int) error {
 	seen := map[[2]int]bool{}
 	var sources []live.ArrangementCopy
+	if sectionsTrack >= 0 {
+		sources = append(sources, live.ArrangementCopy{TrackIndex: sectionsTrack, ClipIndex: live.ScratchClip})
+	}
 	for _, p := range placements {
 		if key := [2]int{p.TrackIndex, p.ClipIndex}; !seen[key] {
 			seen[key] = true
@@ -139,7 +143,7 @@ func checkCopies(ctx context.Context, c *live.Client, placements []live.Arrangem
 		return &actionerr.Error{
 			Code:     "arrangement_copy_refused",
 			Message:  se.Message,
-			NextStep: "Unfreeze that track in Live or check that the clip is still there, then try again. Nothing in Live was touched.",
+			NextStep: "Unfreeze that track in Live or check that the clip is still there, then try again. A track named Sections has to be a MIDI track with a free clip slot. Nothing in Live was touched.",
 			Err:      se,
 		}
 	}
@@ -248,7 +252,7 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 		}
 	}
 
-	if err := checkCopies(ctx, c, placements); err != nil {
+	if err := checkCopies(ctx, c, placements, sectionsTrack); err != nil {
 		return WriteResult{}, err
 	}
 

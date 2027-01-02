@@ -472,6 +472,16 @@ class ModularHandlersTest(unittest.TestCase):
         self.assertEqual(copy(("check", 0, 0, 0.0)), ("error", "check", 0, 0, 0, "track_frozen"))
         self.track0.is_frozen = False
 
+        # clip_index -1 checks room for a MIDI clip that is still to be made.
+        self.assertEqual(copy(("check", 0, -1, 0.0)), ("error", "check", 0, 0, -1, "no_free_slot"))
+        self.assertEqual(copy(("check", 1, -1, 0.0)), ("error", "check", 0, 1, -1, "not_midi_track"))
+        self.assertEqual(copy(("copy", 0, -1, 0.0)), ("error", "copy", 0, 0, -1, "invalid_clip_index"))
+        self.track0.clip_slots.append(_FakeClipSlot())
+        self.assertEqual(copy(("check", 0, -1, 0.0)), ("ok", "check", 1))
+        self.track0.is_frozen = True
+        self.assertEqual(copy(("check", 0, -1, 0.0)), ("error", "check", 0, 0, -1, "track_frozen"))
+        self.track0.is_frozen = False
+
         self.assertEqual(copy(("copy", 0, 0, 0.0, 0, 0, 4.0)), ("ok", "copy", 2))
         self.assertEqual([(c.start_time, c.end_time) for c in self.track0.arrangement_clips], [(0.0, 4.0), (4.0, 8.0)])
 

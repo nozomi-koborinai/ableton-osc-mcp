@@ -69,18 +69,26 @@ class ArrangementHandler(AbletonOSCHandler):
                 return (track_index, "error", str(exc))
             return (track_index, "ok", deleted, left)
 
-        def _copy_source(track_index, clip_index, start_beat):
+        def _copy_source(track_index, clip_index, start_beat, checking):
             """Return (track, clip) for one planned copy, or raise ValueError."""
             track = track_or_none(self.song, track_index)
             if track is None:
                 raise ValueError("invalid_track_index")
-            if clip_index < 0 or clip_index >= len(track.clip_slots):
+            scratch = checking and clip_index == -1
+            if not scratch and (clip_index < 0 or clip_index >= len(track.clip_slots)):
                 raise ValueError("invalid_clip_index")
             if math.isnan(start_beat) or math.isinf(start_beat) or start_beat < 0:
                 raise ValueError("invalid_start_beat")
-            clip = track.clip_slots[clip_index].clip
-            if clip is None:
-                raise ValueError("no_clip")
+            clip = None
+            if scratch:
+                if getattr(track, "is_foldable", False) or not track.has_midi_input:
+                    raise ValueError("not_midi_track")
+                if all(slot.clip is not None for slot in track.clip_slots):
+                    raise ValueError("no_free_slot")
+            else:
+                clip = track.clip_slots[clip_index].clip
+                if clip is None:
+                    raise ValueError("no_clip")
             if not hasattr(track, "duplicate_clip_to_arrangement"):
                 raise ValueError("unsupported")
             if getattr(track, "is_frozen", False):
@@ -96,7 +104,9 @@ class ArrangementHandler(AbletonOSCHandler):
 
             Every copy is checked before the first one is made. "check" stops
             there and changes nothing, so a caller can learn that this handler
-            exists and that the plan is sound before it deletes anything.
+            exists and that the plan is sound before it deletes anything. In
+            "check", clip_index -1 stands for a MIDI clip the caller will make
+            in a free slot of that track.
 
             Reply: ("ok", mode, count), or
             ("error", mode, copied, track_index, clip_index, detail), or
@@ -116,7 +126,7 @@ class ArrangementHandler(AbletonOSCHandler):
             sources = []
             for track_index, clip_index, start_beat in wanted:
                 try:
-                    track, clip = _copy_source(track_index, clip_index, start_beat)
+                    track, clip = _copy_source(track_index, clip_index, start_beat, mode == "check")
                 except Exception as exc:
                     return ("error", mode, 0, track_index, clip_index, str(exc))
                 sources.append((track, clip))

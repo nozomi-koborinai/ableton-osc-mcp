@@ -43,7 +43,7 @@ Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). 
 | `/live/song/get/return_tracks` | — | `(count, *names)` for return tracks (send indices) |
 | `/live/track/get/arrangement_clips` | `track_index`, `from_beat`, `to_beat` (optional; negative = open) | Arrangement clips that overlap the range: `(track, count, name, start, end, ...)` in time order |
 | `/live/track/delete_arrangement_clips` | `track_index`, `from_beat`, `to_beat` | Delete the Arrangement clips wholly inside the range (a clip that sticks out stays whole): `(track, "ok", deleted, still_touching)` |
-| `/live/song/duplicate_clips_to_arrangement` | `"check"` or `"copy"`, `*(track_index, clip_index, start_beat)` | Copy Session clips into the Arrangement of their own track. `"check"` validates without changing anything. Reply: `("ok", mode, count)` or `("error", mode, copied, track, clip, detail)` |
+| `/live/song/duplicate_clips_to_arrangement` | `"check"` or `"copy"`, `*(track_index, clip_index, start_beat)` | Copy Session clips into the Arrangement of their own track. `"check"` validates without changing anything (`clip_index` -1 checks room for a new MIDI clip on that track). Reply: `("ok", mode, count)` or `("error", mode, copied, track, clip, detail)` |
 | `/live/track/get/volume_db` | `track_index` | Track volume as Live displays it: `(track, "-6.0 dB", raw)` |
 | `/live/track/get/volume_for_db` | `track_index`, `db` | Raw fader value for a dB target (binary search over `str_for_value`; changes nothing): `(track, raw, display_at_raw, "ok"\|"out_of_range")` |
 | `/live/track/get/send_db` / `send_for_db` | `track_index`, `send_index` [, `db`] | The same two for a send |

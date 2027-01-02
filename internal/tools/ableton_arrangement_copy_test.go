@@ -73,3 +73,22 @@ func TestWriteArrangementCopiesALongSongInSeveralRequests(t *testing.T) {
 		t.Errorf("placed %d, verified %v, %d clips on the track; want 256", got.ClipsPlaced, got.Verified, len(f.clips(0)))
 	}
 }
+
+func TestWriteArrangementDeletesNothingWhenTheSectionsTrackIsFrozen(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeArrangementLive()
+	f.trackNames = append(f.trackNames, "Sections")
+	f.frozen = map[int]bool{3: true}
+	old := []arrClip{{"old drums", 4, 8}}
+	f.arrangement[0] = append([]arrClip(nil), old...)
+
+	_, err := writeArrangement(context.Background(), live.New(f), noSleep, WriteArrangementInput{Sections: testSong(), Overwrite: true})
+	var actionableErr *ActionableError
+	if !errors.As(err, &actionableErr) || actionableErr.Code != "arrangement_copy_refused" || !strings.Contains(actionableErr.Message, "track 3") {
+		t.Fatalf("error = %v, want arrangement_copy_refused naming track 3", err)
+	}
+	if len(f.sent) != 0 || !reflect.DeepEqual(f.clips(0), old) {
+		t.Errorf("Live was touched: sent %v, drums %v", f.sent, f.clips(0))
+	}
+}

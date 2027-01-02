@@ -82,6 +82,10 @@ const (
 	// 9216 bytes macOS allows one UDP datagram.
 	ArrangementCopiesPerRequest = 200
 
+	// ScratchClip as the ClipIndex of a checked copy stands for a MIDI clip
+	// that will be made in a free slot of the track.
+	ScratchClip = -1
+
 	// arrangementCopyTimeout is how long Live may take over one request of
 	// copies. The handler is known to exist by then, and giving up early would
 	// abandon a write halfway, possibly after an overwrite deleted clips.
@@ -165,12 +169,12 @@ func parseArrangementCopies(res []any, mode string, want int) error {
 	case "error":
 		if len(res) == 6 {
 			detail := fmt.Sprint(res[5])
-			return &StatusError{
-				Code: detail,
-				Message: fmt.Sprintf("Live cannot copy the clip of track %v, scene %v into the Arrangement: %s (%v of %d copies in this request made)",
-					res[3], res[4], detail, res[2], want),
-				Detail: detail,
+			message := fmt.Sprintf("Live cannot copy the clip of track %v, scene %v into the Arrangement: %s (%v of %d copies in this request made)",
+				res[3], res[4], detail, res[2], want)
+			if clip, err := osc.AsInt(res[4]); err == nil && clip == ScratchClip {
+				message = fmt.Sprintf("Live cannot make a new clip on track %v to copy into the Arrangement: %s", res[3], detail)
 			}
+			return &StatusError{Code: detail, Message: message, Detail: detail}
 		}
 	}
 	return fmt.Errorf("unexpected arrangement copy reply: %v", res)
