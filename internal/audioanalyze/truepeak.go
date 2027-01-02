@@ -64,104 +64,83 @@ const truePeakBlock = 256
 // visited loudest first, and a block whose loudest sample cannot reach the
 // peak found so far, even through the filter's largest possible gain, is
 // skipped. A maximum does not depend on the order, so neither does the result.
-func truePeakCtx(ctx context.Context, channels [][]float64) (float64, error) {
-	l, err := peaksCtx(ctx, channels, false)
+func truePeakCtx(ctx context.Context, sig *signal) (float64, error) {
+	l, err := peaksCtx(ctx, sig)
 	return l.truePeak, err
 }
 
 type peakLevels struct {
 	truePeak   float64 // dBTP
 	samplePeak float64 // linear
-	energy     float64 // sum of squares, when asked for
 }
 
-// peaksCtx measures the true peak and the sample peak in one scan, and the
-// energy too when withEnergy is set.
-func peaksCtx(ctx context.Context, channels [][]float64, withEnergy bool) (peakLevels, error) {
-	var lv peakLevels
-	type block struct {
-		ch, from int
-		bound    float64
+// peaksCtx measures the true peak and the sample peak.
+func peaksCtx(ctx context.Context, sig *signal) (peakLevels, error) {
+	sc, err := scan(ctx, sig, false)
+	if err != nil {
+		return peakLevels{}, err
 	}
-	count := 0
-	for _, ch := range channels {
-		count += chunkCount(len(ch), truePeakBlock)
-	}
-	blocks := make([]block, count)
-	peak := 0.0
-	offset := 0
-	for c, ch := range channels {
-		dst := blocks[offset : offset+chunkCount(len(ch), truePeakBlock)]
-		offset += len(dst)
-		const group = 256
-		peaks := make([][2]float64, chunkCount(len(dst), group))
-		err := parallelChunks(ctx, len(dst), group, noScratch, func(_ struct{}, g, lo, hi int) {
-			top, energy := 0.0, 0.0
-			for i := lo; i < hi; i++ {
-				from := i * truePeakBlock
-				seg := ch[from:min(len(ch), from+truePeakBlock)]
-				m := absMax(seg)
-				if withEnergy {
-					energy += sumSquares(seg)
-				}
-				prev := absMax(ch[max(0, from-truePeakTapsPerPhase):from])
-				top = max(top, m)
-				dst[i] = block{c, from, max(m, prev) * truePeakGain}
-			}
-			peaks[g] = [2]float64{top, energy}
-		})
-		if err != nil {
-			return lv, err
+	tp, err := sc.truePeak(ctx)
+	return peakLevels{truePeak: tp, samplePeak: sc.channelPeak}, err
+}
+
+func (sc *scanResult) truePeak(ctx context.Context) (float64, error) {
+	sig, peak := sc.sig, sc.channelPeak
+	// The filter reaches back into the block before.
+	bound := func(c, i int) float64 {
+		m := sc.blocks[c][i]
+		if i > 0 {
+			m = max(m, sc.blocks[c][i-1])
 		}
-		for _, p := range peaks {
-			peak = max(peak, p[0])
-			lv.energy += p[1]
-		}
+		return m * truePeakGain
 	}
-	lv.samplePeak = peak
 
 	// Bucket the candidates by loudness, loudest bucket first.
 	const buckets = 64
-	live := blocks[:0]
-	for _, b := range blocks {
-		if b.bound > peak {
-			live = append(live, b)
-		}
-	}
-	bucket := func(b block) int {
-		return int(min(buckets-1, (b.bound/peak-1)/(truePeakGain-1)*buckets))
+	bucket := func(b float64) int {
+		return buckets - 1 - int(min(buckets-1, (b/peak-1)/(truePeakGain-1)*buckets))
 	}
 	var start [buckets + 1]int
-	for _, b := range live {
-		start[buckets-bucket(b)]++
+	for c := range sc.blocks {
+		for i := range sc.blocks[c] {
+			if b := bound(c, i); b > peak {
+				start[bucket(b)+1]++
+			}
+		}
 	}
 	for i := range buckets {
 		start[i+1] += start[i]
 	}
-	order := make([]block, len(live))
-	for _, b := range live {
-		k := buckets - 1 - bucket(b)
-		order[start[k]] = b
-		start[k]++
+	order := make([]int, start[buckets]) // block*2 + channel
+	for c := range sc.blocks {
+		for i := range sc.blocks[c] {
+			if b := bound(c, i); b > peak {
+				k := bucket(b)
+				order[start[k]] = i*2 + c
+				start[k]++
+			}
+		}
 	}
 
 	var shared atomic.Uint64
 	shared.Store(math.Float64bits(peak))
 	var next atomic.Int64
 	work := func() {
+		r := sig.reader()
 		for {
 			i := int(next.Add(1) - 1)
 			if i >= len(order) || ctx.Err() != nil {
 				return
 			}
-			b := order[i]
+			c, blk := order[i]%2, order[i]/2
 			cur := math.Float64frombits(shared.Load())
-			if b.bound <= cur {
+			if bound(c, blk) <= cur {
 				continue
 			}
-			ch := channels[b.ch]
-			from := b.from
-			v := oversampledPeak(ch, from, min(len(ch), from+truePeakBlock), cur)
+			from := blk * truePeakBlock
+			lead := max(0, from-truePeakTapsPerPhase)
+			x := r.channel(c, lead, min(sig.n, from+truePeakBlock))
+			v := oversampledPeak(x, from-lead, len(x), cur)
 			for v > cur {
 				if shared.CompareAndSwap(math.Float64bits(cur), math.Float64bits(v)) {
 					break
@@ -176,11 +155,10 @@ func peaksCtx(ctx context.Context, channels [][]float64, withEnergy bool) (peakL
 	}
 	work()
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return lv, err
+	if err := sig.done(ctx.Err()); err != nil {
+		return 0, err
 	}
-	lv.truePeak = amplitudeDB(math.Float64frombits(shared.Load()))
-	return lv, nil
+	return amplitudeDB(math.Float64frombits(shared.Load())), nil
 }
 
 // absMax compares magnitudes as integers: for non-negative floats the bit

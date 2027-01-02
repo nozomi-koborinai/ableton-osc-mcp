@@ -63,7 +63,7 @@ func BenchmarkStages(b *testing.B) {
 	}{
 		{"decode", func() {
 			src, _ := openBytesSource(benchWAV)
-			_, _ = src.decode(background, 0, src.frames, true)
+			_, _ = src.decodeAll(background)
 		}},
 		{"tempo", func() { estimateBPM(benchMono, 44100) }},
 		{"tuning", func() { estimateTuning(benchMono, 44100) }},

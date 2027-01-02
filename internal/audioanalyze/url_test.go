@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -132,4 +135,90 @@ func clickWAVBytes(t *testing.T, sampleRate, bpm, seconds int) []byte {
 		write(s)
 	}
 	return b.Bytes()
+}
+
+func TestReadStreamKeepsOnlyTheWindow(t *testing.T) {
+	t.Parallel()
+	pcm := clickWAVBytes(t, urlSampleRate, 120, 20)[44:] // 10 s read as stereo
+	const limit = 6
+	for _, tc := range []struct {
+		name       string
+		opts       Options
+		start, end float64
+		dur        float64
+		cut        bool
+	}{
+		{"whole, too long", Options{}, 0, 6, 6, true},
+		{"window", Options{StartSec: 2, EndSec: 5}, 2, 5, 3, false},
+		{"window to the end", Options{StartSec: 7}, 7, 10, 3, false},
+		{"window past the end", Options{StartSec: 7, EndSec: 50}, 7, 10, 3, false},
+		{"open window, too long", Options{StartSec: 1}, 1, 7, 6, true},
+		{"long window", Options{StartSec: 1, EndSec: 9}, 1, 7, 6, true},
+		{"exactly the limit", Options{StartSec: 4}, 4, 10, 6, false},
+	} {
+		s, err := readStream(bytes.NewReader(pcm), tc.opts, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.analyze(context.Background(), tc.opts)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got.RangeStartSec != tc.start || got.RangeEndSec != tc.end || got.DurationSec != tc.dur || got.SourceTruncated != tc.cut {
+			t.Errorf("%s: [%v, %v] %v s cut=%v", tc.name, got.RangeStartSec, got.RangeEndSec, got.DurationSec, got.SourceTruncated)
+		}
+		if tc.name != "open window, too long" {
+			continue
+		}
+		// The same samples as reading the whole stream.
+		whole := &audioSource{r: bytes.NewReader(pcm), format: "wav", enc: encS16LE, channels: 2, sampleRate: urlSampleRate, frames: len(pcm) / 4}
+		want, err := analyzeSource(context.Background(), whole, Options{StartSec: tc.start, EndSec: tc.end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.RMSLevel != want.RMSLevel || got.OnsetCount != want.OnsetCount {
+			t.Errorf("%s: streamed audio differs from the same window of the whole", tc.name)
+		}
+	}
+
+	opts := Options{StartSec: 30}
+	s, err := readStream(bytes.NewReader(pcm), opts, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.analyze(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "past the end") {
+		t.Errorf("start past the end: err = %v", err)
+	}
+	if s, err := readStream(bytes.NewReader(nil), Options{}, limit); err != nil || s.total != 0 {
+		t.Errorf("empty stream: %+v, %v", s, err)
+	}
+}
+
+// TestAnalyzeURLEndToEnd runs the real pipeline with stand-ins for yt-dlp and
+// ffmpeg. Not parallel: it changes PATH.
+func TestAnalyzeURLEndToEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	dir := t.TempDir()
+	pcm := filepath.Join(dir, "pcm")
+	if err := os.WriteFile(pcm, clickWAVBytes(t, urlSampleRate, 120, 8)[44:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{"yt-dlp": "#!/bin/sh\nexit 0\n", "ffmpeg": "#!/bin/sh\nexec /bin/cat '" + pcm + "'\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	got, err := AnalyzeURL(context.Background(), "https://example.com/a", Options{StartSec: 1, EndSec: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != "https://example.com/a" || got.Channels != 2 || got.DurationSec != 2 || got.RangeStartSec != 1 || got.SourceTruncated {
+		t.Errorf("got %+v", got)
+	}
+	if _, err := AnalyzeURL(context.Background(), "https://example.com/a", Options{StartSec: 3, EndSec: 1}); err == nil {
+		t.Error("a backwards window was accepted")
+	}
 }

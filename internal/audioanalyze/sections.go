@@ -12,7 +12,6 @@ import "math"
 const (
 	sectionBlockSec  = 1.0 // block resolution for structure
 	sectionKernelMax = 8   // checkerboard kernel half-size cap
-	maxSectionBlocks = 900 // bound compute (~15 min at 1s blocks)
 	minSectionBlocks = 8   // below this, structure is not meaningful
 	energyLowRatio   = 0.40
 	energyHighRatio  = 0.75
@@ -42,10 +41,6 @@ func sectionsOf(frames [][12]float64, sampleRate int) ([]Section, bool) {
 	}
 
 	chromas, energies := blockFeatures(frames, framesPerBlock)
-	if len(chromas) > maxSectionBlocks {
-		chromas = chromas[:maxSectionBlocks]
-		energies = energies[:maxSectionBlocks]
-	}
 	if len(chromas) < minSectionBlocks {
 		return nil, false
 	}

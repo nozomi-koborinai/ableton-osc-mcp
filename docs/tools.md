@@ -108,7 +108,7 @@ Complete reference for the **42 MCP tools** and **5 read-only MCP Resources** ex
 
 | Tool | Description |
 |------|-------------|
-| `ableton_analyze_audio` | Analyze a local `.wav`/`.aif` (`path`) or `http(s)`/YouTube `url`: BPM/key/tuning/chords, sections, texture, mix profile, optional `deep: true` grid/harmony/drum_grid, `save_reference_as`, and `references` comparison |
+| `ableton_analyze_audio` | Analyze a local `.wav`/`.aif` (`path`) or `http(s)`/YouTube `url`: BPM/key/tuning/chords, sections, texture, mix profile, optional `deep: true` grid/harmony/drum_grid, `save_reference_as`, and `references` comparison. Up to 20 minutes per call |
 | `ableton_reference_profiles` | List saved reference mix profiles (name, source, LUFS, crest, 9 bands) |
 | `ableton_finalize_audio` | Turn a recording (`.wav`/`.aif`) into a delivery WAV (trim tail, DC removal, fade-out, sample rate/bit depth, true-peak gain ceiling) with quality checks; works without Live |
 

@@ -16,8 +16,7 @@ import (
 var updateGolden = flag.Bool("update-golden", false, "rewrite testdata/*.golden.json")
 
 // goldenCases cover the paths of the analysis: stereo and mono, detuned
-// material, several sample rates, a window, and audio longer than the part
-// that tempo and key are read from.
+// material, several sample rates, a window, and audio longer than a minute.
 func goldenCases() []struct {
 	name string
 	wav  func(t *testing.T) []byte
@@ -43,7 +42,7 @@ func goldenCases() []struct {
 			l, _ := songFixture{sampleRate: 22050, seconds: 20, bpm: 90, transpose: 2, seed: 4}.render()
 			return wavBytes(t, 22050, 24, l)
 		}, Options{Deep: true, ProjectTempo: 90}},
-		// 2.6 million samples are 66 s at 40 kHz: past the cap on tempo and key.
+		// Longer than the minute that tempo and key were once read from.
 		{"long", func(t *testing.T) []byte {
 			l, _ := songFixture{sampleRate: 40000, seconds: 70, bpm: 140, seed: 5}.render()
 			return wavBytes(t, 40000, 16, l)

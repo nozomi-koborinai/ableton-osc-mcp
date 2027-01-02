@@ -7,6 +7,51 @@ import (
 
 // Entry points that run one stage on its own, without a context, for tests.
 
+// wavAudio is a wholly decoded source.
+type wavAudio struct {
+	mono, left, right    []float64
+	sampleRate, channels int
+}
+
+func decodeRange(src *audioSource, from, to int) (wavAudio, error) {
+	sig := src.signal(from, to)
+	l, r, m := sig.reader().all(0, sig.n)
+	return wavAudio{mono: m, left: l, right: r, sampleRate: src.sampleRate, channels: src.channels}, sig.err()
+}
+
+func monoSignal(x []float64) *signal { return memorySignal(x) }
+
+func stereoSignal(left, right []float64, channels int) *signal {
+	if channels < 2 || len(left) != len(right) {
+		return memorySignal(left)
+	}
+	s := memorySignal(left, right)
+	s.mono = make([]float64, len(left))
+	for i := range left {
+		s.mono[i] = (left[i] + right[i]) / 2
+	}
+	return s
+}
+
+func scanOf(sig *signal) *scanResult {
+	sc, _ := scan(background, sig, true)
+	return sc
+}
+
+func levels(x []float64) (peak, rms float64) {
+	sc := scanOf(monoSignal(x))
+	return sc.peak, sc.rms()
+}
+
+func stereoWidth(left, right []float64, channels int) float64 {
+	return scanOf(stereoSignal(left, right, channels)).stereoWidth()
+}
+
+func rmsEnvelopePerBeat(x []float64, sampleRate int, bpm float64) []float64 {
+	out, _, _ := rmsEnvelope(background, monoSignal(x), sampleRate, bpm)
+	return out
+}
+
 func loadAIFF(r io.Reader) (wavAudio, error) {
 	a, _, err := loadAudio(r)
 	return a, err
@@ -17,7 +62,7 @@ func decodeTest(data []byte, channels int) wavAudio {
 	if err := src.setData(0, int64(len(data))); err != nil {
 		panic(err)
 	}
-	a, err := src.decode(background, 0, src.frames, true)
+	a, err := decodeRange(src, 0, src.frames)
 	if err != nil {
 		panic(err)
 	}
@@ -25,7 +70,7 @@ func decodeTest(data []byte, channels int) wavAudio {
 }
 
 func truePeakDBTP(channels [][]float64) float64 {
-	v, _ := truePeakCtx(background, channels)
+	v, _ := truePeakCtx(background, memorySignal(channels...))
 	return v
 }
 
@@ -38,17 +83,17 @@ func resampleRational(x []float64, from, to int) ([]float64, error) {
 }
 
 func integratedLUFS(channels [][]float64, sampleRate int) float64 {
-	v, _ := integratedLUFSCtx(background, channels, sampleRate)
+	v, _ := integratedLUFSCtx(background, memorySignal(channels...), sampleRate)
 	return v
 }
 
 func measureMix(left, right []float64, sampleRate, channels int) MixProfile {
-	m, _ := measureMixCtx(background, left, right, sampleRate, channels)
+	m, _ := measureMixCtx(background, stereoSignal(left, right, channels), sampleRate, nil)
 	return m
 }
 
 func onsetEnvelopes(samples []float64, sampleRate int) onsetLanes {
-	lanes, _ := onsetEnvelopesCtx(background, samples, sampleRate)
+	lanes, _ := onsetEnvelopesCtx(background, monoSignal(samples), sampleRate)
 	return lanes
 }
 
@@ -71,8 +116,8 @@ func buildBeatGridFrom(lanes onsetLanes, samples []float64, sampleRate int, opts
 }
 
 func estimateHarmony(samples []float64, sampleRate int, grid BeatGrid, tuningCents float64, key KeyResult, keyOK bool) (Harmony, bool) {
-	spec, _ := computeSpectrum(background, samples, sampleRate, spectrumNeeds{})
-	low, _ := decimateLowBand(background, samples, sampleRate)
+	spec, _ := computeSpectrum(background, monoSignal(samples), sampleRate, spectrumNeeds{})
+	low, _ := decimateLowBand(background, monoSignal(samples), sampleRate)
 	h, ok, _ := harmonyCtx(background, spec, low, len(samples), sampleRate, grid, tuningCents, key, keyOK)
 	return h, ok
 }
@@ -89,7 +134,7 @@ func chromagram(samples []float64, sampleRate int, tuningCents float64) [12]floa
 }
 
 func frameChromasTuned(samples []float64, sampleRate int, tuningCents float64) [][12]float64 {
-	s, _ := computeSpectrum(background, samples, sampleRate, spectrumNeeds{})
+	s, _ := computeSpectrum(background, monoSignal(samples), sampleRate, spectrumNeeds{})
 	return s.chroma(s.frames, tuningCents, keyMinFreq, keyMaxFreq)
 }
 
@@ -105,12 +150,12 @@ func estimateSections(samples []float64, sampleRate int) ([]Section, bool) {
 }
 
 func estimateTuning(samples []float64, sampleRate int) Tuning {
-	s, _ := computeSpectrum(background, samples, sampleRate, spectrumNeeds{})
+	s, _ := computeSpectrum(background, monoSignal(samples), sampleRate, spectrumNeeds{})
 	return s.tuning(s.frames)
 }
 
 func spectralCentroid(samples []float64, sampleRate int) float64 {
-	s, _ := computeSpectrum(background, samples, sampleRate, spectrumNeeds{centroid: true})
+	s, _ := computeSpectrum(background, monoSignal(samples), sampleRate, spectrumNeeds{centroid: true})
 	return s.meanCentroid()
 }
 
@@ -119,12 +164,13 @@ func crestFactorDB(samples []float64) float64 {
 }
 
 func estimateBandBalance(samples []float64, sampleRate int) (BandBalance, bool) {
-	s, _ := computeSpectrum(background, samples, sampleRate, spectrumNeeds{bands: true})
-	return s.bandBalance(s.frames)
+	s, _ := computeSpectrum(background, monoSignal(samples), sampleRate, spectrumNeeds{bands: true})
+	return s.bandBalance()
 }
 
 func estimateBPM(samples []float64, sampleRate int) (float64, float64) {
-	return estimateBPMFrom(energyEnvelope(samples, envelopeHop), len(samples), sampleRate)
+	bpm, conf, _ := estimateBPMFrom(background, scanOf(monoSignal(samples)).envelope, len(samples), sampleRate)
+	return bpm, conf
 }
 
 func loadAudio(r io.Reader) (wavAudio, string, error) {
@@ -136,16 +182,20 @@ func loadAudio(r io.Reader) (wavAudio, string, error) {
 	if err != nil {
 		return wavAudio{}, "", err
 	}
-	audio, err := src.decode(background, 0, src.frames, true)
+	audio, err := decodeRange(src, 0, src.frames)
 	return audio, src.format, err
 }
 
 func analyzeStream(r io.Reader, opts Options) (Result, error) {
-	b, err := io.ReadAll(io.LimitReader(r, maxFileBytes+1))
+	b, err := io.ReadAll(r)
 	if err != nil {
 		return Result{}, err
 	}
-	return analyzeBytes(background, b, opts)
+	src, err := openBytesSource(b)
+	if err != nil {
+		return Result{}, err
+	}
+	return analyzeSource(background, src, opts)
 }
 
 func estimateDrumGrid(samples []float64, sampleRate int, grid BeatGrid) (DrumGrid, bool) {
@@ -153,4 +203,8 @@ func estimateDrumGrid(samples []float64, sampleRate int, grid BeatGrid) (DrumGri
 		return DrumGrid{}, false
 	}
 	return estimateDrumGridFrom(onsetEnvelopes(samples, sampleRate), sampleRate, grid)
+}
+
+func openBytesSource(b []byte) (*audioSource, error) {
+	return openSource(bytes.NewReader(b), int64(len(b)))
 }

@@ -14,6 +14,7 @@ const (
 	chordSegmentSec = 0.75 // window used to classify a single chord
 	chordMinConf    = 0.30 // below this a segment is treated as no-chord
 	maxChordSummary = 24   // cap chords listed in the summary string
+	maxChordsListed = 100  // segments listed in chord_progression
 )
 
 // ChordSegment is one detected chord span, with timing relative to the analyzed

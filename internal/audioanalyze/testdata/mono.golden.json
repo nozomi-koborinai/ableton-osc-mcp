@@ -5,7 +5,7 @@
  "sample_rate": 22050,
  "channels": 1,
  "peak_level": 0.6790781021118164,
- "rms_level": 0.0874224442054575,
+ "rms_level": 0.08742244420543827,
  "estimated_bpm": 89.1,
  "bpm_confidence": 0.34,
  "bpm_alternatives": [
@@ -517,6 +517,7 @@
   ],
   "note": "Folded over the whole track: a pattern type, not any one bar. Kick and 808 share the low lane. Swing is not measured: steps are straight sixteenths."
  },
+ "deep_analyzed_sec": 20,
  "chord_progression": [
   {
    "start_sec": 0,

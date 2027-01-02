@@ -44,13 +44,13 @@ func kWeightingFilters(sampleRate int) (biquad, biquad) {
 // integratedLUFSCtx measures programme loudness per ITU-R BS.1770-4: K-weighting,
 // 400 ms blocks with 75% overlap, a -70 LUFS absolute gate and a -10 LU
 // relative gate. channels holds left and right (or one mono channel).
-func integratedLUFSCtx(ctx context.Context, channels [][]float64, sampleRate int) (float64, error) {
-	if len(channels) == 0 || sampleRate <= 0 {
+func integratedLUFSCtx(ctx context.Context, sig *signal, sampleRate int) (float64, error) {
+	if sig.channels == 0 || sampleRate <= 0 {
 		return silenceFloorDB, nil
 	}
 	block := int(0.4 * float64(sampleRate))
 	step := int(0.1 * float64(sampleRate))
-	n := len(channels[0])
+	n := sig.n
 	if block == 0 || step == 0 || n < block {
 		return silenceFloorDB, nil
 	}
@@ -76,14 +76,14 @@ func integratedLUFSCtx(ctx context.Context, channels [][]float64, sampleRate int
 		}
 		edges = append(edges, at)
 	}
-	energy := make([][]float64, len(channels))
-	tasks := make([]func(), len(channels))
-	for c, ch := range channels {
+	energy := make([][]float64, sig.measured())
+	tasks := make([]func(), len(energy))
+	for c := range energy {
 		energy[c] = make([]float64, len(edges))
-		tasks[c] = func() { kWeightedEnergy(ctx, ch, shelf, highPass, edges, energy[c]) }
+		tasks[c] = func() { kWeightedEnergy(ctx, sig.reader(), c, shelf, highPass, edges, energy[c]) }
 	}
 	concurrently(tasks...)
-	if err := ctx.Err(); err != nil {
+	if err := sig.done(ctx.Err()); err != nil {
 		return 0, err
 	}
 
@@ -130,23 +130,33 @@ func integratedLUFSCtx(ctx context.Context, channels [][]float64, sampleRate int
 	return math.Max(loudness(mean), silenceFloorDB), nil
 }
 
-// kWeightedEnergy runs both K-weighting stages over x in one pass and stores
+// kWeightedEnergy runs both K-weighting stages over channel c in one pass and stores
 // in out[i] the summed squares from edges[i] up to the next edge.
-func kWeightedEnergy(ctx context.Context, x []float64, f, g biquad, edges []int, out []float64) {
+func kWeightedEnergy(ctx context.Context, r *signalReader, c int, f, g biquad, edges []int, out []float64) {
 	var x1, x2, y1, y2, z1, z2 float64
+	var x []float64
+	base := 0
 	for i := 0; i+1 < len(edges); i++ {
 		if i%256 == 0 && ctx.Err() != nil {
 			return
 		}
 		sq := 0.0
-		for _, v := range x[edges[i]:edges[i+1]] {
-			// The newest feedback term is added last to shorten the dependency chain.
-			y := (f.b0*v + (f.b1*x1 + f.b2*x2 - f.a2*y2)) - f.a1*y1
-			z := (g.b0*y + (g.b1*y1 + g.b2*y2 - g.a2*z2)) - g.a1*z1
-			x2, x1 = x1, v
-			y2, y1 = y1, y
-			z2, z1 = z1, z
-			sq += z * z
+		for at := edges[i]; at < edges[i+1]; {
+			if at >= base+len(x) {
+				base = at
+				x = r.channel(c, at, min(r.s.n, at+readPiece))
+			}
+			end := min(edges[i+1], base+len(x))
+			for _, v := range x[at-base : end-base] {
+				// The newest feedback term is added last to shorten the dependency chain.
+				y := (f.b0*v + (f.b1*x1 + f.b2*x2 - f.a2*y2)) - f.a1*y1
+				z := (g.b0*y + (g.b1*y1 + g.b2*y2 - g.a2*z2)) - g.a1*z1
+				x2, x1 = x1, v
+				y2, y1 = y1, y
+				z2, z1 = z1, z
+				sq += z * z
+			}
+			at = end
 		}
 		out[i] = sq
 	}

@@ -261,8 +261,8 @@
   0.139
  ],
  "band_balance": {
-  "low": 0.91,
-  "mid": 0.05,
+  "low": 0.9,
+  "mid": 0.06,
   "high": 0.04
  },
  "suggested_warp_mode": "complex",
@@ -751,6 +751,7 @@
   ],
   "note": "Folded over the whole track: a pattern type, not any one bar. Kick and 808 share the low lane. Swing is not measured: steps are straight sixteenths."
  },
+ "deep_analyzed_sec": 18.4,
  "chord_progression": [
   {
    "start_sec": 0,

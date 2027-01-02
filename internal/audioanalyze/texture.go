@@ -30,30 +30,14 @@ func crestOf(peak, rms float64) float64 {
 
 // stereoWidth is the ratio of side energy to mid energy, where mid=(L+R)/2 and
 // side=(L-R)/2. 0 = mono/centered; larger = wider.
-func stereoWidth(left, right []float64, channels int) float64 {
-	if channels < 2 || len(left) == 0 || len(right) != len(left) {
+func (s *scanResult) stereoWidth() float64 {
+	n := s.sig.n
+	if s.sig.channels < 2 || n == 0 {
 		return 0
 	}
-	const chunk = 1 << 16
-	parts := make([][2]float64, chunkCount(len(left), chunk))
-	_ = parallelChunks(background, len(left), chunk, noScratch, func(_ struct{}, c, from, to int) {
-		var m, s float64
-		l, r := left[from:to], right[from:to]
-		for i, v := range l {
-			mid := (v + r[i]) / 2
-			side := (v - r[i]) / 2
-			m += mid * mid
-			s += side * side
-		}
-		parts[c] = [2]float64{m, s}
-	})
-	var midSq, sideSq float64
-	for _, p := range parts {
-		midSq += p[0]
-		sideSq += p[1]
-	}
-	midRMS := math.Sqrt(midSq / float64(len(left)))
-	sideRMS := math.Sqrt(sideSq / float64(len(left)))
+	midSq, sideSq := s.mid, s.side
+	midRMS := math.Sqrt(midSq / float64(n))
+	sideRMS := math.Sqrt(sideSq / float64(n))
 	if midRMS <= 1e-9 {
 		if sideRMS <= 1e-9 {
 			return 0
@@ -61,4 +45,15 @@ func stereoWidth(left, right []float64, channels int) float64 {
 		return 1
 	}
 	return sideRMS / midRMS
+}
+
+func midSideEnergy(left, right []float64) (m, s float64) {
+	right = right[:len(left)]
+	for i, v := range left {
+		mid := (v + right[i]) / 2
+		side := (v - right[i]) / 2
+		m += mid * mid
+		s += side * side
+	}
+	return m, s
 }

@@ -156,7 +156,7 @@ func TestDecodeReadsOnlyTheRangeAskedFor(t *testing.T) {
 		}
 		c.read, c.end = 0, 0
 		const from, to = 50000, 130000
-		part, err := src.decode(background, from, to, true)
+		part, err := decodeRange(src, from, to)
 		if err != nil {
 			t.Fatal(err)
 		}

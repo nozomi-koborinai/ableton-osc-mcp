@@ -1,7 +1,6 @@
 package audioanalyze
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -10,17 +9,6 @@ import (
 	"math"
 	"os"
 )
-
-// wavAudio holds decoded audio: a mono downmix plus the first two channels
-// (left/right) when the source is multi-channel. For mono sources left/right
-// alias the mono signal.
-type wavAudio struct {
-	mono       []float64
-	left       []float64
-	right      []float64
-	sampleRate int
-	channels   int
-}
 
 // audioSource is what the headers of a WAV or AIFF file say: where the
 // samples are and how they are encoded. Nothing is decoded until asked for.
@@ -103,16 +91,15 @@ func openSource(r io.ReaderAt, size int64) (*audioSource, error) {
 	}
 }
 
-func openFileSource(f *os.File, limit int64) (*audioSource, error) {
+func openFileSource(f *os.File) (*audioSource, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("stat audio file: %w", err)
 	}
-	return openSource(f, min(info.Size(), limit))
-}
-
-func openBytesSource(b []byte) (*audioSource, error) {
-	return openSource(bytes.NewReader(b), int64(len(b)))
+	if info.IsDir() {
+		return nil, errors.New("path must be a file")
+	}
+	return openSource(f, info.Size())
 }
 
 type chunkReader struct {
@@ -153,107 +140,94 @@ func (c *chunkReader) body(id string, size, limit int64) ([]byte, error) {
 
 func (c *chunkReader) skip(size int64) { c.pos += size + size%2 } // chunks are word-aligned
 
-// decode returns frames [from, to). Without withMono, mono stays empty.
-func (s *audioSource) decode(ctx context.Context, from, to int, withMono bool) (wavAudio, error) {
-	n := to - from
-	audio := wavAudio{sampleRate: s.sampleRate, channels: s.channels, left: make([]float64, n)}
-	audio.right = audio.left
-	audio.mono = audio.left
-	if s.channels >= 2 {
-		audio.right = make([]float64, n)
-		if withMono {
-			audio.mono = make([]float64, n)
+// decodeAll decodes the whole source into one slice per channel (one or two).
+func (s *audioSource) decodeAll(ctx context.Context) ([][]float64, error) {
+	sig := s.signal(0, s.frames)
+	out := make([][]float64, sig.measured())
+	for c := range out {
+		out[c] = make([]float64, s.frames)
+	}
+	err := parallelChunks(ctx, s.frames, 1<<15, sig.reader, func(r *signalReader, _, lo, hi int) {
+		raw := r.load(lo, hi)
+		if s.channels == 2 {
+			decodeStereo(s.enc, raw, out[0][lo:hi], out[1][lo:hi])
+			return
 		}
+		for c := range out {
+			decodeChannel(s.enc, raw, c, s.frameBytes(), out[c][lo:hi])
+		}
+	})
+	if err := sig.done(err); err != nil {
+		return nil, err
 	}
-	if !withMono {
-		audio.mono = nil
-	}
-	fb := s.frameBytes()
-	const chunk = 1 << 15
-	errs := make([]error, chunkCount(n, chunk))
-	err := parallelChunks(ctx, n, chunk, func() []byte { return make([]byte, min(n, chunk)*fb) },
-		func(buf []byte, c, lo, hi int) {
-			raw := buf[:(hi-lo)*fb]
-			if _, err := s.r.ReadAt(raw, s.offset+int64(from+lo)*int64(fb)); err != nil {
-				errs[c] = fmt.Errorf("read audio data: %w", err)
-				return
-			}
-			s.decodeInto(raw, audio.left[lo:hi], audio.right[lo:hi], audio.mono, lo)
-		})
-	if err == nil {
-		err = errors.Join(errs...)
-	}
-	if err != nil {
-		return wavAudio{}, err
-	}
-	return audio, nil
+	return out, nil
 }
 
-func (s *audioSource) decodeInto(raw []byte, left, right, mono []float64, at int) {
-	fb, w := s.frameBytes(), s.enc.width()
-	decodeChannel(s.enc, raw, fb, left)
-	if s.channels == 1 {
-		return
-	}
-	decodeChannel(s.enc, raw[w:], fb, right)
-	if mono == nil {
-		return
-	}
-	mono = mono[at : at+len(left)]
-	if s.channels == 2 {
-		for i, l := range left {
-			mono[i] = (l + right[i]) / 2
+// decodeStereo reads both channels of interleaved stereo frames.
+func decodeStereo(enc encoding, b []byte, left, right []float64) {
+	right = right[:len(left)]
+	const s16, s24 = 1.0 / 32768, 1.0 / 8388608
+	switch enc {
+	case encS16LE:
+		for i := range left {
+			u := binary.LittleEndian.Uint32(b[4*i : 4*i+4])
+			left[i] = float64(int16(u)) * s16
+			right[i] = float64(int16(u>>16)) * s16
 		}
-		return
-	}
-	copy(mono, left)
-	for i, r := range right {
-		mono[i] += r
-	}
-	extra := make([]float64, len(left))
-	for c := 2; c < s.channels; c++ {
-		decodeChannel(s.enc, raw[c*w:], fb, extra)
-		for i, v := range extra {
-			mono[i] += v
+	case encS24LE:
+		for i := range left {
+			p := b[6*i : 6*i+6]
+			left[i] = float64(int32(uint32(p[0])<<8|uint32(p[1])<<16|uint32(p[2])<<24)>>8) * s24
+			right[i] = float64(int32(uint32(p[3])<<8|uint32(p[4])<<16|uint32(p[5])<<24)>>8) * s24
 		}
-	}
-	for i := range mono {
-		mono[i] /= float64(s.channels)
+	case encS24BE:
+		for i := range left {
+			p := b[6*i : 6*i+6]
+			left[i] = float64(int32(uint32(p[2])<<8|uint32(p[1])<<16|uint32(p[0])<<24)>>8) * s24
+			right[i] = float64(int32(uint32(p[5])<<8|uint32(p[4])<<16|uint32(p[3])<<24)>>8) * s24
+		}
+	default:
+		decodeChannel(enc, b, 0, 2*enc.width(), left)
+		decodeChannel(enc, b, 1, 2*enc.width(), right)
 	}
 }
 
-// decodeChannel reads one channel out of interleaved frames of `stride` bytes.
-func decodeChannel(enc encoding, b []byte, stride int, out []float64) {
+// decodeChannel reads channel c out of interleaved frames of `stride` bytes.
+func decodeChannel(enc encoding, b []byte, c, stride int, out []float64) {
+	if len(out) == 0 {
+		return
+	}
+	b = b[c*enc.width():]
 	switch enc {
 	case encS8:
 		for i := range out {
-			out[i] = float64(int8(b[i*stride])) / 128
+			out[i] = float64(int8(b[i*stride])) * (1.0 / 128)
 		}
 	case encS16LE:
 		for i := range out {
-			out[i] = float64(int16(binary.LittleEndian.Uint16(b[i*stride:]))) / 32768
+			out[i] = float64(int16(binary.LittleEndian.Uint16(b[i*stride:]))) * (1.0 / 32768)
 		}
 	case encS16BE:
 		for i := range out {
-			out[i] = float64(int16(binary.BigEndian.Uint16(b[i*stride:]))) / 32768
+			out[i] = float64(int16(binary.BigEndian.Uint16(b[i*stride:]))) * (1.0 / 32768)
 		}
 	case encS24LE:
 		for i := range out {
 			p := b[i*stride : i*stride+3]
-			out[i] = float64(int32(uint32(p[0])<<8|uint32(p[1])<<16|uint32(p[2])<<24)>>8) / 8388608
+			out[i] = float64(int32(uint32(p[0])<<8|uint32(p[1])<<16|uint32(p[2])<<24)>>8) * (1.0 / 8388608)
 		}
 	case encS24BE:
 		for i := range out {
 			p := b[i*stride : i*stride+3]
-			out[i] = float64(int32(uint32(p[2])<<8|uint32(p[1])<<16|uint32(p[0])<<24)>>8) / 8388608
+			out[i] = float64(int32(uint32(p[2])<<8|uint32(p[1])<<16|uint32(p[0])<<24)>>8) * (1.0 / 8388608)
 		}
 	case encS32LE:
 		for i := range out {
-			out[i] = float64(int32(binary.LittleEndian.Uint32(b[i*stride:]))) / 2147483648
+			out[i] = float64(int32(binary.LittleEndian.Uint32(b[i*stride:]))) * (1.0 / 2147483648)
 		}
 	case encS32BE:
 		for i := range out {
-			out[i] = float64(int32(binary.BigEndian.Uint32(b[i*stride:]))) / 2147483648
+			out[i] = float64(int32(binary.BigEndian.Uint32(b[i*stride:]))) * (1.0 / 2147483648)
 		}
 	case encF32LE:
 		for i := range out {

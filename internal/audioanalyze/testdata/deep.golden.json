@@ -193,8 +193,8 @@
   0.123
  ],
  "band_balance": {
-  "low": 0.88,
-  "mid": 0.08,
+  "low": 0.87,
+  "mid": 0.09,
   "high": 0.04
  },
  "suggested_warp_mode": "complex",
@@ -646,6 +646,7 @@
   ],
   "note": "Folded over the whole track: a pattern type, not any one bar. Kick and 808 share the low lane. Swing is not measured: steps are straight sixteenths."
  },
+ "deep_analyzed_sec": 20,
  "deep_note": "The grid stands on an estimated tempo: if it is half or double the real one, the drum grid reads at half or double speed. Pass project_tempo to settle it.",
  "chord_progression": [
   {

@@ -50,8 +50,8 @@ func (g BeatGrid) beatSec() float64 { return 60 / g.BPM }
 
 // bandFluxes returns one onset envelope per band: the frame-to-frame growth of
 // the spectrum inside the band, at fluxHopSize spacing.
-func bandFluxes(ctx context.Context, samples []float64, sampleRate int, bands ...[2]float64) ([][]float64, error) {
-	frames := frameCount(len(samples), fluxFrameSize, fluxHopSize)
+func bandFluxes(ctx context.Context, sig *signal, sampleRate int, bands ...[2]float64) ([][]float64, error) {
+	frames := frameCount(sig.n, fluxFrameSize, fluxHopSize)
 	out := make([][]float64, len(bands))
 	for i := range out {
 		out[i] = make([]float64, frames)
@@ -74,14 +74,17 @@ func bandFluxes(ctx context.Context, samples []float64, sampleRate int, bands ..
 	type scratch struct {
 		fft      *realFFT
 		previous []float64
+		rd       *signalReader
 	}
 	err := parallelChunks(ctx, frames, 256, func() scratch {
-		return scratch{newRealFFT(fluxFrameSize), make([]float64, bins)}
+		return scratch{newRealFFT(fluxFrameSize), make([]float64, bins), sig.reader()}
 	}, func(sc scratch, _, from, to int) {
 		from = max(from, 1)
-		copy(sc.previous[lo:hi+1], sc.fft.magnitudes(samples[(from-1)*fluxHopSize:], lo, hi)[lo:])
+		base := (from - 1) * fluxHopSize
+		samples := sc.rd.downmix(base, (to-1)*fluxHopSize+fluxFrameSize)
+		copy(sc.previous[lo:hi+1], sc.fft.magnitudes(samples, lo, hi)[lo:])
 		for f := from; f < to; f++ {
-			current := sc.fft.magnitudes(samples[f*fluxHopSize:], lo, hi)
+			current := sc.fft.magnitudes(samples[f*fluxHopSize-base:], lo, hi)
 			for b := range bands {
 				sum := 0.0
 				for bin := los[b]; bin <= his[b]; bin++ {
@@ -94,7 +97,7 @@ func bandFluxes(ctx context.Context, samples []float64, sampleRate int, bands ..
 			copy(sc.previous[lo:hi+1], current[lo:])
 		}
 	})
-	return out, err
+	return out, sig.done(err)
 }
 
 // lowOnsetEnvelope is the onset envelope of the low end, on the same frames as
@@ -103,8 +106,9 @@ func bandFluxes(ctx context.Context, samples []float64, sampleRate int, bands ..
 // swing of the wave. So the band is cut out in the time domain and rectified,
 // and each moment is asked how much louder the 50 ms after it are than the
 // 50 ms before it.
-func lowOnsetEnvelope(ctx context.Context, samples []float64, sampleRate int) []float64 {
-	frames := frameCount(len(samples), fluxFrameSize, fluxHopSize)
+func lowOnsetEnvelope(ctx context.Context, sig *signal, sampleRate int) []float64 {
+	n := sig.n
+	frames := frameCount(n, fluxFrameSize, fluxHopSize)
 	out := make([]float64, frames)
 	if frames == 0 {
 		return out
@@ -116,17 +120,27 @@ func lowOnsetEnvelope(ctx context.Context, samples []float64, sampleRate int) []
 	lp := lowPassBiquad(fluxBandLow[1], sampleRate)
 	var s1, s2, s3 biquadState
 	at, sum := 0, 0.0
+	rd := sig.reader()
+	var buf []float64
+	base := 0
 	sumAt := func(i int) float64 {
-		for _, v := range samples[at:max(at, i)] {
-			sum += math.Abs(s3.step(&lp, s2.step(&lp, s1.step(&hp, v))))
+		for at < i {
+			if at >= base+len(buf) {
+				base = at
+				buf = rd.downmix(at, min(n, at+readPiece))
+			}
+			end := min(i, base+len(buf))
+			for _, v := range buf[at-base : end-base] {
+				sum += math.Abs(s3.step(&lp, s2.step(&lp, s1.step(&hp, v))))
+			}
+			at = end
 		}
-		at = max(at, i)
 		return sum
 	}
 	sums := [3][]float64{make([]float64, frames), make([]float64, frames), make([]float64, frames)}
 	var next [3]int
 	instant := func(k int) int {
-		return min(len(samples), max(0, next[k]*fluxHopSize+fluxFrameSize/2+(k-1)*span))
+		return min(n, max(0, next[k]*fluxHopSize+fluxFrameSize/2+(k-1)*span))
 	}
 	for done := 0; next[2] < frames; done++ {
 		if done%4096 == 0 && ctx.Err() != nil {
@@ -143,7 +157,7 @@ func lowOnsetEnvelope(ctx context.Context, samples []float64, sampleRate int) []
 	}
 	for f := range out {
 		c := f*fluxHopSize + fluxFrameSize/2
-		if c-span < 0 || c+span > len(samples) {
+		if c-span < 0 || c+span > n {
 			continue
 		}
 		if rise := (sums[2][f] - 2*sums[1][f] + sums[0][f]) / float64(span); rise > 0 {
@@ -183,18 +197,18 @@ type onsetLanes struct {
 	low, mid, high []float64
 }
 
-func onsetEnvelopesCtx(ctx context.Context, samples []float64, sampleRate int) (onsetLanes, error) {
+func onsetEnvelopesCtx(ctx context.Context, sig *signal, sampleRate int) (onsetLanes, error) {
 	var (
 		fluxes [][]float64
 		low    []float64
 		err    error
 	)
 	concurrently(
-		func() { fluxes, err = bandFluxes(ctx, samples, sampleRate, fluxBandMid, fluxBandHigh) },
-		func() { low = lowOnsetEnvelope(ctx, samples, sampleRate) },
+		func() { fluxes, err = bandFluxes(ctx, sig, sampleRate, fluxBandMid, fluxBandHigh) },
+		func() { low = lowOnsetEnvelope(ctx, sig, sampleRate) },
 	)
 	if err == nil {
-		err = ctx.Err()
+		err = sig.done(ctx.Err())
 	}
 	if err != nil {
 		return onsetLanes{}, err

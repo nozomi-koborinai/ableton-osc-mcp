@@ -241,3 +241,39 @@ func TestCapHarmonyKeepsURLRepliesSmall(t *testing.T) {
 		t.Error("a short list and no list pass through untouched")
 	}
 }
+
+// relabelWAV rewrites the sample rate of a WAV written by writeToneWAV.
+func relabelWAV(t *testing.T, path string, rate uint32) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint32(b[24:], rate)
+	binary.LittleEndian.PutUint32(b[28:], rate*2)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnalyzeLocalAudioReportsWhatItCovers(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "long.wav")
+	writeToneWAV(t, path, 2000, 14)
+	relabelWAV(t, path, 4000) // 154 s
+	tempo := 180.0
+	got, err := analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path, ProjectTempo: &tempo, Deep: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RMSBeatsPerPoint < 2 || len(got.RMSPerBeat) > 128 || got.DeepAnalyzedSec != 120 {
+		t.Errorf("rms_beats_per_point = %d (%d values), deep_analyzed_sec = %v", got.RMSBeatsPerPoint, len(got.RMSPerBeat), got.DeepAnalyzedSec)
+	}
+
+	relabelWAV(t, path, 500) // 23 minutes
+	_, err = analyzeAudio(context.Background(), AnalyzeAudioInput{Path: path}, nil)
+	var actionableErr *ActionableError
+	if !errors.As(err, &actionableErr) || actionableErr.Code != "audio_too_long" {
+		t.Errorf("err = %v, want audio_too_long", err)
+	}
+}
