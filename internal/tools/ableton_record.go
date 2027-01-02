@@ -13,7 +13,7 @@ type BounceSessionPassInput struct {
 	TailBars     *int          `json:"tail_bars,omitempty" jsonschema:"Bars recorded after the last section, with every clip stopped, so reverb and delay can ring out (default 2 with sections, 0 with scene_indices)" schema:"minimum=0,maximum=8"`
 	SceneIndices []int         `json:"scene_indices,omitempty" jsonschema:"Older form: scene indices to fire in order, all for bars_per_scene (default Intro/Verse/Hook/Bridge/Hook = 2,1,0,3,0)"`
 	BarsPerScene int           `json:"bars_per_scene,omitempty" jsonschema:"With scene_indices: bars to wait after each scene fire (default 4)" schema:"minimum=1,maximum=64"`
-	TrackName    string        `json:"track_name,omitempty" jsonschema:"Bounce destination track name (default Bounce)"`
+	TrackName    string        `json:"track_name,omitempty" jsonschema:"Bounce destination audio track name (default Bounce). A new audio track is added when no audio track has this name"`
 }
 
 // BouncedSection says where a section sits in the recorded file.

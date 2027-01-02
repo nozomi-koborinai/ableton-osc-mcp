@@ -9,7 +9,11 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/notation"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timesignature"
 )
+
+// The draft is generated without asking Live, so it is written in 4/4 and says so.
+const chopSigNum, chopSigDen = 4, 4
 
 func chopGridBeats(grid string) (float64, bool) {
 	switch grid {
@@ -106,7 +110,11 @@ func GenerateChopDraft(req ChopRequest) (ChopResult, error) {
 	}
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // musical draft, not security-sensitive
 
-	lengthBeats := float64(bars) * 4.0
+	beatsPerBar, err := timesignature.BeatsPerBar(chopSigNum, chopSigDen)
+	if err != nil {
+		return ChopResult{}, err
+	}
+	lengthBeats := float64(bars) * beatsPerBar
 	steps := int(math.Round(lengthBeats / stepBeats))
 	stepsPerBeat := int(math.Round(1.0 / stepBeats))
 	if stepsPerBeat < 1 {
@@ -143,8 +151,8 @@ func GenerateChopDraft(req ChopRequest) (ChopResult, error) {
 	draft := notation.Clip{
 		Name:   fmt.Sprintf("Chop %s %dbar", grid, bars),
 		Bars:   bars,
-		SigNum: 4,
-		SigDen: 4,
+		SigNum: chopSigNum,
+		SigDen: chopSigDen,
 		Notes:  make([]notation.Note, 0, len(notes)),
 	}
 	for _, n := range notes {

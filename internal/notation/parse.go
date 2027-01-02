@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timesignature"
 )
 
 // Parse reads notation text back into a clip. Whitespace between fields is free,
@@ -26,7 +28,7 @@ func Parse(text string) (Clip, error) {
 			if err != nil {
 				return Clip{}, fmt.Errorf("line %d: %w", i+1, err)
 			}
-			bpb, err := BeatsPerBar(parsed.SigNum, parsed.SigDen)
+			bpb, err := timesignature.BeatsPerBar(parsed.SigNum, parsed.SigDen)
 			if err != nil {
 				return Clip{}, fmt.Errorf("line %d: %w", i+1, err)
 			}

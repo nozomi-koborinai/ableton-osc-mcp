@@ -108,6 +108,8 @@ func (f *fakeAuditionTransport) Query(_ context.Context, addr string, args ...an
 		return []any{float32(f.tempo)}, nil
 	case "/live/song/get/signature_numerator":
 		return []any{int32(f.sigNum)}, nil
+	case "/live/song/get/signature_denominator":
+		return []any{int32(4)}, nil
 	case "/live/song/get/is_playing":
 		if f.playing {
 			return []any{int32(1)}, nil

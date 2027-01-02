@@ -154,12 +154,12 @@ func checkMeasureWindow(ctx context.Context, c *live.Client, bars int) error {
 	if err != nil {
 		return err
 	}
-	barSec := float64(beatsPerBar) * 60 / tempo
+	barSec := beatsPerBar * 60 / tempo
 	const margin = 0.05
 	if windowSec := float64(bars) * barSec; windowSec < audioanalyze.MinWindowSec+margin {
 		enough := int(math.Ceil((audioanalyze.MinWindowSec + margin) / barSec))
 		return actionerr.New("window_too_short",
-			fmt.Sprintf("%d bar(s) last %.2f s at %.0f BPM with %d beats to the bar, and the analysis needs at least %.0f s", bars, windowSec, tempo, beatsPerBar, audioanalyze.MinWindowSec),
+			fmt.Sprintf("%d bar(s) last %.2f s at %.0f BPM with %v beats to the bar, and the analysis needs at least %.0f s", bars, windowSec, tempo, beatsPerBar, audioanalyze.MinWindowSec),
 			fmt.Sprintf("Measure at least %d bars.", enough))
 	}
 	return nil

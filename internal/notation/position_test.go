@@ -5,32 +5,6 @@ import (
 	"testing"
 )
 
-func TestBeatsPerBar(t *testing.T) {
-	tests := []struct {
-		num, den int
-		want     float64
-	}{
-		{4, 4, 4},
-		{3, 4, 3},
-		{6, 8, 3},
-		{7, 8, 3.5},
-	}
-	for _, tt := range tests {
-		got, err := BeatsPerBar(tt.num, tt.den)
-		if err != nil {
-			t.Fatalf("BeatsPerBar(%d,%d) error = %v", tt.num, tt.den, err)
-		}
-		if got != tt.want {
-			t.Errorf("BeatsPerBar(%d,%d) = %v, want %v", tt.num, tt.den, got, tt.want)
-		}
-	}
-	for _, bad := range [][2]int{{0, 4}, {4, 0}, {-1, 4}} {
-		if _, err := BeatsPerBar(bad[0], bad[1]); err == nil {
-			t.Errorf("BeatsPerBar(%d,%d) expected an error", bad[0], bad[1])
-		}
-	}
-}
-
 func TestFormatPosition(t *testing.T) {
 	tests := []struct {
 		name      string

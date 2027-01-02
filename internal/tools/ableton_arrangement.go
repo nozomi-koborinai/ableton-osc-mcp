@@ -68,7 +68,7 @@ type ArrangementTrack struct {
 
 type GetArrangementOutput struct {
 	TempoBPM    float64              `json:"tempo_bpm"`
-	BeatsPerBar int                  `json:"beats_per_bar"`
+	BeatsPerBar float64              `json:"beats_per_bar" jsonschema:"Length of one bar in quarter notes, from the song's time signature: 4 in 4/4, 3 in 6/8, 3.5 in 7/8"`
 	EndBar      float64              `json:"end_bar" jsonschema:"Bar in which the last clip ends"`
 	Sections    []ArrangementSpan    `json:"sections" jsonschema:"What the Sections track shows: the song as ableton_write_arrangement wrote it"`
 	Locators    []ArrangementLocator `json:"locators"`

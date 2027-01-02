@@ -316,28 +316,91 @@ func (c *Client) TrackSend(ctx context.Context, trackIndex, sendIndex int) (floa
 	return osc.AsFloat64(res[2])
 }
 
+// EnsureNamedAudioTrack locates an audio track called name, searching from the
+// end of the set, or appends and names a new one. Group and MIDI tracks that
+// carry the same name are passed over.
+func (c *Client) EnsureNamedAudioTrack(ctx context.Context, name string, sleep SleepFunc) (int, error) {
+	names, err := c.TrackNames(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for i := len(names) - 1; i >= 0; i-- {
+		if names[i] != name {
+			continue
+		}
+		res, err := c.TrackData(ctx, i, i+1, "track.has_audio_input", "track.is_foldable")
+		if err != nil {
+			return 0, err
+		}
+		flags, err := parseTrackFlags(res, 2)
+		if err != nil {
+			return 0, fmt.Errorf("track %d kind: %w", i, err)
+		}
+		if hasAudioInput, isGroup := flags[0], flags[1]; hasAudioInput && !isGroup {
+			return i, nil
+		}
+	}
+	return c.AppendNamedTrack(ctx, TrackKindAudio, name, len(names), sleep)
+}
+
 // AllTrackSoloStates returns the solo state of every regular track.
 func (c *Client) AllTrackSoloStates(ctx context.Context) ([]bool, error) {
-	res, err := c.TrackData(ctx, 0, -1, "track.solo")
+	return c.trackFlags(ctx, 0, -1, "track.solo")
+}
+
+// AllTrackGroupFlags reports, for every regular track, whether it is a group track.
+func (c *Client) AllTrackGroupFlags(ctx context.Context) ([]bool, error) {
+	return c.trackFlags(ctx, 0, -1, "track.is_foldable")
+}
+
+// AllTrackArmStates returns the arm state of every regular track. Tracks that
+// cannot be armed, such as group tracks, read as false: Live raises an error
+// when their arm state is asked for, so only the runs of armable tracks
+// between them are queried.
+func (c *Client) AllTrackArmStates(ctx context.Context) ([]bool, error) {
+	armable, err := c.trackFlags(ctx, 0, -1, "track.can_be_armed")
 	if err != nil {
 		return nil, err
 	}
-	out := make([]bool, len(res))
-	for i, v := range res {
-		if out[i], err = osc.AsBool(v); err != nil {
+	out := make([]bool, len(armable))
+	for start := 0; start < len(armable); {
+		if !armable[start] {
+			start++
+			continue
+		}
+		end := start + 1
+		for end < len(armable) && armable[end] {
+			end++
+		}
+		res, err := c.TrackData(ctx, start, end, "track.arm")
+		if err != nil {
 			return nil, err
 		}
+		states, err := parseTrackFlags(res, end-start)
+		if err != nil {
+			return nil, fmt.Errorf("arm states of tracks %d to %d: %w", start, end-1, err)
+		}
+		copy(out[start:end], states)
+		start = end
 	}
 	return out, nil
 }
 
-// AllTrackArmStates returns the arm state of every regular track.
-func (c *Client) AllTrackArmStates(ctx context.Context) ([]bool, error) {
-	res, err := c.TrackData(ctx, 0, -1, "track.arm")
+// trackFlags reads one boolean track property for tracks [start, end).
+func (c *Client) trackFlags(ctx context.Context, start, end int, prop string) ([]bool, error) {
+	res, err := c.TrackData(ctx, start, end, prop)
 	if err != nil {
 		return nil, err
 	}
+	return parseTrackFlags(res, len(res))
+}
+
+func parseTrackFlags(res []any, want int) ([]bool, error) {
+	if len(res) != want {
+		return nil, fmt.Errorf("unexpected response: %d values, want %d", len(res), want)
+	}
 	out := make([]bool, len(res))
+	var err error
 	for i, v := range res {
 		if out[i], err = osc.AsBool(v); err != nil {
 			return nil, err

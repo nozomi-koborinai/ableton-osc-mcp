@@ -39,6 +39,8 @@ type fakeArrangementLive struct {
 	dropCopies    int // copies Live silently does not make (to test the read-back)
 	failSend      map[string]error
 	sent          []string
+
+	sigNum, sigDen int
 }
 
 func newFakeArrangementLive() *fakeArrangementLive {
@@ -51,6 +53,8 @@ func newFakeArrangementLive() *fakeArrangementLive {
 		},
 		clipNames:   map[[2]int]string{{0, 0}: "Drums A", {1, 0}: "808 A", {0, 1}: "Drums intro"},
 		arrangement: map[int][]arrClip{},
+
+		sigNum: 4, sigDen: 4,
 	}
 }
 
@@ -72,7 +76,9 @@ func (f *fakeArrangementLive) Query(_ context.Context, address string, args ...a
 	case "/live/song/get/tempo":
 		return []any{float32(120)}, nil
 	case "/live/song/get/signature_numerator":
-		return []any{int32(4)}, nil
+		return []any{int32(f.sigNum)}, nil
+	case "/live/song/get/signature_denominator":
+		return []any{int32(f.sigDen)}, nil
 	case "/live/song/get/scenes/name":
 		out := make([]any, len(f.sceneNames))
 		for i, n := range f.sceneNames {
@@ -383,7 +389,7 @@ func TestGetArrangementReadsTheSongBack(t *testing.T) {
 		t.Fatalf("getArrangement() error = %v", err)
 	}
 	if got.TempoBPM != 120 || got.BeatsPerBar != 4 || got.EndBar != 10 {
-		t.Errorf("tempo %v, %d beats per bar, end bar %v; want 120, 4, 10", got.TempoBPM, got.BeatsPerBar, got.EndBar)
+		t.Errorf("tempo %v, %v beats per bar, end bar %v; want 120, 4, 10", got.TempoBPM, got.BeatsPerBar, got.EndBar)
 	}
 	wantSections := []ArrangementSpan{{Name: "Intro", StartBar: 1, Bars: 2}, {Name: "Hook 1", StartBar: 3, Bars: 8}}
 	if !reflect.DeepEqual(got.Sections, wantSections) {

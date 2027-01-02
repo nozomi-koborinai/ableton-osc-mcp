@@ -71,7 +71,7 @@ func (f *cancelRecTransport) Query(_ context.Context, addr string, args ...any) 
 	switch addr {
 	case "/live/song/get/tempo":
 		return []any{float32(120)}, nil
-	case "/live/song/get/signature_numerator":
+	case "/live/song/get/signature_numerator", "/live/song/get/signature_denominator":
 		return []any{int32(4)}, nil
 	case "/live/song/get/is_playing":
 		return []any{int32(1)}, nil
@@ -90,6 +90,10 @@ func (f *cancelRecTransport) Query(_ context.Context, addr string, args ...any) 
 	case "/live/song/get/track_data":
 		prop := args[2].(string)
 		switch prop {
+		case "track.has_audio_input":
+			return []any{int32(1), int32(0)}, nil
+		case "track.can_be_armed":
+			return []any{int32(1), int32(1)}, nil
 		case "track.arm":
 			var a0, a1 int32
 			if f.armed[0] {

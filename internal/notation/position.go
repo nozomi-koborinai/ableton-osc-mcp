@@ -7,15 +7,6 @@ import (
 	"strings"
 )
 
-// BeatsPerBar returns how many beats one bar holds. Live counts clip time in
-// quarter notes no matter what the signature says, so 6/8 is three beats, not six.
-func BeatsPerBar(sigNum, sigDen int) (float64, error) {
-	if sigNum <= 0 || sigDen <= 0 {
-		return 0, fmt.Errorf("bad time signature %d/%d", sigNum, sigDen)
-	}
-	return float64(sigNum) * 4 / float64(sigDen), nil
-}
-
 // FormatPosition writes a start time as bar and beat, both counted from one.
 // The separator is a colon rather than a dot so a fractional beat cannot be
 // misread as a third field.

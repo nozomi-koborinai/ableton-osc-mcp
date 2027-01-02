@@ -11,6 +11,7 @@ import (
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/actionerr"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timesignature"
 )
 
 const (
@@ -92,25 +93,29 @@ func transportStoppedError() error {
 }
 
 // BarLeadBeats returns barLeadSeconds converted to beats: at least one beat,
-// never the entire bar.
-func BarLeadBeats(tempo float64, beatsPerBar int) float64 {
-	return math.Min(math.Max(1, barLeadSeconds*tempo/60), float64(beatsPerBar)-0.5)
+// never the entire bar. Half a beat of the bar is left free, or half the bar
+// when the bar is shorter than one beat (1/8, 3/16).
+func BarLeadBeats(tempo, beatsPerBar float64) float64 {
+	longest := max(beatsPerBar-0.5, beatsPerBar/2)
+	return min(max(1, barLeadSeconds*tempo/60), longest)
 }
 
 // CeilBarBeat returns the next bar boundary strictly after songTime under
 // Live's 1-bar quantization.
-func CeilBarBeat(songTime float64, beatsPerBar int) float64 {
-	bpb := float64(beatsPerBar)
-	if bpb <= 0 {
+func CeilBarBeat(songTime, beatsPerBar float64) float64 {
+	if beatsPerBar <= 0 {
 		return songTime
 	}
-	return (math.Floor(songTime/bpb+SongTimeEpsilon) + 1) * bpb
+	// WaitUntilSongTime may return up to SongTimeEpsilon beats early, which is
+	// more than SongTimeEpsilon bars when a bar is shorter than one beat.
+	tolerance := max(SongTimeEpsilon, SongTimeEpsilon/beatsPerBar)
+	return (math.Floor(songTime/beatsPerBar+tolerance) + 1) * beatsPerBar
 }
 
 // NextSafeBarLine returns the current song time and the bar line a quantized
 // command sent now will land on. If that line is closer than the lead, it waits
 // for it to pass first so the command does not overshoot by a whole bar.
-func NextSafeBarLine(ctx context.Context, c *live.Client, sleep Sleeper, tempo float64, beatsPerBar int) (float64, float64, error) {
+func NextSafeBarLine(ctx context.Context, c *live.Client, sleep Sleeper, tempo, beatsPerBar float64) (float64, float64, error) {
 	now, err := CurrentSongTime(ctx, c)
 	if err != nil {
 		return 0, 0, err
@@ -165,16 +170,14 @@ func Tempo(ctx context.Context, client *live.Client) (float64, error) {
 	return tempo, nil
 }
 
-// BeatsPerBar reads and validates the Live set's time-signature numerator (1..16).
-func BeatsPerBar(ctx context.Context, client *live.Client) (int, error) {
-	beats, err := client.SignatureNumerator(ctx)
+// BeatsPerBar reads the Live set's time signature and returns the length of
+// one bar in beats (quarter notes).
+func BeatsPerBar(ctx context.Context, client *live.Client) (float64, error) {
+	num, den, err := client.TimeSignature(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("get signature numerator: %w", err)
+		return 0, fmt.Errorf("get time signature: %w", err)
 	}
-	if beats < 1 || beats > 16 {
-		return 0, fmt.Errorf("unexpected signature numerator: %v", beats)
-	}
-	return beats, nil
+	return timesignature.BeatsPerBar(num, den)
 }
 
 // IsPlaying reports whether Live's transport is currently playing.
