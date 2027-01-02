@@ -762,7 +762,6 @@ func TestRemainingClientMethodsAndErrorPaths(t *testing.T) {
 		c.FireClipSlot(ctx, 0, 0),
 		c.StopClip(ctx, 0, 0),
 		c.DuplicateClipTo(ctx, 0, 0, 1, 1),
-		c.DuplicateClipToArrangement(ctx, 0, 0, 8),
 		c.SetClipSlotHasStopButton(ctx, 0, 0, false),
 		c.RemoveClipNotes(ctx, 0, 0),
 		c.SetClipProperty(ctx, 0, 0, "loop_start", float32(0)),

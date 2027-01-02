@@ -133,12 +133,6 @@ func (c *Client) DuplicateClipTo(ctx context.Context, srcTrack, srcClip, dstTrac
 		int32(srcTrack), int32(srcClip), int32(dstTrack), int32(dstClip))
 }
 
-// DuplicateClipToArrangement places a copy of a Session clip in the Arrangement at startBeat.
-func (c *Client) DuplicateClipToArrangement(ctx context.Context, trackIndex, clipIndex int, startBeat float64) error {
-	return c.transport.Send(ctx, "/live/clip_slot/duplicate_clip_to_arrangement",
-		int32(trackIndex), int32(clipIndex), float32(startBeat))
-}
-
 // SetClipSlotHasStopButton enables or disables the stop button on a clip slot.
 func (c *Client) SetClipSlotHasStopButton(ctx context.Context, trackIndex, clipIndex int, hasStop bool) error {
 	return c.transport.Send(ctx, "/live/clip_slot/set/has_stop_button",
