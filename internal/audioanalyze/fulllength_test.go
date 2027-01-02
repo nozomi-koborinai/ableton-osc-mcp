@@ -37,8 +37,8 @@ func TestLengthLimitAppliesToTheWindow(t *testing.T) {
 	if d, err := ProbeDuration(path); err != nil || d != 25*60 {
 		t.Errorf("ProbeDuration() = %v, %v; want the whole 1500 s", d, err)
 	}
-	if _, err := AnalyzeFile(background, path, Options{}); !errors.Is(err, ErrTooLong) || !strings.Contains(err.Error(), "20 minutes") {
-		t.Errorf("whole file: err = %v, want ErrTooLong naming 20 minutes", err)
+	if _, err := AnalyzeFile(background, path, Options{}); !errors.Is(err, ErrTooLong) || !strings.Contains(err.Error(), "at most 1200 s") {
+		t.Errorf("whole file: err = %v, want ErrTooLong naming 1200 s", err)
 	}
 	if _, err := AnalyzeFile(background, path, Options{StartSec: 60}); !errors.Is(err, ErrTooLong) {
 		t.Errorf("open-ended window: err = %v, want ErrTooLong", err)

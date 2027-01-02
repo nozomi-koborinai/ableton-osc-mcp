@@ -93,8 +93,8 @@ func analysisFrames(src *audioSource, opts Options) (from, to int, window [2]flo
 	}
 	if limit := maxAnalyzeSec(src.sampleRate); to-from > limit*src.sampleRate {
 		asked := float64(to-from) / float64(src.sampleRate)
-		return 0, 0, window, fmt.Errorf("%w: %s s asked for, at most %s at %d Hz; choose a part with start_sec and end_sec",
-			ErrTooLong, secondsUp(asked), minutes(limit), src.sampleRate)
+		return 0, 0, window, fmt.Errorf("%w: %s s asked for, at most %d s at %d Hz; choose a part with start_sec and end_sec",
+			ErrTooLong, secondsUp(asked), limit, src.sampleRate)
 	}
 	return from, to, window, nil
 }
@@ -105,16 +105,6 @@ func seconds(sec float64) string { return strconv.FormatFloat(sec, 'f', -1, 64) 
 // secondsUp writes a duration rounded up to a tenth, so that it never reads
 // as the limit it exceeds.
 func secondsUp(sec float64) string { return seconds(math.Ceil(sec*10-1e-9) / 10) }
-
-func minutes(sec int) string {
-	switch {
-	case sec < 60:
-		return fmt.Sprintf("%d s", sec)
-	case sec%60 == 0:
-		return fmt.Sprintf("%d minutes", sec/60)
-	}
-	return fmt.Sprintf("%.1f minutes", float64(sec)/60)
-}
 
 // Truncation says that a list in a Result holds only its first entries.
 type Truncation struct {
