@@ -299,7 +299,7 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 			}
 		}
 		if i == 0 {
-			if err := timing.WaitUntilSongTime(ctx, c, deps.Sleep, windowStart+recordCheckDelay(float64(span.Bars)*beatsPerBar, leadBeats), tempo); err != nil {
+			if err := timing.WaitUntilSongTime(ctx, c, deps.Sleep, windowStart+recordCheckDelay(plan.Spans, beatsPerBar, leadBeats), tempo); err != nil {
 				return Take{}, err
 			}
 			if status, err := c.SessionRecordStatus(ctx); err != nil {
@@ -426,13 +426,17 @@ func clipTracksExcept(ctx context.Context, c *live.Client, recordingTrack int) (
 }
 
 // recordCheckDelay is how far into the window the pass checks that recording
-// began. In a short first span the check moves up, ahead of the command that
-// has to go out leadBeats before that span ends.
-func recordCheckDelay(spanBeats, leadBeats float64) float64 {
-	if room := spanBeats - leadBeats; room < recordCheckBeats {
-		return room / 2
+// began. When the next command is due soon, the check moves up to halfway
+// there, leaving time to read the status before that command has to go out.
+func recordCheckDelay(spans []Span, beatsPerBar, leadBeats float64) float64 {
+	bars := spans[0].Bars
+	for _, span := range spans[1:] {
+		if span.SceneIndex != nil || span.StopClips {
+			break
+		}
+		bars += span.Bars
 	}
-	return recordCheckBeats
+	return min(recordCheckBeats, (float64(bars)*beatsPerBar-leadBeats)/2)
 }
 
 func recordingMissing(trackName, detail string) error {

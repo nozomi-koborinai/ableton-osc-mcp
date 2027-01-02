@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -200,5 +201,26 @@ func TestRecordPassDoesNotRecordOntoAGroupOfTheSameName(t *testing.T) {
 	}
 	if take.TrackIndex != 3 || f.trackNames[3] != "Measure" {
 		t.Errorf("recorded on track %d of %v, want a new audio track at 3", take.TrackIndex, f.trackNames)
+	}
+}
+
+func TestAuditionMovesFadersOnTimeInAVeryShortBar(t *testing.T) {
+	t.Parallel()
+
+	// 1/16 at 120 BPM: a bar is 0.25 beats, the launch lead 0.125 and the
+	// 150 ms settle time 0.3 beats. From beat 0.05 the first line is 0.25.
+	f := newFakeAuditionLive()
+	f.signature, f.denominator, f.songTime = 1, 16, 0.05
+	variants := []AuditionVariant{
+		{Label: "X", Description: "as it is"},
+		{Label: "B", Description: "chords -6", Mix: []AuditionMix{{TrackIndex: 1, DeltaDB: -6}}},
+	}
+	got, err := runAudition(context.Background(), live.New(f), f.sleeper(), AuditionInput{Variants: variants, BarsPerVariant: 8})
+	if err != nil {
+		t.Fatalf("runAudition() error = %v", err)
+	}
+	line := float64(got.Played[1].StartBar-1) * 0.25
+	if moves := f.events("/live/track/set/volume"); len(moves) == 0 || math.Abs(line-moves[0].at-0.3) > 0.01 {
+		t.Errorf("fader moves = %+v, want the first 0.3 beats before beat %v", moves, line)
 	}
 }

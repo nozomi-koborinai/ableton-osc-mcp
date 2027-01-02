@@ -150,3 +150,26 @@ func TestRecordPassCancelsWaitForArmAndRestoresState(t *testing.T) {
 		t.Errorf("quantization = %d, want restored 1", f.quant)
 	}
 }
+
+func TestRecordCheckDelayLeavesRoomBeforeTheNextCommand(t *testing.T) {
+	t.Parallel()
+
+	scene := 0
+	for _, tc := range []struct {
+		name              string
+		spans             []Span
+		beatsPerBar, lead float64
+		want              float64
+	}{
+		{"4/4", []Span{{Bars: 1}}, 4, 1, 0.5},
+		{"2/4", []Span{{Bars: 1}}, 2, 1, 0.5},
+		{"3/8", []Span{{Bars: 1}}, 1.5, 1, 0.25},
+		{"1/4 before a launch", []Span{{Bars: 1}, {SceneIndex: &scene, Bars: 4}}, 1, 0.5, 0.25},
+		{"1/4 before a tail", []Span{{Bars: 1}, {StopClips: true, Bars: 4}}, 1, 0.5, 0.25},
+		{"1/4 playing on", []Span{{Bars: 1}, {Bars: 4}}, 1, 0.5, 0.5},
+	} {
+		if got := recordCheckDelay(tc.spans, tc.beatsPerBar, tc.lead); got != tc.want {
+			t.Errorf("%s: recordCheckDelay() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

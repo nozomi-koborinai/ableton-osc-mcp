@@ -295,6 +295,11 @@ func (r *run) switchTo(next State, line float64) error {
 		{line - timing.BarLeadBeats(r.tempo, r.beatsPerBar), true},
 		{line - auditionSettleSec*r.tempo/60, false},
 	}
+	// In a very short bar the launch lead is briefer than the settle time.
+	// Faders and devices still go out on time, ahead of the launches.
+	if steps[1].at < steps[0].at {
+		steps[0], steps[1] = steps[1], steps[0]
+	}
 	for _, step := range steps {
 		if err := timing.WaitUntilSongTime(r.ctx, r.client, r.sleep, step.at, r.tempo); err != nil {
 			return err
