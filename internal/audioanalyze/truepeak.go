@@ -129,7 +129,7 @@ func peaksCtx(ctx context.Context, channels [][]float64, withEnergy bool) (peakL
 		}
 	}
 	bucket := func(b block) int {
-		return min(buckets-1, int((b.bound/peak-1)/(truePeakGain-1)*buckets))
+		return int(min(buckets-1, (b.bound/peak-1)/(truePeakGain-1)*buckets))
 	}
 	var start [buckets + 1]int
 	for _, b := range live {
