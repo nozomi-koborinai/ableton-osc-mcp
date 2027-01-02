@@ -73,6 +73,8 @@ func (cancelArrTransport) Query(_ context.Context, addr string, _ ...any) ([]any
 		return []any{int32(0), int32(0)}, nil
 	case "/live/track/delete_arrangement_clips":
 		return []any{int32(0), "ok", int32(0)}, nil
+	case "/live/song/duplicate_clips_to_arrangement":
+		return []any{"ok", "check", int32(1)}, nil
 	}
 	return nil, errors.New("unexpected query: " + addr)
 }

@@ -7,7 +7,6 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/actionerr"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
@@ -17,8 +16,6 @@ import (
 const (
 	// SectionsTrackName is the MIDI track holding one named empty clip per section.
 	SectionsTrackName = "Sections"
-	batchSize         = 200
-	batchPause        = 50 * time.Millisecond
 	beatSlack         = 1e-3
 )
 
@@ -97,7 +94,7 @@ func patchMissingError() error {
 	return &actionerr.Error{
 		Code:     "arrangement_patch_missing",
 		Message:  "this AbletonOSC install cannot read the Arrangement",
-		NextStep: "Copy remote-script/abletonosc/browser.py into AbletonOSC again, then restart Live (or send /live/api/reload).",
+		NextStep: "Run `ableton-osc-mcp install-patch`, then restart Live (or send /live/api/reload).",
 		Err:      live.ErrArrangementPatchMissing,
 	}
 }
@@ -113,13 +110,44 @@ func queryClips(ctx context.Context, c *live.Client, track int, from, to float64
 	return clips, nil
 }
 
-type placement struct {
-	track, scene int
-	at           float64
+// checkCopies makes sure, before anything is deleted or written, that the
+// handler that copies clips into the Arrangement is installed and accepts every
+// source clip. An older patch can read and delete but not copy.
+func checkCopies(ctx context.Context, c *live.Client, placements []live.ArrangementCopy) error {
+	seen := map[[2]int]bool{}
+	var sources []live.ArrangementCopy
+	for _, p := range placements {
+		if key := [2]int{p.TrackIndex, p.ClipIndex}; !seen[key] {
+			seen[key] = true
+			sources = append(sources, p)
+		}
+	}
+	err := c.CheckArrangementCopies(ctx, sources)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, live.ErrArrangementPatchMissing) {
+		return &actionerr.Error{
+			Code:     "arrangement_patch_missing",
+			Message:  "this AbletonOSC install did not answer the request that copies clips into the Arrangement",
+			NextStep: "Run `ableton-osc-mcp install-patch`, then restart Live (or send /live/api/reload). Nothing in Live was touched.",
+			Err:      live.ErrArrangementPatchMissing,
+		}
+	}
+	var se *live.StatusError
+	if errors.As(err, &se) {
+		return &actionerr.Error{
+			Code:     "arrangement_copy_refused",
+			Message:  se.Message,
+			NextStep: "Unfreeze that track in Live or check that the clip is still there, then try again. Nothing in Live was touched.",
+			Err:      se,
+		}
+	}
+	return fmt.Errorf("check the copies into the Arrangement: %w", err)
 }
 
 // Write plans, conflict-checks, writes, and verifies a song Arrangement from
-// Session scenes. Context cancellation during batch pauses aborts cleanly and
+// Session scenes. Context cancellation between requests aborts cleanly and
 // rolls back clips written into an empty range.
 func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteRequest) (WriteResult, error) {
 	sleep = timing.ResolveSleeper(sleep)
@@ -161,7 +189,7 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 	bar := float64(beatsPerBar)
 	from := float64(startBar-1) * bar
 	out := WriteResult{StartBar: startBar, TempoBPM: tempo, SectionsTrackIndex: -1}
-	var placements []placement
+	var placements []live.ArrangementCopy
 	expected := map[int][]live.ArrangementClip{}
 	at := from
 	for _, section := range sections {
@@ -181,7 +209,7 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 			}
 			for i := 0; i < int(copies); i++ {
 				start := at + float64(i)*length
-				placements = append(placements, placement{track, section.SceneIndex, start})
+				placements = append(placements, live.ArrangementCopy{TrackIndex: track, ClipIndex: section.SceneIndex, StartBeat: start})
 				expected[track] = append(expected[track], live.ArrangementClip{Start: start, End: start + length})
 			}
 			written.ClipsPlaced += int(copies)
@@ -218,6 +246,10 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 				break
 			}
 		}
+	}
+
+	if err := checkCopies(ctx, c, placements); err != nil {
+		return WriteResult{}, err
 	}
 
 	clearTo := to
@@ -297,18 +329,8 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 		out.ClipsReplaced += deleted
 	}
 
-	for i, p := range placements {
-		if err := ctx.Err(); err != nil {
-			return takeBack(err)
-		}
-		if err := c.DuplicateClipToArrangement(ctx, p.track, p.scene, p.at); err != nil {
-			return takeBack(fmt.Errorf("copy the clip of track %d, scene %d to beat %v: %w", p.track, p.scene, p.at, err))
-		}
-		if (i+1)%batchSize == 0 {
-			if err := sleep(ctx, batchPause); err != nil {
-				return takeBack(err)
-			}
-		}
+	if err := c.DuplicateClipsToArrangement(ctx, placements); err != nil {
+		return takeBack(fmt.Errorf("copy clips into the Arrangement: %w", err))
 	}
 
 	if sectionsTrack < 0 {
@@ -387,7 +409,9 @@ func writeSectionMarkers(ctx context.Context, c *live.Client, track, numScenes i
 		if err := c.SetClipName(ctx, track, slot, section.Name); err != nil {
 			return fmt.Errorf("mark section %q: %w", section.Name, err)
 		}
-		if err := c.DuplicateClipToArrangement(ctx, track, slot, at); err != nil {
+		marker := live.ArrangementCopy{TrackIndex: track, ClipIndex: slot, StartBeat: at}
+		if err := c.DuplicateClipsToArrangement(ctx, []live.ArrangementCopy{marker}); err != nil {
+			_ = c.DeleteClip(context.WithoutCancel(ctx), track, slot)
 			return fmt.Errorf("mark section %q: %w", section.Name, err)
 		}
 		if err := c.DeleteClip(ctx, track, slot); err != nil {

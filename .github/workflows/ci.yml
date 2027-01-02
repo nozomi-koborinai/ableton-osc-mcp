@@ -41,6 +41,9 @@ jobs:
         run: python3 -m unittest discover -s remote-script/tests -v
 
       - name: Tests
+        env:
+          # Also checks every OSC address against the pinned, patched AbletonOSC.
+          ABLETONOSC_UPSTREAM_CHECK: "1"
         run: go test -race -count=1 ./...
 
       - name: Build

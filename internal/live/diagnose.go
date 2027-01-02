@@ -39,7 +39,8 @@ var PatchCapabilities = []PatchCapabilityProbe{
 	{"return_tracks_list", "/live/song/get/return_tracks", "Install/update the browser patch (return_tracks handler), then restart or hot-reload AbletonOSC."},
 	{"device_sidechain", "/live/device/get/available_input_routing_types", "Install/update the browser patch (device sidechain handlers), then restart or hot-reload AbletonOSC."},
 	{"clip_envelope", "/live/clip/envelope/get", "Install/update the browser patch (clip envelope handlers), then restart or hot-reload AbletonOSC."},
-	{"arrangement_clips", "/live/track/get/arrangement_clips", "Copy remote-script/abletonosc/browser.py into AbletonOSC again (Arrangement handlers), then restart or hot-reload AbletonOSC."},
+	{"arrangement_clips", "/live/track/get/arrangement_clips", "Run `ableton-osc-mcp install-patch` (Arrangement handlers), then restart Live."},
+	{"arrangement_copy", "/live/song/duplicate_clips_to_arrangement", "Run `ableton-osc-mcp install-patch` (Arrangement copy handler), then restart Live."},
 	{"mixer_db", "/live/track/get/volume_db", "Copy remote-script/abletonosc/browser.py and master.py into AbletonOSC again (dB mixer handlers), then restart or hot-reload AbletonOSC."},
 }
 

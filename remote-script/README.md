@@ -13,7 +13,7 @@ Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). 
 | `abletonosc/device_ext.py` | `DeviceExtHandler` | Parameter display strings, string-based param setter, confirmed device delete, sidechain routing |
 | `abletonosc/simpler.py` | `SimplerHandler` | Simpler playback/slicing state and slice maps |
 | `abletonosc/envelope.py` | `EnvelopeHandler` | Session clip automation envelopes |
-| `abletonosc/arrangement.py` | `ArrangementHandler` | Arrangement clip query and range delete |
+| `abletonosc/arrangement.py` | `ArrangementHandler` | Arrangement clip query, copy from Session, and range delete |
 | `abletonosc/mixer_db.py` | `MixerDBHandler` | Track/send/song dB mixer queries and return tracks |
 | `abletonosc/master.py` | `MasterHandler` | Master track volume, dB helpers, meters, devices, and parameters |
 
@@ -43,6 +43,7 @@ Developed and smoke-tested against **Ableton Live 11.0.12** (API label `11.0`). 
 | `/live/song/get/return_tracks` | — | `(count, *names)` for return tracks (send indices) |
 | `/live/track/get/arrangement_clips` | `track_index`, `from_beat`, `to_beat` (optional; negative = open) | Arrangement clips that overlap the range: `(track, count, name, start, end, ...)` in time order |
 | `/live/track/delete_arrangement_clips` | `track_index`, `from_beat`, `to_beat` | Delete the Arrangement clips wholly inside the range (a clip that sticks out stays whole): `(track, "ok", deleted, still_touching)` |
+| `/live/song/duplicate_clips_to_arrangement` | `"check"` or `"copy"`, `*(track_index, clip_index, start_beat)` | Copy Session clips into the Arrangement of their own track. `"check"` validates without changing anything. Reply: `("ok", mode, count)` or `("error", mode, copied, track, clip, detail)` |
 | `/live/track/get/volume_db` | `track_index` | Track volume as Live displays it: `(track, "-6.0 dB", raw)` |
 | `/live/track/get/volume_for_db` | `track_index`, `db` | Raw fader value for a dB target (binary search over `str_for_value`; changes nothing): `(track, raw, display_at_raw, "ok"\|"out_of_range")` |
 | `/live/track/get/send_db` / `send_for_db` | `track_index`, `send_index` [, `db`] | The same two for a send |
@@ -92,3 +93,13 @@ python3 remote-script/apply_manager_patch.py "$ABLETONOSC"
 ```
 
 Then **fully restart Ableton Live** (hot-reload is not enough after `manager.py` changes).
+
+## Checking OSC addresses against upstream
+
+AbletonOSC silently drops addresses it has no handler for. CI fetches a pinned AbletonOSC commit, applies this patch, and fails when an address the Go code sends is not registered. To run the same check locally:
+
+```bash
+ABLETONOSC_UPSTREAM_CHECK=1 go test . -run TestOSCAddresses -v -count=1
+```
+
+The pinned commit is `upstreamAbletonOSC` in `osc_addresses_test.go`.

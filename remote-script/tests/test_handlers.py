@@ -178,6 +178,11 @@ class _FakeTrack:
     def delete_clip(self, clip):
         self.arrangement_clips.remove(clip)
 
+    def duplicate_clip_to_arrangement(self, clip, destination_time):
+        if not isinstance(clip, _FakeClip):
+            raise TypeError("expected a Clip")
+        self.arrangement_clips.append(_FakeArrangementClip("copy", destination_time, destination_time + clip.length))
+
 
 class _FakeBrowserItem:
     def __init__(self, name, is_loadable=False, is_folder=False, children=None):
@@ -324,7 +329,7 @@ class ModularHandlersTest(unittest.TestCase):
 
     def test_no_duplicate_osc_addresses_and_master_is_single_source_of_truth(self):
         self.assertEqual(self.manager.osc_server.duplicates, [])
-        self.assertEqual(len(self.h), 49)
+        self.assertEqual(len(self.h), 50)
 
         # Verify BrowserHandler alone registers zero /live/master/* addresses.
         browser_only = _FakeManager(self.song)
@@ -440,6 +445,42 @@ class ModularHandlersTest(unittest.TestCase):
         deleted = self.h["/live/track/delete_arrangement_clips"]((0, 16.0, 32.0))
         self.assertEqual(deleted, (0, "ok", 1, 1))
         self.assertEqual([c.name for c in self.track0.arrangement_clips], ["Intro", "Vocal"])
+
+    def test_duplicate_clips_to_arrangement(self):
+        copy = self.h["/live/song/duplicate_clips_to_arrangement"]
+        self.track0.arrangement_clips = []
+
+        self.assertEqual(copy(()), ("error", "invalid_args"))
+        self.assertEqual(copy(("copy", 0, 0)), ("error", "invalid_args"))
+        self.assertEqual(copy(("copy", "x", 0, 0.0)), ("error", "invalid_args"))
+
+        self.assertEqual(copy(("check", 0, 0, 8.0)), ("ok", "check", 1))
+        self.assertEqual(self.track0.arrangement_clips, [])
+
+        # One bad copy refuses the whole request before anything is made.
+        for bad, reason in (
+            ((9, 0, 0.0), "invalid_track_index"),
+            ((0, 5, 0.0), "invalid_clip_index"),
+            ((1, 0, 0.0), "no_clip"),
+            ((0, 0, -1.0), "invalid_start_beat"),
+            ((0, 0, float("nan")), "invalid_start_beat"),
+        ):
+            self.assertEqual(copy(("copy", 0, 0, 0.0) + bad), ("error", "copy", 0, bad[0], bad[1], reason))
+        self.assertEqual(self.track0.arrangement_clips, [])
+
+        self.track0.is_frozen = True
+        self.assertEqual(copy(("check", 0, 0, 0.0)), ("error", "check", 0, 0, 0, "track_frozen"))
+        self.track0.is_frozen = False
+
+        self.assertEqual(copy(("copy", 0, 0, 0.0, 0, 0, 4.0)), ("ok", "copy", 2))
+        self.assertEqual([(c.start_time, c.end_time) for c in self.track0.arrangement_clips], [(0.0, 4.0), (4.0, 8.0)])
+
+        def refuse(clip, destination_time):
+            raise RuntimeError("refused")
+
+        self.track1.clip_slots[0].clip = _FakeClip()
+        self.track1.duplicate_clip_to_arrangement = refuse
+        self.assertEqual(copy(("copy", 0, 0, 8.0, 1, 0, 0.0)), ("error", "copy", 1, 1, 0, "refused"))
 
     def test_mixer_db_and_master_handlers(self):
         self.assertEqual(self.h["/live/track/get/volume_db"]((0,)), (0, "0.0 dB", 0.85))

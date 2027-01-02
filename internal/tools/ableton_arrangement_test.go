@@ -36,6 +36,10 @@ type fakeArrangementLive struct {
 	cues          []arrClip // name and start only
 	selectedTrack int
 	patchMissing  bool
+	copyMissing   bool // an older patch: it reads and deletes, but cannot copy
+	refuseCheck   bool
+	failCopyAfter int // copies made before Live refuses the next one; 0: never
+	copiesMade    int
 	dropCopies    int // copies Live silently does not make (to test the read-back)
 	failSend      map[string]error
 	sent          []string
@@ -145,6 +149,43 @@ func (f *fakeArrangementLive) Query(_ context.Context, address string, args ...a
 		}
 		f.arrangement[track] = kept
 		return []any{int32(track), "ok", int32(deleted), int32(len(f.touching(track, from, to)))}, nil
+	case "/live/song/duplicate_clips_to_arrangement":
+		if f.patchMissing || f.copyMissing {
+			return nil, fmt.Errorf("%w: %s", osc.ErrQueryTimeout, address)
+		}
+		mode := args[0].(string)
+		count := (len(args) - 1) / 3
+		if mode == "check" {
+			if f.refuseCheck {
+				return []any{"error", mode, int32(0), args[1], args[2], "track_frozen"}, nil
+			}
+			return []any{"ok", mode, int32(count)}, nil
+		}
+		f.sent = append(f.sent, address)
+		for i := 0; i < count; i++ {
+			key := [2]int{intArg(1 + 3*i), intArg(2 + 3*i)}
+			if f.failCopyAfter > 0 && f.copiesMade == f.failCopyAfter {
+				return []any{"error", mode, int32(i), int32(key[0]), int32(key[1]), "boom"}, nil
+			}
+			f.copiesMade++
+			if f.dropCopies > 0 {
+				f.dropCopies--
+				continue
+			}
+			start := floatArg(3 + 3*i)
+			end := start + f.lengths[key]
+			var kept []arrClip
+			for _, c := range f.arrangement[key[0]] { // a copy replaces what it covers, and only that
+				if c.start < start {
+					kept = append(kept, arrClip{c.name, c.start, min(c.end, start)})
+				}
+				if c.end > end {
+					kept = append(kept, arrClip{c.name, max(c.start, end), c.end})
+				}
+			}
+			f.arrangement[key[0]] = append(kept, arrClip{f.clipNames[key], start, end})
+		}
+		return []any{"ok", mode, int32(count)}, nil
 	}
 	return nil, errors.New("unexpected query: " + address)
 }
@@ -156,24 +197,6 @@ func (f *fakeArrangementLive) Send(_ context.Context, address string, args ...an
 	intArg := func(i int) int { v, _ := asTestInt(args[i]); return v }
 	f.sent = append(f.sent, address)
 	switch address {
-	case "/live/clip_slot/duplicate_clip_to_arrangement":
-		key := [2]int{intArg(0), intArg(1)}
-		if f.dropCopies > 0 {
-			f.dropCopies--
-			return nil
-		}
-		start := float64(args[2].(float32))
-		end := start + f.lengths[key]
-		var kept []arrClip
-		for _, c := range f.arrangement[key[0]] { // a copy replaces what it covers, and only that
-			if c.start < start {
-				kept = append(kept, arrClip{c.name, c.start, min(c.end, start)})
-			}
-			if c.end > end {
-				kept = append(kept, arrClip{c.name, max(c.start, end), c.end})
-			}
-		}
-		f.arrangement[key[0]] = append(kept, arrClip{f.clipNames[key], start, end})
 	case "/live/song/create_midi_track":
 		f.trackNames = append(f.trackNames, fmt.Sprintf("%d-MIDI", len(f.trackNames)+1))
 		f.selectedTrack = len(f.trackNames) - 1
