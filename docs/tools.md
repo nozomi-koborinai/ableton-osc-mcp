@@ -53,7 +53,7 @@ Complete reference for the **42 MCP tools** and **5 read-only MCP Resources** ex
 |------|-------------|
 | `ableton_clip_read` | Read a MIDI clip's notes as clip notation |
 | `ableton_clip_write` | Replace a MIDI clip's notes from clip notation (with stale-edit and round-trip verification) |
-| `ableton_clip_action` | Clip slot actions (`action`: `fire`, `stop`, `duplicate` same-track or cross-track, `delete` with `confirm` preview) |
+| `ableton_clip_action` | Clip slot actions (`action`: `fire`, `stop`, `duplicate` same-track or cross-track, `delete`; deleting or overwriting an occupied slot needs `confirm`) |
 | `ableton_clip_properties` | Read or update clip properties: `pitch_coarse`, `pitch_fine`, `warping`, `warp_mode`, `match_tempo`, markers/loop region, and optional `fire` |
 | `ableton_clip_extract_region` | Copy a region `[start_beats, end_beats]` of an audio clip into an empty slot (non-destructive chop) |
 | `ableton_clip_envelope` | Session clip automation envelopes (`action`: `get`, `set_steps`, `clear`, `clear_all`; mixer or device target; requires browser patch) |

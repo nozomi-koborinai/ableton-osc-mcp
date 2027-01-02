@@ -76,6 +76,37 @@ func TestDestructivePreviewsReturnRichDetails(t *testing.T) {
 	}
 }
 
+func TestDuplicateClipOntoOccupiedSlotNeedsConfirm(t *testing.T) {
+	occupied := true
+	stub := &handlerOSCStub{queryFn: func(_ context.Context, addr string, args ...any) ([]any, error) {
+		if addr == "/live/clip/get/name" {
+			return []any{args[0], args[1], "Old Take"}, nil
+		}
+		return []any{args[0], args[1], occupied}, nil
+	}}
+	srv := newTestMCPServer(t, stub)
+	args := map[string]any{"action": "duplicate", "track_index": 0, "clip_index": 0, "target_track_index": 2, "target_clip_index": 3}
+
+	res := callMCPTool(t, srv, "ableton_clip_action", args)
+	if !res.IsError || !strings.Contains(res.Text, "confirm_required") || !strings.Contains(res.Text, "track 2 slot 3") || !strings.Contains(res.Text, "Old Take") {
+		t.Errorf("preview = %+v", res)
+	}
+	if len(stub.sends) != 0 {
+		t.Fatalf("sent %v without confirm", stub.sends)
+	}
+
+	args["confirm"] = true
+	if res := callMCPTool(t, srv, "ableton_clip_action", args); res.IsError || len(stub.sends) != 1 {
+		t.Errorf("confirmed = %+v, sent %v", res, stub.sends)
+	}
+
+	delete(args, "confirm")
+	occupied = false
+	if res := callMCPTool(t, srv, "ableton_clip_action", args); res.IsError || len(stub.sends) != 2 {
+		t.Errorf("onto an empty slot = %+v, sent %v", res, stub.sends)
+	}
+}
+
 func TestRequireConfirm(t *testing.T) {
 	if err := requireConfirm(true, "delete_track", "x"); err != nil {
 		t.Fatalf("confirm true should pass: %v", err)

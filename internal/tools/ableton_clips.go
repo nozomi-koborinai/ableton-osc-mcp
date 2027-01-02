@@ -18,7 +18,7 @@ type ClipActionInput struct {
 	ClipIndex        int    `json:"clip_index" jsonschema:"Clip slot index (0-based; same row as the scene)" schema:"minimum=0"`
 	TargetClipIndex  *int   `json:"target_clip_index,omitempty" jsonschema:"For duplicate: target clip slot (scene) index" schema:"minimum=0"`
 	TargetTrackIndex *int   `json:"target_track_index,omitempty" jsonschema:"For duplicate: optional target track index (defaults to track_index)" schema:"minimum=0"`
-	Confirm          bool   `json:"confirm,omitempty" jsonschema:"For delete: must be true to execute when a clip is present; omit/false returns a preview without deleting"`
+	Confirm          bool   `json:"confirm,omitempty" jsonschema:"For delete, and for duplicate onto an occupied target slot: must be true to execute when a clip is present; omit/false returns a preview without changing anything"`
 }
 
 type ClipActionOutput struct {
@@ -103,10 +103,19 @@ func requireAudioClip(ctx context.Context, client *live.Client, track, clip int)
 	return nil
 }
 
+// describeClip names a clip for a confirmation preview.
+func describeClip(ctx context.Context, client *live.Client, track, clip int) string {
+	desc := fmt.Sprintf("clip on track %d slot %d", track, clip)
+	if clipName, err := client.ClipName(ctx, track, clip); err == nil && clipName != "" {
+		desc += fmt.Sprintf(" (%q)", clipName)
+	}
+	return desc
+}
+
 func newAbletonClipAction(client *live.Client) mcpserver.Tool {
 	return mcpserver.MustNewTool(mcpserver.Spec[ClipActionInput, ClipActionOutput]{
 		Name:        "ableton_clip_action",
-		Description: "Ableton Live: fire, stop, duplicate (same track or cross-track), or delete a Session clip slot. Deleting an occupied slot requires confirm=true (omit/false returns a preview with the clip name without deleting; empty slots are an idempotent no-op).",
+		Description: "Ableton Live: fire, stop, duplicate (same track or cross-track), or delete a Session clip slot. Deleting an occupied slot requires confirm=true (omit/false returns a preview with the clip name without deleting; empty slots are an idempotent no-op). Duplicating onto an occupied target slot likewise requires confirm=true, because it replaces that clip.",
 		Annotations: mcpserver.Destructive(),
 		Handler: func(ctx context.Context, in ClipActionInput) (ClipActionOutput, error) {
 			if err := validateTrackClipIndices(in.TrackIndex, in.ClipIndex); err != nil {
@@ -139,6 +148,15 @@ func newAbletonClipAction(client *live.Client) mcpserver.Tool {
 					}
 					targetTrack = *in.TargetTrackIndex
 				}
+				if !in.Confirm {
+					occupied, err := client.SlotHasClip(ctx, targetTrack, *in.TargetClipIndex)
+					if err != nil {
+						return ClipActionOutput{}, fmt.Errorf("check target has_clip: %w", err)
+					}
+					if occupied {
+						return ClipActionOutput{}, requireConfirm(false, "overwrite_clip", describeClip(ctx, client, targetTrack, *in.TargetClipIndex))
+					}
+				}
 				if err := client.DuplicateClipTo(ctx, in.TrackIndex, in.ClipIndex, targetTrack, *in.TargetClipIndex); err != nil {
 					return ClipActionOutput{}, err
 				}
@@ -170,11 +188,7 @@ func newAbletonClipAction(client *live.Client) mcpserver.Tool {
 					return out, nil
 				}
 				if !in.Confirm {
-					desc := fmt.Sprintf("clip on track %d slot %d", in.TrackIndex, in.ClipIndex)
-					if clipName, err := client.ClipName(ctx, in.TrackIndex, in.ClipIndex); err == nil && clipName != "" {
-						desc += fmt.Sprintf(" (%q)", clipName)
-					}
-					return ClipActionOutput{}, requireConfirm(false, "delete_clip", desc)
+					return ClipActionOutput{}, requireConfirm(false, "delete_clip", describeClip(ctx, client, in.TrackIndex, in.ClipIndex))
 				}
 				if err := client.DeleteClip(ctx, in.TrackIndex, in.ClipIndex); err != nil {
 					return ClipActionOutput{}, fmt.Errorf("delete clip: %w", err)
