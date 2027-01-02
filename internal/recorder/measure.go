@@ -62,7 +62,7 @@ type MeasureResult struct {
 // MeasureDeps supplies recording, audio duration, and DSP analysis callbacks.
 type MeasureDeps struct {
 	Record   Deps
-	Analyze  func(path string, opts audioanalyze.Options) (audioanalyze.Result, error)
+	Analyze  func(ctx context.Context, path string, startSec, endSec float64) (audioanalyze.MixProfile, error)
 	Duration func(path string) (float64, error)
 }
 
@@ -70,7 +70,7 @@ func (d MeasureDeps) resolved() MeasureDeps {
 	out := d
 	out.Record = out.Record.resolved()
 	if out.Analyze == nil {
-		out.Analyze = audioanalyze.AnalyzeFile
+		out.Analyze = audioanalyze.MeasureMixFile
 	}
 	if out.Duration == nil {
 		out.Duration = audioanalyze.ProbeDuration
@@ -197,16 +197,16 @@ func measureOnePass(ctx context.Context, c *live.Client, deps MeasureDeps, scene
 	if err != nil {
 		return audioanalyze.MixProfile{}, path, err
 	}
-	res, err := deps.Analyze(path, audioanalyze.Options{StartSec: startSec, EndSec: endSec})
+	mix, err := deps.Analyze(ctx, path, startSec, endSec)
 	if err != nil {
 		return audioanalyze.MixProfile{}, path, err
 	}
-	if res.MixProfile == nil || res.MixProfile.SamplePeakDBFS <= measureSilenceDBFS {
+	if mix.SamplePeakDBFS <= measureSilenceDBFS {
 		return audioanalyze.MixProfile{}, path, actionerr.New("recording_silent",
 			"the pass recorded silence",
 			"Check that sound reaches the master and that no other track is soloed, then try again.")
 	}
-	return *res.MixProfile, path, nil
+	return mix, path, nil
 }
 
 func measureGroups(ctx context.Context, c *live.Client, req MeasureRequest, pass func(*int) (audioanalyze.MixProfile, error)) ([]MeasuredGroup, error) {

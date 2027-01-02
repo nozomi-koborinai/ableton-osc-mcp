@@ -1,23 +1,14 @@
 package audioanalyze
 
-import "math"
+import (
+	"context"
+	"math"
+)
 
 // silenceFloorDB stands in for -Inf, which JSON cannot carry.
 const silenceFloorDB = -120.0
 
 type biquad struct{ b0, b1, b2, a1, a2 float64 }
-
-func (q biquad) apply(x []float64) []float64 {
-	y := make([]float64, len(x))
-	var x1, x2, y1, y2 float64
-	for i, v := range x {
-		o := q.b0*v + q.b1*x1 + q.b2*x2 - q.a1*y1 - q.a2*y2
-		x2, x1 = x1, v
-		y2, y1 = y1, o
-		y[i] = o
-	}
-	return y
-}
 
 // kWeightingFilters returns the two ITU-R BS.1770-4 stages (high shelf, then
 // high-pass) for sampleRate. At 48 kHz they equal the coefficients printed in
@@ -50,38 +41,64 @@ func kWeightingFilters(sampleRate int) (biquad, biquad) {
 	return shelf, highPass
 }
 
-// integratedLUFS measures programme loudness per ITU-R BS.1770-4: K-weighting,
+// integratedLUFSCtx measures programme loudness per ITU-R BS.1770-4: K-weighting,
 // 400 ms blocks with 75% overlap, a -70 LUFS absolute gate and a -10 LU
 // relative gate. channels holds left and right (or one mono channel).
-func integratedLUFS(channels [][]float64, sampleRate int) float64 {
+func integratedLUFSCtx(ctx context.Context, channels [][]float64, sampleRate int) (float64, error) {
 	if len(channels) == 0 || sampleRate <= 0 {
-		return silenceFloorDB
+		return silenceFloorDB, nil
 	}
 	block := int(0.4 * float64(sampleRate))
 	step := int(0.1 * float64(sampleRate))
 	n := len(channels[0])
 	if block == 0 || step == 0 || n < block {
-		return silenceFloorDB
+		return silenceFloorDB, nil
 	}
 
 	shelf, highPass := kWeightingFilters(sampleRate)
-	weighted := make([][]float64, len(channels))
-	for i, ch := range channels {
-		weighted[i] = highPass.apply(shelf.apply(ch))
+	blocks := (n-block)/step + 1
+
+	// Energy is gathered in pieces cut wherever a block starts or ends, so
+	// that every sample is filtered and summed once.
+	edges := make([]int, 0, 2*blocks)
+	first, last := make([]int, blocks), make([]int, blocks)
+	for i, j := 0, 0; j < blocks; {
+		start, end := i*step, j*step+block
+		at := end
+		if i < blocks && start <= end {
+			at = start
+			first[i] = len(edges)
+			i++
+		}
+		if at == end {
+			last[j] = len(edges)
+			j++
+		}
+		edges = append(edges, at)
+	}
+	energy := make([][]float64, len(channels))
+	tasks := make([]func(), len(channels))
+	for c, ch := range channels {
+		energy[c] = make([]float64, len(edges))
+		tasks[c] = func() { kWeightedEnergy(ctx, ch, shelf, highPass, edges, energy[c]) }
+	}
+	concurrently(tasks...)
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 
 	// Per block: mean square summed over channels (channel weights are 1).
-	var powers []float64
-	for start := 0; start+block <= n; start += step {
+	powers := make([]float64, blocks)
+	for i := range powers {
 		var sum float64
-		for _, ch := range weighted {
+		for _, e := range energy {
 			var sq float64
-			for _, v := range ch[start : start+block] {
-				sq += v * v
+			for _, v := range e[first[i]:last[i]] {
+				sq += v
 			}
 			sum += sq / float64(block)
 		}
-		powers = append(powers, sum)
+		powers[i] = sum
 	}
 
 	loudness := func(p float64) float64 { return -0.691 + 10*math.Log10(p) }
@@ -103,12 +120,34 @@ func integratedLUFS(channels [][]float64, sampleRate int) float64 {
 	aboveAbsolute := func(p float64) bool { return loudness(p) > -70 }
 	mean, ok := meanOf(aboveAbsolute)
 	if !ok {
-		return silenceFloorDB
+		return silenceFloorDB, nil
 	}
 	relativeGate := loudness(mean) - 10
 	mean, ok = meanOf(func(p float64) bool { return aboveAbsolute(p) && loudness(p) > relativeGate })
 	if !ok {
-		return silenceFloorDB
+		return silenceFloorDB, nil
 	}
-	return math.Max(loudness(mean), silenceFloorDB)
+	return math.Max(loudness(mean), silenceFloorDB), nil
+}
+
+// kWeightedEnergy runs both K-weighting stages over x in one pass and stores
+// in out[i] the summed squares from edges[i] up to the next edge.
+func kWeightedEnergy(ctx context.Context, x []float64, f, g biquad, edges []int, out []float64) {
+	var x1, x2, y1, y2, z1, z2 float64
+	for i := 0; i+1 < len(edges); i++ {
+		if i%256 == 0 && ctx.Err() != nil {
+			return
+		}
+		sq := 0.0
+		for _, v := range x[edges[i]:edges[i+1]] {
+			// The newest feedback term is added last to shorten the dependency chain.
+			y := (f.b0*v + (f.b1*x1 + f.b2*x2 - f.a2*y2)) - f.a1*y1
+			z := (g.b0*y + (g.b1*y1 + g.b2*y2 - g.a2*z2)) - g.a1*z1
+			x2, x1 = x1, v
+			y2, y1 = y1, y
+			z2, z1 = z1, z
+			sq += z * z
+		}
+		out[i] = sq
+	}
 }

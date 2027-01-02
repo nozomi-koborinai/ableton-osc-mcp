@@ -90,6 +90,7 @@ A bar follows the Live set's time signature in auditions, bounces, measurements,
 
 `ableton_analyze_audio` accepts either a **local `.wav` / `.aif` `path`** (no network access) or an **`http(s)` / YouTube `url`** (streamed in memory via `yt-dlp` + `ffmpeg` and discarded, bounded to ~15 min, nothing written to disk). It is **reference analysis only**: it extracts factual metadata and never transcribes lyrics or extracts note-for-note MIDI of a performance.
 
+- WAV files are read as 16/24-bit PCM or 32-bit float, including the `WAVE_FORMAT_EXTENSIBLE` header that ffmpeg and many DAWs write. Metadata stored after the audio is ignored.
 - Live on macOS records AIFF, so `.aif` files bounced inside Live are read directly (PCM 8/16/24/32-bit, `sowt`, and `fl32`).
 - URL mode (`url`) requires `yt-dlp` and `ffmpeg` on `PATH`; this server never downloads on its own. Accessing some sites may violate their terms of service, and you are responsible for your right to use any source you analyze.
 

@@ -75,7 +75,7 @@ func TestGoldenFinalize(t *testing.T) {
 	}
 	l, r = append(l, make([]float64, 48000)...), append(r, make([]float64, 48000)...)
 	path := tempWAV(t, wavBytes(t, 48000, 24, l, r))
-	got, err := Finalize(path, DefaultFinalizeOptions())
+	got, err := Finalize(background, path, DefaultFinalizeOptions())
 	if err != nil {
 		t.Fatal(err)
 	}

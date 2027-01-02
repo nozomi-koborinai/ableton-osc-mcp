@@ -33,12 +33,8 @@ type KeyResult struct {
 	AltConfidence float64
 }
 
-// estimateKey computes a chromagram and matches it to major/minor key profiles.
-func estimateKey(samples []float64, sampleRate int, tuningCents float64) (KeyResult, bool) {
-	if sampleRate <= 0 || len(samples) < keyFrameSize {
-		return KeyResult{}, false
-	}
-	chroma := chromagram(samples, sampleRate, tuningCents)
+// keyOf matches a chromagram to major/minor key profiles.
+func keyOf(chroma [12]float64) (KeyResult, bool) {
 	var total float64
 	for _, v := range chroma {
 		total += v
@@ -125,61 +121,15 @@ func pearson(a, b []float64) float64 {
 	return cov / math.Sqrt(varA*varB)
 }
 
-// chromagram accumulates spectral magnitude into 12 pitch classes across frames.
-func chromagram(samples []float64, sampleRate int, tuningCents float64) [12]float64 {
+// sumChroma accumulates spectral magnitude into 12 pitch classes across frames.
+func sumChroma(frames [][12]float64) [12]float64 {
 	var chroma [12]float64
-	for _, frame := range frameChromasTuned(samples, sampleRate, tuningCents) {
+	for _, frame := range frames {
 		for pc := 0; pc < 12; pc++ {
 			chroma[pc] += frame[pc]
 		}
 	}
 	return chroma
-}
-
-// frameChromas returns a chroma vector (12 pitch-class magnitudes) per analysis
-// frame, at keyHopSize spacing. Each frame is used for both key and chord
-// estimation.
-func frameChromas(samples []float64, sampleRate int) [][12]float64 {
-	return frameChromasTuned(samples, sampleRate, 0)
-}
-
-// frameChromasTuned is frameChromas for a track that sits tuningCents away from
-// A = 440: every frequency is read against the track's own semitone grid.
-func frameChromasTuned(samples []float64, sampleRate int, tuningCents float64) [][12]float64 {
-	window := hannWindow(keyFrameSize)
-	buf := make([]float64, keyFrameSize)
-	minBin := int(math.Floor(keyMinFreq * float64(keyFrameSize) / float64(sampleRate)))
-	maxBin := int(math.Ceil(keyMaxFreq * float64(keyFrameSize) / float64(sampleRate)))
-	if minBin < 1 {
-		minBin = 1
-	}
-	if maxBin > keyFrameSize/2 {
-		maxBin = keyFrameSize / 2
-	}
-
-	var frames [][12]float64
-	for start := 0; start+keyFrameSize <= len(samples); start += keyHopSize {
-		for i := 0; i < keyFrameSize; i++ {
-			buf[i] = samples[start+i] * window[i]
-		}
-		re, im := fftReal(buf)
-		var chroma [12]float64
-		for bin := minBin; bin <= maxBin; bin++ {
-			mag := math.Hypot(re[bin], im[bin])
-			if mag <= 0 {
-				continue
-			}
-			freq := float64(bin) * float64(sampleRate) / float64(keyFrameSize)
-			midi := 69.0 + 12.0*math.Log2(freq/440.0)
-			pc := int(math.Round(midi-tuningCents/100)) % 12
-			if pc < 0 {
-				pc += 12
-			}
-			chroma[pc] += mag
-		}
-		frames = append(frames, chroma)
-	}
-	return frames
 }
 
 // frameDurationSec is the wall-clock spacing between consecutive frame chromas.
@@ -193,60 +143,4 @@ func hannWindow(n int) []float64 {
 		w[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(n-1))
 	}
 	return w
-}
-
-// fftReal returns the real/imag parts of the FFT of a real-valued input. The
-// input length is padded up to the next power of two.
-func fftReal(input []float64) ([]float64, []float64) {
-	n := nextPow2(len(input))
-	re := make([]float64, n)
-	im := make([]float64, n)
-	copy(re, input)
-	fftInPlace(re, im)
-	return re, im
-}
-
-func nextPow2(n int) int {
-	p := 1
-	for p < n {
-		p <<= 1
-	}
-	return p
-}
-
-// fftInPlace is an iterative radix-2 Cooley-Tukey FFT. len(re)==len(im) must be
-// a power of two.
-func fftInPlace(re, im []float64) {
-	n := len(re)
-	if n <= 1 {
-		return
-	}
-	// Bit-reversal permutation.
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j ^= bit
-		if i < j {
-			re[i], re[j] = re[j], re[i]
-			im[i], im[j] = im[j], im[i]
-		}
-	}
-	for length := 2; length <= n; length <<= 1 {
-		ang := -2 * math.Pi / float64(length)
-		wRe, wIm := math.Cos(ang), math.Sin(ang)
-		for i := 0; i < n; i += length {
-			curRe, curIm := 1.0, 0.0
-			half := length >> 1
-			for j := 0; j < half; j++ {
-				uRe, uIm := re[i+j], im[i+j]
-				vRe := re[i+j+half]*curRe - im[i+j+half]*curIm
-				vIm := re[i+j+half]*curIm + im[i+j+half]*curRe
-				re[i+j], im[i+j] = uRe+vRe, uIm+vIm
-				re[i+j+half], im[i+j+half] = uRe-vRe, uIm-vIm
-				curRe, curIm = curRe*wRe-curIm*wIm, curRe*wIm+curIm*wRe
-			}
-		}
-	}
 }

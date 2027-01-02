@@ -1,6 +1,7 @@
 package audioanalyze
 
 import (
+	"context"
 	"fmt"
 	"math"
 )
@@ -17,15 +18,19 @@ const (
 	resampleMaxPhases = 2048
 )
 
-// resampleRational converts a signal between two sample rates with a polyphase
+// resampleChannels converts channels of equal length between two sample rates with a polyphase
 // windowed-sinc low-pass: the exact rational ratio, no drift, no delay. The
 // cutoff sits at the Nyquist frequency of the slower rate.
-func resampleRational(x []float64, from, to int) ([]float64, error) {
+func resampleChannels(ctx context.Context, channels [][]float64, from, to int) ([][]float64, error) {
 	if from <= 0 || to <= 0 {
 		return nil, fmt.Errorf("sample rates must be positive, got %d and %d", from, to)
 	}
+	out := make([][]float64, len(channels))
 	if from == to {
-		return append([]float64(nil), x...), nil
+		for i, x := range channels {
+			out[i] = append([]float64(nil), x...)
+		}
+		return out, nil
 	}
 	g := gcdInt(from, to)
 	up, down := to/g, from/g
@@ -38,12 +43,13 @@ func resampleRational(x []float64, from, to int) ([]float64, error) {
 	slowdown := math.Max(1, float64(from)/float64(to))
 	half := int(math.Ceil(resampleHalfTaps * slowdown))
 	cutoff := 0.5 / slowdown // cycles per input sample
+	taps := 2 * half
 
 	// One row of coefficients per position an output sample can take between
 	// two input samples. Row p serves the output instants i0 + p/up.
-	table := make([][]float64, up)
-	for p := range table {
-		row := make([]float64, 2*half)
+	table := make([]float64, up*taps)
+	for p := range up {
+		row := table[p*taps : (p+1)*taps]
 		sum := 0.0
 		for m := range row {
 			tau := float64(p)/float64(up) + float64(half-1-m) // output instant minus input sample, in input samples
@@ -53,22 +59,69 @@ func resampleRational(x []float64, from, to int) ([]float64, error) {
 		for m := range row {
 			row[m] /= sum // exact gain at DC, the same in every row
 		}
-		table[p] = row
 	}
 
-	out := make([]float64, (len(x)*up+down-1)/down)
-	for n := range out {
-		pos := n * down
-		first := pos/up - half + 1
-		acc := 0.0
-		for m, c := range table[pos%up] {
-			if j := first + m; j >= 0 && j < len(x) {
-				acc += c * x[j]
+	n := len(channels[0])
+	total := (n*up + down - 1) / down
+	for i := range out {
+		out[i] = make([]float64, total)
+	}
+	// Each worker copies its stretch of input with zeros beyond either end.
+	const chunk = 8192
+	span := chunk*down/up + taps + 2
+	err := parallelChunks(ctx, total, chunk, func() [][]float64 {
+		bufs := make([][]float64, len(channels))
+		for i := range bufs {
+			bufs[i] = make([]float64, span)
+		}
+		return bufs
+	}, func(bufs [][]float64, _, lo, hi int) {
+		base := lo*down/up - half + 1
+		end := (hi-1)*down/up - half + 1 + taps
+		for c, x := range channels {
+			buf := bufs[c][:end-base]
+			clear(buf)
+			a, z := max(base, 0), min(end, n)
+			if a < z {
+				copy(buf[a-base:], x[a:z])
 			}
 		}
-		out[n] = acc
+		pos := lo * down
+		for c := range bufs {
+			idx, phase := pos/up-half+1-base, pos%up
+			buf, dst := bufs[c], out[c]
+			for k := lo; k < hi; k++ {
+				dst[k] = dot(table[phase*taps:phase*taps+taps], buf[idx:idx+taps])
+				phase += down
+				for phase >= up {
+					phase -= up
+					idx++
+				}
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// dot keeps four partial sums so that the additions do not wait on one another.
+func dot(h, x []float64) float64 {
+	x = x[:len(h)]
+	var s0, s1, s2, s3 float64
+	i := 0
+	for ; i+4 <= len(h); i += 4 {
+		hh, xx := (*[4]float64)(h[i:i+4]), (*[4]float64)(x[i:i+4])
+		s0 += hh[0] * xx[0]
+		s1 += hh[1] * xx[1]
+		s2 += hh[2] * xx[2]
+		s3 += hh[3] * xx[3]
+	}
+	for ; i < len(h); i++ {
+		s0 += h[i] * x[i]
+	}
+	return (s0 + s1) + (s2 + s3)
 }
 
 // sincLowPass is the impulse response of an ideal low-pass with the given

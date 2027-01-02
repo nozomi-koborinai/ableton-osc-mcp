@@ -22,7 +22,7 @@ func BenchmarkAnalyze(b *testing.B) {
 		b.Run(bc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := AnalyzeFile(path, bc.opts); err != nil {
+				if _, err := AnalyzeFile(background, path, bc.opts); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -37,7 +37,7 @@ func BenchmarkFinalize(b *testing.B) {
 	opts.Overwrite = true
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Finalize(path, opts); err != nil {
+		if _, err := Finalize(background, path, opts); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -87,12 +87,24 @@ func BenchmarkFFT(b *testing.B) {
 	for _, n := range []int{1024, 4096, 8192} {
 		in := testNoise(n)
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			f := newRealFFT(n)
 			b.ReportAllocs()
 			for b.Loop() {
-				fftReal(in)
+				f.magnitudes(in, 0, n/2)
 			}
 			// The usual count for a real transform: half of 5 n log2 n.
 			b.ReportMetric(2.5*float64(n)*math.Log2(float64(n))/float64(b.Elapsed().Nanoseconds())*float64(b.N), "GFLOP/s")
 		})
+	}
+}
+
+func BenchmarkMeasureMixFile(b *testing.B) {
+	benchSong(b)
+	path := tempWAV(b, benchWAV)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := MeasureMixFile(background, path, 10, 14); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

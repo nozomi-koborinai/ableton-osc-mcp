@@ -1,6 +1,7 @@
 package audioanalyze
 
 import (
+	"context"
 	"math"
 	"strings"
 )
@@ -70,13 +71,13 @@ var harmonyQualities = []harmonyQuality{
 
 var degreeNames = [12]string{"I", "♭II", "II", "♭III", "III", "IV", "♭V", "V", "♭VI", "VI", "♭VII", "VII"}
 
-// estimateHarmony names a chord for every half bar: the root from the low end,
+// harmonyCtx names a chord for every half bar: the root from the low end,
 // where an 808 or a bass says it plainly, the rest from the middle.
-func estimateHarmony(samples []float64, sampleRate int, grid BeatGrid, tuningCents float64, key KeyResult, keyOK bool) (Harmony, bool) {
+func harmonyCtx(ctx context.Context, spec *spectrum, low lowBand, n, sampleRate int, grid BeatGrid, tuningCents float64, key KeyResult, keyOK bool) (Harmony, bool, error) {
 	segmentSec := harmonyBeatsPerSegment * grid.beatSec()
 	segments := grid.Bars * beatsPerBar / harmonyBeatsPerSegment
 	if segments < 2 || sampleRate <= 0 {
-		return Harmony{}, false
+		return Harmony{}, false, nil
 	}
 	segmentOf := func(centreSec float64) int {
 		if centreSec < grid.DownbeatSec {
@@ -86,7 +87,7 @@ func estimateHarmony(samples []float64, sampleRate int, grid BeatGrid, tuningCen
 	}
 
 	upper := make([][12]float64, segments)
-	for f, frame := range frameChromasIn(samples, sampleRate, tuningCents, harmonyUpperMinFreq, harmonyUpperMaxFreq) {
+	for f, frame := range spec.chroma(spec.framesIn(n), tuningCents, harmonyUpperMinFreq, harmonyUpperMaxFreq) {
 		centre := (float64(f*keyHopSize) + keyFrameSize/2) / float64(sampleRate)
 		if s := segmentOf(centre); s >= 0 && s < segments {
 			for pc, v := range frame {
@@ -94,7 +95,10 @@ func estimateHarmony(samples []float64, sampleRate int, grid BeatGrid, tuningCen
 			}
 		}
 	}
-	bass := bassVotes(samples, sampleRate, tuningCents, segments, segmentOf)
+	bass, err := bassVotes(ctx, low, n, sampleRate, tuningCents, segments, segmentOf)
+	if err != nil {
+		return Harmony{}, false, err
+	}
 
 	loudest := 0.0
 	energy := make([]float64, segments)
@@ -153,29 +157,7 @@ func estimateHarmony(samples []float64, sampleRate int, grid BeatGrid, tuningCen
 		}
 	}
 	out.Summary = summarizeBars(round)
-	return out, true
-}
-
-// frameChromasIn is the tuned chroma of one frequency range.
-func frameChromasIn(samples []float64, sampleRate int, tuningCents, minFreq, maxFreq float64) [][12]float64 {
-	window := hannWindow(keyFrameSize)
-	buf := make([]float64, keyFrameSize)
-	minBin := max(1, int(math.Floor(minFreq*float64(keyFrameSize)/float64(sampleRate))))
-	maxBin := min(keyFrameSize/2, int(math.Ceil(maxFreq*float64(keyFrameSize)/float64(sampleRate))))
-	var frames [][12]float64
-	for start := 0; start+keyFrameSize <= len(samples); start += keyHopSize {
-		for i := range buf {
-			buf[i] = samples[start+i] * window[i]
-		}
-		re, im := fftReal(buf)
-		var chroma [12]float64
-		for bin := minBin; bin <= maxBin; bin++ {
-			freq := float64(bin) * float64(sampleRate) / float64(keyFrameSize)
-			chroma[pitchClassOf(freq, tuningCents)] += math.Hypot(re[bin], im[bin])
-		}
-		frames = append(frames, chroma)
-	}
-	return frames
+	return out, true, nil
 }
 
 func pitchClassOf(freq, tuningCents float64) int {
@@ -190,43 +172,66 @@ func pitchClassOf(freq, tuningCents float64) int {
 // semitone is narrower than an FFT bin, so bins cannot be summed into pitch
 // classes: each long frame votes with its lowest strong peak, read to a fraction
 // of a bin. The lowest, because an 808's third harmonic is another note.
-func bassVotes(samples []float64, sampleRate int, tuningCents float64, segments int, segmentOf func(float64) int) [][12]float64 {
+func bassVotes(ctx context.Context, low lowBand, n, sampleRate int, tuningCents float64, segments int, segmentOf func(float64) int) ([][12]float64, error) {
 	votes := make([][12]float64, segments)
-	if len(samples) < harmonyBassFrameSize {
-		return votes
+	frames := frameCount(n, harmonyBassFrameSize, harmonyBassHopSize)
+	if frames == 0 {
+		return votes, nil
 	}
-	window := hannWindow(harmonyBassFrameSize)
-	buf := make([]float64, harmonyBassFrameSize)
+	// The same frame length in seconds on the decimated signal gives the same
+	// bins, so only the low ones are ever computed.
+	size, hop := harmonyBassFrameSize/low.factor, harmonyBassHopSize/low.factor
 	binHz := float64(sampleRate) / harmonyBassFrameSize
 	minBin, maxBin := max(2, int(math.Ceil(harmonyBassMinFreq/binHz))), int(math.Floor(harmonyBassMaxFreq/binHz))
-	mags := make([]float64, maxBin+2)
-	for start := 0; start+harmonyBassFrameSize <= len(samples); start += harmonyBassHopSize {
-		s := segmentOf((float64(start) + harmonyBassFrameSize/2) / float64(sampleRate))
-		if s < 0 || s >= segments {
-			continue
-		}
-		for i := range buf {
-			buf[i] = samples[start+i] * window[i]
-		}
-		re, im := fftReal(buf)
-		strongest := 0.0
-		for bin := minBin - 1; bin <= maxBin+1; bin++ {
-			mags[bin] = math.Hypot(re[bin], im[bin])
-			strongest = math.Max(strongest, mags[bin])
-		}
-		for bin := minBin; bin <= maxBin && strongest > 0; bin++ {
-			if mags[bin] < harmonyBassPeakShare*strongest || mags[bin] <= mags[bin-1] || mags[bin] < mags[bin+1] {
+	type vote struct {
+		segment, class int
+		mag            float64
+	}
+	found := make([]vote, frames)
+	// The window is the full-rate one read at the samples that are left, and
+	// scaled so that magnitudes keep their full-rate size.
+	full, window := tablesFor(harmonyBassFrameSize).window, make([]float64, size)
+	for i := range window {
+		window[i] = full[i*low.factor] * float64(low.factor)
+	}
+	err := parallelChunks(ctx, frames, 32, func() *realFFT {
+		fft := newRealFFT(size)
+		fft.window = window
+		return fft
+	}, func(fft *realFFT, _, from, to int) {
+		for f := from; f < to; f++ {
+			found[f].segment = -1
+			s := segmentOf((float64(f*harmonyBassHopSize) + harmonyBassFrameSize/2) / float64(sampleRate))
+			if s < 0 || s >= segments {
 				continue
 			}
-			shift := 0.0
-			if a, b, c := math.Log(mags[bin-1]+1e-12), math.Log(mags[bin]), math.Log(mags[bin+1]+1e-12); a-2*b+c < 0 {
-				shift = 0.5 * (a - c) / (a - 2*b + c)
+			mags := fft.magnitudes(low.x[f*hop:], minBin-1, maxBin+1)
+			strongest := 0.0
+			for bin := minBin - 1; bin <= maxBin+1; bin++ {
+				strongest = math.Max(strongest, mags[bin])
 			}
-			votes[s][pitchClassOf((float64(bin)+shift)*binHz, tuningCents)] += mags[bin]
-			break
+			for bin := minBin; bin <= maxBin && strongest > 0; bin++ {
+				if mags[bin] < harmonyBassPeakShare*strongest || mags[bin] <= mags[bin-1] || mags[bin] < mags[bin+1] {
+					continue
+				}
+				shift := 0.0
+				if a, b, c := math.Log(mags[bin-1]+1e-12), math.Log(mags[bin]), math.Log(mags[bin+1]+1e-12); a-2*b+c < 0 {
+					shift = 0.5 * (a - c) / (a - 2*b + c)
+				}
+				found[f] = vote{s, pitchClassOf((float64(bin)+shift)*binHz, tuningCents), mags[bin]}
+				break
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range found {
+		if v.segment >= 0 {
+			votes[v.segment][v.class] += v.mag
 		}
 	}
-	return votes
+	return votes, nil
 }
 
 // nameChord fits the chord qualities on every root to what the middle of the

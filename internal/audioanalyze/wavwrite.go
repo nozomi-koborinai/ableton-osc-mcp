@@ -39,7 +39,7 @@ func writeWAV(w io.Writer, channels [][]float64, sampleRate, bitDepth int, dithe
 		return errors.New("audio too long for a WAV file")
 	}
 
-	out := bufio.NewWriter(w)
+	out := bufio.NewWriterSize(w, 1<<16)
 	header := make([]byte, 44)
 	copy(header[0:4], "RIFF")
 	binary.LittleEndian.PutUint32(header[4:8], uint32(36+dataBytes+padding))
@@ -59,18 +59,42 @@ func writeWAV(w io.Writer, channels [][]float64, sampleRate, bitDepth int, dithe
 	}
 
 	scale := float64(int64(1) << (bitDepth - 1))
-	sample := make([]byte, 3)
-	for i := 0; i < frames; i++ {
-		for _, ch := range channels {
-			v := ch[i] * scale
-			if dither != nil {
-				v += dither()
+	encode := func(buf []byte, start, end int, noise func() float64) {
+		o := 0
+		for i := start; i < end; i++ {
+			for _, ch := range channels {
+				v := ch[i] * scale
+				if noise != nil {
+					v += noise()
+				}
+				v = math.Round(v)
+				if v > scale-1 {
+					v = scale - 1
+				} else if v < -scale {
+					v = -scale
+				}
+				q := int32(v)
+				buf[o], buf[o+1] = byte(q), byte(q>>8)
+				if width == 3 {
+					buf[o+2] = byte(q >> 16)
+				}
+				o += width
 			}
-			q := int32(math.Max(-scale, math.Min(scale-1, math.Round(v))))
-			sample[0], sample[1], sample[2] = byte(q), byte(q>>8), byte(q>>16)
-			if _, err := out.Write(sample[:width]); err != nil {
-				return err
-			}
+		}
+	}
+	const block, batch = 8192, 1 << 18
+	buf := make([]byte, min(frames, batch)*blockAlign)
+	for start := 0; start < frames; start += batch {
+		n := min(batch, frames-start)
+		if dither != nil { // the noise sequence has to be drawn in order
+			encode(buf, start, start+n, dither)
+		} else {
+			_ = parallelChunks(background, n, block, noScratch, func(_ struct{}, _, lo, hi int) {
+				encode(buf[lo*blockAlign:], start+lo, start+hi, nil)
+			})
+		}
+		if _, err := out.Write(buf[:n*blockAlign]); err != nil {
+			return err
 		}
 	}
 	if padding == 1 {

@@ -90,9 +90,9 @@ func TestAnalyzeFileMeasuresAnAIFFBounce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := AnalyzeFile(path, Options{})
+	got, err := AnalyzeFile(background, path, Options{})
 	if err != nil {
-		t.Fatalf("AnalyzeFile() error = %v", err)
+		t.Fatalf("AnalyzeFile(background, ) error = %v", err)
 	}
 	if got.Format != "aiff" || got.SampleRate != 48000 || got.Channels != 2 {
 		t.Errorf("format/rate/channels = %s/%d/%d, want aiff/48000/2", got.Format, got.SampleRate, got.Channels)

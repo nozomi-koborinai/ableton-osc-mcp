@@ -22,41 +22,40 @@ type Tuning struct {
 	A4Hz       float64 `json:"a4_hz" jsonschema:"What A4 is in this track"`
 }
 
-// estimateTuning reads the spectral peaks of every frame to a fraction of a bin
+// tuning reads the spectral peaks of every frame to a fraction of a bin
 // and averages their offsets from the nearest semitone on a circle (so that
 // +49 and -49 cents are neighbours), weighted by magnitude. The length of that
 // average is the confidence: tonal material agrees with itself, noise does not.
-func estimateTuning(samples []float64, sampleRate int) Tuning {
+func (s *spectrum) tuning(frames int) Tuning {
 	none := Tuning{A4Hz: 440}
-	if sampleRate <= 0 || len(samples) < keyFrameSize {
+	if frames == 0 {
 		return none
 	}
-	window := hannWindow(keyFrameSize)
-	buf := make([]float64, keyFrameSize)
-	mags := make([]float64, keyFrameSize/2+1)
+	sampleRate := s.sampleRate
 	minBin := max(2, int(math.Ceil(tuningMinFreq*float64(keyFrameSize)/float64(sampleRate))))
 	maxBin := min(keyFrameSize/2-2, int(math.Floor(tuningMaxFreq*float64(keyFrameSize)/float64(sampleRate))))
+	if minBin > maxBin {
+		return none
+	}
 
 	var sumCos, sumSin, sumWeight float64
-	for start := 0; start+keyFrameSize <= len(samples); start += keyHopSize {
-		for i := range buf {
-			buf[i] = samples[start+i] * window[i]
-		}
-		re, im := fftReal(buf)
+	for f := range frames {
+		mags := s.frame(f)
+		at := func(bin int) float64 { return mags[bin-s.lo] }
 		strongest := 0.0
 		for bin := minBin - 1; bin <= maxBin+1; bin++ {
-			mags[bin] = math.Hypot(re[bin], im[bin])
-			strongest = math.Max(strongest, mags[bin])
+			strongest = math.Max(strongest, at(bin))
 		}
 		if strongest <= 0 {
 			continue
 		}
 		for bin := minBin; bin <= maxBin; bin++ {
-			if mags[bin] < tuningPeakShare*strongest || mags[bin] <= mags[bin-1] || mags[bin] < mags[bin+1] || mags[bin-1] <= 0 || mags[bin+1] <= 0 {
+			m, l, r := at(bin), at(bin-1), at(bin+1)
+			if m < tuningPeakShare*strongest || m <= l || m < r || l <= 0 || r <= 0 {
 				continue
 			}
 			// A parabola through the log magnitudes of the peak and its neighbours.
-			a, b, c := math.Log(mags[bin-1]), math.Log(mags[bin]), math.Log(mags[bin+1])
+			a, b, c := math.Log(l), math.Log(m), math.Log(r)
 			shift := 0.0
 			if denominator := a - 2*b + c; denominator < 0 {
 				shift = 0.5 * (a - c) / denominator
@@ -64,9 +63,9 @@ func estimateTuning(samples []float64, sampleRate int) Tuning {
 			freq := (float64(bin) + shift) * float64(sampleRate) / float64(keyFrameSize)
 			midi := 69 + 12*math.Log2(freq/440)
 			angle := 2 * math.Pi * (midi - math.Round(midi))
-			sumCos += mags[bin] * math.Cos(angle)
-			sumSin += mags[bin] * math.Sin(angle)
-			sumWeight += mags[bin]
+			sumCos += m * math.Cos(angle)
+			sumSin += m * math.Sin(angle)
+			sumWeight += m
 		}
 	}
 	if sumWeight <= 0 {

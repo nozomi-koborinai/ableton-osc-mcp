@@ -104,7 +104,7 @@ func analyzeAudio(ctx context.Context, input AnalyzeAudioInput, store ReferenceS
 	)
 	if path != "" {
 		sourceKind = "file"
-		got, err = audioanalyze.AnalyzeFile(path, opts)
+		got, err = audioanalyze.AnalyzeFile(ctx, path, opts)
 		if err != nil {
 			return AnalyzeAudioOutput{}, wrapUnsupportedFormat(err)
 		}

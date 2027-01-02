@@ -25,11 +25,10 @@ type ChordSegment struct {
 	Confidence  float64 `json:"confidence"`
 }
 
-// estimateChords returns a merged chord progression and a compact summary
+// chordsOf returns a merged chord progression and a compact summary
 // string (e.g. "C | G | Am | F"). It returns ok=false when the audio is too
 // short to segment.
-func estimateChords(samples []float64, sampleRate int, tuningCents float64) ([]ChordSegment, string, bool) {
-	frames := frameChromasTuned(samples, sampleRate, tuningCents)
+func chordsOf(frames [][12]float64, sampleRate int) ([]ChordSegment, string, bool) {
 	if len(frames) == 0 || sampleRate <= 0 {
 		return nil, "", false
 	}

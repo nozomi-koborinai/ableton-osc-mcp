@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -14,7 +15,7 @@ func TestFinalizeAudioUsesTheDeliveryDefaults(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "beat.wav")
 	writeToneWAV(t, source, 440, 2) // mono, -6.2 dBFS, and it runs right into the end of the file
 
-	got, err := finalizeAudio(FinalizeAudioInput{Path: source})
+	got, err := finalizeAudio(context.Background(), FinalizeAudioInput{Path: source})
 	if err != nil {
 		t.Fatalf("finalizeAudio() error = %v", err)
 	}
@@ -46,7 +47,7 @@ func TestFinalizeAudioPassesOptionsOn(t *testing.T) {
 	source := filepath.Join(dir, "beat.wav")
 	writeToneWAV(t, source, 440, 2)
 	no, zero, ceiling := false, 0.0, -3.0
-	got, err := finalizeAudio(FinalizeAudioInput{
+	got, err := finalizeAudio(context.Background(), FinalizeAudioInput{
 		Path: source, OutputPath: filepath.Join(dir, "handed in.wav"),
 		SampleRate: 48000, BitDepth: 16, CeilingDBTP: &ceiling, MaxGainDB: &zero, TrimTail: &no, FadeOutSec: &zero,
 	})
@@ -74,15 +75,15 @@ func TestFinalizeAudioNeverReplacesADeliveryUnasked(t *testing.T) {
 
 	source := filepath.Join(t.TempDir(), "beat.wav")
 	writeToneWAV(t, source, 440, 1)
-	if _, err := finalizeAudio(FinalizeAudioInput{Path: source}); err != nil {
+	if _, err := finalizeAudio(context.Background(), FinalizeAudioInput{Path: source}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := finalizeAudio(FinalizeAudioInput{Path: source})
+	_, err := finalizeAudio(context.Background(), FinalizeAudioInput{Path: source})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "output_exists" {
 		t.Fatalf("second run: error = %v, want output_exists", err)
 	}
-	if _, err := finalizeAudio(FinalizeAudioInput{Path: source, Overwrite: true}); err != nil {
+	if _, err := finalizeAudio(context.Background(), FinalizeAudioInput{Path: source, Overwrite: true}); err != nil {
 		t.Errorf("with overwrite: error = %v", err)
 	}
 }
@@ -95,7 +96,7 @@ func TestFinalizeAudioRejectsWhatItCannotRead(t *testing.T) {
 	if err := os.WriteFile(notAudio, []byte("this is not audio at all, only text"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := finalizeAudio(FinalizeAudioInput{Path: notAudio})
+	_, err := finalizeAudio(context.Background(), FinalizeAudioInput{Path: notAudio})
 	var actionableErr *ActionableError
 	if !errors.As(err, &actionableErr) || actionableErr.Code != "unsupported_audio_format" {
 		t.Errorf("text file: error = %v, want unsupported_audio_format", err)
@@ -106,7 +107,7 @@ func TestFinalizeAudioRejectsWhatItCannotRead(t *testing.T) {
 		"an mp3":        {Path: filepath.Join(dir, "beat.mp3")},
 		"odd rate":      {Path: notAudio, SampleRate: 22050},
 	} {
-		if _, err := finalizeAudio(input); err == nil {
+		if _, err := finalizeAudio(context.Background(), input); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}

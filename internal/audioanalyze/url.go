@@ -40,11 +40,11 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 		return Result{}, errors.New("ffmpeg not found on PATH; install ffmpeg to analyze URLs")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, urlAnalyzeTimeout)
+	fetchCtx, cancel := context.WithTimeout(ctx, urlAnalyzeTimeout)
 	defer cancel()
 
-	dl := exec.CommandContext(ctx, ytdlp, ytDlpArgs(clean)...)
-	ff := exec.CommandContext(ctx, ffmpeg, ffmpegArgs()...)
+	dl := exec.CommandContext(fetchCtx, ytdlp, ytDlpArgs(clean)...)
+	ff := exec.CommandContext(fetchCtx, ffmpeg, ffmpegArgs()...)
 
 	dlOut, err := dl.StdoutPipe()
 	if err != nil {
@@ -77,7 +77,7 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 	ffWaitErr := ff.Wait()
 
 	if len(wav) == 0 {
-		if ctx.Err() == context.DeadlineExceeded {
+		if fetchCtx.Err() == context.DeadlineExceeded {
 			return Result{}, errors.New("timed out fetching audio from URL")
 		}
 		return Result{}, fmt.Errorf("no audio decoded from URL: %s", firstNonEmpty(strings.TrimSpace(dlErr.String()), strings.TrimSpace(ffErr.String()), "yt-dlp/ffmpeg produced no output"))
@@ -88,7 +88,7 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 	_ = dlWaitErr
 	_ = ffWaitErr
 
-	out, err := analyzeStream(bytes.NewReader(wav), opts)
+	out, err := analyzeBytes(ctx, wav, opts)
 	if err != nil {
 		return Result{}, err
 	}

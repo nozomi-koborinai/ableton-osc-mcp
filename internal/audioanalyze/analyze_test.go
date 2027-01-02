@@ -11,11 +11,11 @@ import (
 func TestValidateRejectsURL(t *testing.T) {
 	t.Parallel()
 
-	_, err := AnalyzeFile("https://example.com/a.wav", Options{})
+	_, err := AnalyzeFile(background, "https://example.com/a.wav", Options{})
 	if err == nil {
 		t.Fatal("expected URL rejection")
 	}
-	_, err = AnalyzeFile("relative/a.wav", Options{})
+	_, err = AnalyzeFile(background, "relative/a.wav", Options{})
 	if err == nil {
 		t.Fatal("expected relative path rejection")
 	}
@@ -26,9 +26,9 @@ func TestAnalyzeClickTrackBPM(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "clicks_120.wav")
 	writeClickWAV(t, path, 44100, 120, 4)
-	got, err := AnalyzeFile(path, Options{ProjectTempo: 120})
+	got, err := AnalyzeFile(background, path, Options{ProjectTempo: 120})
 	if err != nil {
-		t.Fatalf("AnalyzeFile() error = %v", err)
+		t.Fatalf("AnalyzeFile(background, ) error = %v", err)
 	}
 	if got.SampleRate != 44100 || got.Channels != 1 {
 		t.Errorf("format = %#v", got)
@@ -114,9 +114,9 @@ func TestDetectOnsetsClickTrack(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "clicks_120.wav")
 	writeClickWAV(t, path, 44100, 120, 4)
-	got, err := AnalyzeFile(path, Options{ProjectTempo: 120})
+	got, err := AnalyzeFile(background, path, Options{ProjectTempo: 120})
 	if err != nil {
-		t.Fatalf("AnalyzeFile() error = %v", err)
+		t.Fatalf("AnalyzeFile(background, ) error = %v", err)
 	}
 	if len(got.Onsets) != got.OnsetCount {
 		t.Fatalf("len(onsets)=%d != onset_count=%d", len(got.Onsets), got.OnsetCount)

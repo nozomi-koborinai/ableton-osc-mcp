@@ -1,6 +1,9 @@
 package audioanalyze
 
-import "math"
+import (
+	"context"
+	"math"
+)
 
 const (
 	fluxFrameSize = 1024
@@ -47,43 +50,51 @@ func (g BeatGrid) beatSec() float64 { return 60 / g.BPM }
 
 // bandFluxes returns one onset envelope per band: the frame-to-frame growth of
 // the spectrum inside the band, at fluxHopSize spacing.
-func bandFluxes(samples []float64, sampleRate int, bands ...[2]float64) [][]float64 {
-	frames := 0
-	if len(samples) >= fluxFrameSize {
-		frames = (len(samples)-fluxFrameSize)/fluxHopSize + 1
-	}
+func bandFluxes(ctx context.Context, samples []float64, sampleRate int, bands ...[2]float64) ([][]float64, error) {
+	frames := frameCount(len(samples), fluxFrameSize, fluxHopSize)
 	out := make([][]float64, len(bands))
 	for i := range out {
 		out[i] = make([]float64, frames)
 	}
-	window := hannWindow(fluxFrameSize)
-	buf := make([]float64, fluxFrameSize)
-	previous := make([]float64, fluxFrameSize/2+1)
-	current := make([]float64, fluxFrameSize/2+1)
+	if frames < 2 {
+		return out, nil
+	}
 	binHz := float64(sampleRate) / fluxFrameSize
-	for f := 0; f < frames; f++ {
-		start := f * fluxHopSize
-		for i := range buf {
-			buf[i] = samples[start+i] * window[i]
-		}
-		re, im := fftReal(buf)
-		for bin := range current {
-			current[bin] = math.Hypot(re[bin], im[bin])
-		}
-		if f > 0 {
-			for b, band := range bands {
-				lo := max(1, int(math.Floor(band[0]/binHz)))
-				hi := min(len(current)-1, int(math.Ceil(band[1]/binHz)))
-				for bin := lo; bin <= hi; bin++ {
-					if rise := current[bin] - previous[bin]; rise > 0 {
-						out[b][f] += rise
+	bins := fluxFrameSize/2 + 1
+	los, his := make([]int, len(bands)), make([]int, len(bands))
+	lo, hi := bins, 0
+	for b, band := range bands {
+		los[b] = max(1, int(math.Floor(band[0]/binHz)))
+		his[b] = min(bins-1, int(math.Ceil(band[1]/binHz)))
+		lo, hi = min(lo, los[b]), max(hi, his[b])
+	}
+	if lo > hi {
+		return out, nil
+	}
+	type scratch struct {
+		fft      *realFFT
+		previous []float64
+	}
+	err := parallelChunks(ctx, frames, 256, func() scratch {
+		return scratch{newRealFFT(fluxFrameSize), make([]float64, bins)}
+	}, func(sc scratch, _, from, to int) {
+		from = max(from, 1)
+		copy(sc.previous[lo:hi+1], sc.fft.magnitudes(samples[(from-1)*fluxHopSize:], lo, hi)[lo:])
+		for f := from; f < to; f++ {
+			current := sc.fft.magnitudes(samples[f*fluxHopSize:], lo, hi)
+			for b := range bands {
+				sum := 0.0
+				for bin := los[b]; bin <= his[b]; bin++ {
+					if rise := current[bin] - sc.previous[bin]; rise > 0 {
+						sum += rise
 					}
 				}
+				out[b][f] = sum
 			}
+			copy(sc.previous[lo:hi+1], current[lo:])
 		}
-		previous, current = current, previous
-	}
-	return out
+	})
+	return out, err
 }
 
 // lowOnsetEnvelope is the onset envelope of the low end, on the same frames as
@@ -92,33 +103,63 @@ func bandFluxes(samples []float64, sampleRate int, bands ...[2]float64) [][]floa
 // swing of the wave. So the band is cut out in the time domain and rectified,
 // and each moment is asked how much louder the 50 ms after it are than the
 // 50 ms before it.
-func lowOnsetEnvelope(samples []float64, sampleRate int) []float64 {
-	frames := 0
-	if len(samples) >= fluxFrameSize {
-		frames = (len(samples)-fluxFrameSize)/fluxHopSize + 1
-	}
+func lowOnsetEnvelope(ctx context.Context, samples []float64, sampleRate int) []float64 {
+	frames := frameCount(len(samples), fluxFrameSize, fluxHopSize)
 	out := make([]float64, frames)
 	if frames == 0 {
 		return out
 	}
-	band := highPassBiquad(fluxBandLow[0], sampleRate).apply(samples)
-	lowPass := lowPassBiquad(fluxBandLow[1], sampleRate)
-	band = lowPass.apply(lowPass.apply(band))
-	sums := make([]float64, len(band)+1) // running sum of the rectified band
-	for i, v := range band {
-		sums[i+1] = sums[i] + math.Abs(v)
-	}
+	// The three filters and the running sum of the rectified band share one
+	// pass. The sum is kept only at the three instants each frame reads.
 	span := int(lowOnsetSpanSec * float64(sampleRate))
+	hp := highPassBiquad(fluxBandLow[0], sampleRate)
+	lp := lowPassBiquad(fluxBandLow[1], sampleRate)
+	var s1, s2, s3 biquadState
+	at, sum := 0, 0.0
+	sumAt := func(i int) float64 {
+		for _, v := range samples[at:max(at, i)] {
+			sum += math.Abs(s3.step(&lp, s2.step(&lp, s1.step(&hp, v))))
+		}
+		at = max(at, i)
+		return sum
+	}
+	sums := [3][]float64{make([]float64, frames), make([]float64, frames), make([]float64, frames)}
+	var next [3]int
+	instant := func(k int) int {
+		return min(len(samples), max(0, next[k]*fluxHopSize+fluxFrameSize/2+(k-1)*span))
+	}
+	for done := 0; next[2] < frames; done++ {
+		if done%4096 == 0 && ctx.Err() != nil {
+			return out
+		}
+		k := 2
+		for j := 1; j >= 0; j-- {
+			if next[j] < frames && instant(j) <= instant(k) {
+				k = j
+			}
+		}
+		sums[k][next[k]] = sumAt(instant(k))
+		next[k]++
+	}
 	for f := range out {
-		centre := f*fluxHopSize + fluxFrameSize/2
-		if centre-span < 0 || centre+span > len(band) {
+		c := f*fluxHopSize + fluxFrameSize/2
+		if c-span < 0 || c+span > len(samples) {
 			continue
 		}
-		if rise := (sums[centre+span] - 2*sums[centre] + sums[centre-span]) / float64(span); rise > 0 {
+		if rise := (sums[2][f] - 2*sums[1][f] + sums[0][f]) / float64(span); rise > 0 {
 			out[f] = rise
 		}
 	}
 	return out
+}
+
+type biquadState struct{ x1, x2, y1, y2 float64 }
+
+func (s *biquadState) step(q *biquad, v float64) float64 {
+	o := (q.b0*v + (q.b1*s.x1 + q.b2*s.x2 - q.a2*s.y2)) - q.a1*s.y1
+	s.x2, s.x1 = s.x1, v
+	s.y2, s.y1 = s.y1, o
+	return o
 }
 
 // Second-order Butterworth sections (RBJ cookbook, Q = 1/sqrt 2).
@@ -142,9 +183,23 @@ type onsetLanes struct {
 	low, mid, high []float64
 }
 
-func onsetEnvelopes(samples []float64, sampleRate int) onsetLanes {
-	fluxes := bandFluxes(samples, sampleRate, fluxBandMid, fluxBandHigh)
-	lanes := onsetLanes{low: lowOnsetEnvelope(samples, sampleRate), mid: fluxes[0], high: fluxes[1]}
+func onsetEnvelopesCtx(ctx context.Context, samples []float64, sampleRate int) (onsetLanes, error) {
+	var (
+		fluxes [][]float64
+		low    []float64
+		err    error
+	)
+	concurrently(
+		func() { fluxes, err = bandFluxes(ctx, samples, sampleRate, fluxBandMid, fluxBandHigh) },
+		func() { low = lowOnsetEnvelope(ctx, samples, sampleRate) },
+	)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return onsetLanes{}, err
+	}
+	lanes := onsetLanes{low: low, mid: fluxes[0], high: fluxes[1]}
 	for _, envelope := range [][]float64{lanes.low, lanes.mid, lanes.high} {
 		strongest := 0.0
 		for _, v := range envelope {
@@ -156,7 +211,7 @@ func onsetEnvelopes(samples []float64, sampleRate int) onsetLanes {
 			}
 		}
 	}
-	return lanes
+	return lanes, nil
 }
 
 // envelopeAt reads an envelope at a time in seconds, taking the largest of the
@@ -173,25 +228,16 @@ func envelopeAt(envelope []float64, sec float64, sampleRate int) float64 {
 	return best
 }
 
-// buildBeatGrid finds where the beats fall and which of them starts a bar.
-func buildBeatGrid(samples []float64, sampleRate int, opts beatGridOptions) (BeatGrid, bool) {
+// beatGridCtx finds where the beats fall in n samples and which of them starts
+// a bar. chroma supplies the tuned chroma frames when the downbeat has to be
+// found.
+func beatGridCtx(ctx context.Context, lanes onsetLanes, n, sampleRate int, opts beatGridOptions, chroma func() [][12]float64) (BeatGrid, bool, error) {
 	if sampleRate <= 0 || opts.BPM <= 0 {
-		return BeatGrid{}, false
+		return BeatGrid{}, false, nil
 	}
-	// When both tempo and downbeat are pinned, no onset envelope search runs.
-	if opts.ExactTempo && opts.DownbeatSet {
-		return buildBeatGridFrom(onsetLanes{}, samples, sampleRate, opts)
-	}
-	return buildBeatGridFrom(onsetEnvelopes(samples, sampleRate), samples, sampleRate, opts)
-}
-
-func buildBeatGridFrom(lanes onsetLanes, samples []float64, sampleRate int, opts beatGridOptions) (BeatGrid, bool) {
-	if sampleRate <= 0 || opts.BPM <= 0 {
-		return BeatGrid{}, false
-	}
-	durationSec := float64(len(samples)) / float64(sampleRate)
+	durationSec := float64(n) / float64(sampleRate)
 	if durationSec < float64(beatGridMinBars*beatsPerBar)*60/opts.BPM {
-		return BeatGrid{}, false
+		return BeatGrid{}, false, nil
 	}
 	low := lanes.low
 	// Kicks and snares sit on the beats; hats fill the gaps evenly and would pull
@@ -216,7 +262,8 @@ func buildBeatGridFrom(lanes onsetLanes, samples []float64, sampleRate int, opts
 		for i := range everything {
 			everything[i] = pulse[i] + lanes.high[i]
 		}
-		bestFit := -1.0
+		comb := newComb(pulse, sampleRate, durationSec)
+		var centres []float64
 		for _, ratio := range []float64{1, 1.5, 2.0 / 3, 0.75, 4.0 / 3, 2, 0.5} {
 			centre := opts.BPM * ratio
 			// A tempo that is known is taken as it is, whatever it is. The range only
@@ -228,9 +275,16 @@ func buildBeatGridFrom(lanes onsetLanes, samples []float64, sampleRate int, opts
 			if ratio != 1 && (centre < beatMinTempo || centre > beatMaxTempo) {
 				continue
 			}
-			bpm, phase := combBeats(pulse, sampleRate, durationSec, centre, opts.ExactTempo, anchor)
-			if fit := sixteenthFit(everything, sampleRate, bpm, phase); fit > bestFit+beatFitMargin || bestFit < 0 {
-				bestFit, grid.BPM, grid.BeatOffsetSec = fit, bpm, phase
+			centres = append(centres, centre)
+		}
+		found, err := comb.search(ctx, centres, opts.ExactTempo, anchor)
+		if err != nil {
+			return BeatGrid{}, false, err
+		}
+		bestFit := -1.0
+		for _, c := range found {
+			if fit := sixteenthFit(everything, sampleRate, c.bpm, c.phase); fit > bestFit+beatFitMargin || bestFit < 0 {
+				bestFit, grid.BPM, grid.BeatOffsetSec = fit, c.bpm, c.phase
 			}
 		}
 		grid.BPM = round2(grid.BPM)
@@ -239,44 +293,102 @@ func buildBeatGridFrom(lanes onsetLanes, samples []float64, sampleRate int, opts
 		grid.DownbeatSec, grid.DownbeatConfidence = *anchor, 1
 		grid.BeatOffsetSec = math.Mod(*anchor, grid.beatSec())
 	} else {
-		grid.DownbeatSec, grid.DownbeatConfidence = findDownbeat(samples, sampleRate, grid, low, opts.TuningCents)
+		grid.DownbeatSec, grid.DownbeatConfidence = findDownbeat(durationSec, chroma, sampleRate, grid, low)
 	}
 	grid.Bars = int(math.Floor((durationSec - grid.DownbeatSec) / (beatsPerBar * grid.beatSec())))
 	if grid.Bars < beatGridMinBars {
-		return BeatGrid{}, false
+		return BeatGrid{}, false, nil
 	}
 	grid.BeatOffsetSec, grid.DownbeatSec = round3(grid.BeatOffsetSec), round3(grid.DownbeatSec)
-	return grid, true
+	return grid, true, nil
 }
 
-// combBeats finds tempo and phase together: every beat of a candidate grid,
-// summed. An estimated tempo is searched a little either side of itself; a
-// known bar line leaves only the tempo to find.
-func combBeats(pulse []float64, sampleRate int, durationSec, centreBPM float64, exact bool, anchor *float64) (float64, float64) {
-	hopSec := float64(fluxHopSize) / float64(sampleRate)
-	lowest, highest := centreBPM, centreBPM
-	if !exact {
-		lowest, highest = centreBPM*(1-beatTempoSearch), centreBPM*(1+beatTempoSearch)
-	}
-	best, bestBPM, bestPhase := -1.0, centreBPM, 0.0
-	for bpm := lowest; bpm <= highest+1e-9; bpm += beatTempoStep {
-		beatSec := 60 / bpm
-		first, last := 0.0, beatSec
-		if anchor != nil { // one phase only: the one that puts a beat on the known bar line
-			first = math.Mod(*anchor, beatSec)
-			last = first + hopSec/2
+// comb scores candidate beat grids against an onset envelope. The envelope is
+// widened beforehand to the largest of three neighbouring frames, which is
+// what envelopeAt reads.
+type comb struct {
+	wide        []float64 // wide[i+combPad] is envelopeAt's value for frame i
+	sampleRate  float64
+	durationSec float64
+}
+
+const combPad = 4
+
+type combFit struct{ bpm, phase, score float64 }
+
+func newComb(pulse []float64, sampleRate int, durationSec float64) *comb {
+	frames := max(len(pulse), int(durationSec*float64(sampleRate)/fluxHopSize)+2)
+	wide := make([]float64, frames+2*combPad)
+	for i := -1; i <= len(pulse); i++ {
+		best := 0.0
+		for j := max(0, i-1); j <= min(len(pulse)-1, i+1); j++ {
+			best = math.Max(best, pulse[j])
 		}
-		for phase := first; phase < last; phase += hopSec {
-			score := 0.0
-			for at := phase; at < durationSec; at += beatSec {
-				score += envelopeAt(pulse, at, sampleRate)
-			}
-			if score /= durationSec / beatSec; score > best {
-				best, bestBPM, bestPhase = score, bpm, phase
-			}
+		wide[i+combPad] = best
+	}
+	return &comb{wide: wide, sampleRate: float64(sampleRate), durationSec: durationSec}
+}
+
+// search finds tempo and phase together around every centre: every beat of a
+// candidate grid, summed. An estimated tempo is searched a little either side
+// of itself; a known bar line leaves only the tempo to find.
+func (c *comb) search(ctx context.Context, centres []float64, exact bool, anchor *float64) ([]combFit, error) {
+	type candidate struct {
+		owner int
+		bpm   float64
+	}
+	var cands []candidate
+	for o, centre := range centres {
+		lowest, highest := centre, centre
+		if !exact {
+			lowest, highest = centre*(1-beatTempoSearch), centre*(1+beatTempoSearch)
+		}
+		for bpm := lowest; bpm <= highest+1e-9; bpm += beatTempoStep {
+			cands = append(cands, candidate{o, bpm})
 		}
 	}
-	return bestBPM, bestPhase
+	fits := make([]combFit, len(cands))
+	err := parallelChunks(ctx, len(cands), 16, noScratch, func(_ struct{}, _, from, to int) {
+		for i := from; i < to; i++ {
+			fits[i] = c.best(cands[i].bpm, anchor)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]combFit, len(centres))
+	for o, centre := range centres {
+		out[o] = combFit{bpm: centre, score: -1}
+	}
+	for i, f := range fits {
+		if o := cands[i].owner; f.score > out[o].score {
+			out[o] = f
+		}
+	}
+	return out, nil
+}
+
+func (c *comb) best(bpm float64, anchor *float64) combFit {
+	hopSec := float64(fluxHopSize) / c.sampleRate
+	beatSec := 60 / bpm
+	first, last := 0.0, beatSec
+	if anchor != nil { // one phase only: the one that puts a beat on the known bar line
+		first = math.Mod(*anchor, beatSec)
+		last = first + hopSec/2
+	}
+	fit := combFit{bpm: bpm, score: -1}
+	beats := c.durationSec / beatSec
+	wide := c.wide
+	for phase := first; phase < last; phase += hopSec {
+		score := 0.0
+		for at := phase; at < c.durationSec; at += beatSec {
+			score += wide[int(math.Round((at*c.sampleRate-fluxFrameSize/2)/fluxHopSize))+combPad]
+		}
+		if score /= beats; score > fit.score {
+			fit.score, fit.phase = score, phase
+		}
+	}
+	return fit
 }
 
 // sixteenthFit says how much of the onset energy falls on the grid's sixteenths,
@@ -306,15 +418,15 @@ func sixteenthFit(onsets []float64, sampleRate int, bpm, phaseSec float64) float
 // findDownbeat picks which beat starts the bar. Two things tend to happen on a
 // downbeat, whatever the style: the low end hits hardest, and the harmony
 // changes. Each of the four rotations is scored on both.
-func findDownbeat(samples []float64, sampleRate int, grid BeatGrid, low []float64, tuningCents float64) (float64, float64) {
+func findDownbeat(durationSec float64, chromaFrames func() [][12]float64, sampleRate int, grid BeatGrid, low []float64) (float64, float64) {
 	beatSec := grid.beatSec()
-	beats := int((float64(len(samples))/float64(sampleRate) - grid.BeatOffsetSec) / beatSec)
+	beats := int((durationSec - grid.BeatOffsetSec) / beatSec)
 	if beats < beatsPerBar*beatGridMinBars {
 		return grid.BeatOffsetSec, 0
 	}
 
 	// Chroma per beat, from the frames that fall inside it.
-	frames := frameChromasTuned(samples, sampleRate, tuningCents)
+	frames := chromaFrames()
 	chroma := make([][12]float64, beats)
 	for f, frame := range frames {
 		centre := (float64(f)*float64(keyHopSize) + keyFrameSize/2) / float64(sampleRate)
