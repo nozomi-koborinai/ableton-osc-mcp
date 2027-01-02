@@ -13,7 +13,7 @@ import (
 type AnalyzeAudioInput struct {
 	Path            string             `json:"path,omitempty" jsonschema:"Absolute local path to a .wav, .aif, or .aiff file (provide either path or url, not both)"`
 	URL             string             `json:"url,omitempty" jsonschema:"http(s) URL to reference (e.g. YouTube; streamed in memory via yt-dlp+ffmpeg, never saved; provide either path or url, not both)"`
-	ProjectTempo    *float64           `json:"project_tempo,omitempty" jsonschema:"Optional project BPM to estimate length in bars" schema:"minimum=20,maximum=400"`
+	ProjectTempo    *float64           `json:"project_tempo,omitempty" jsonschema:"Optional project BPM to estimate length in bars" schema:"minimum=20,maximum=999"`
 	StartSec        *float64           `json:"start_sec,omitempty" jsonschema:"Optional window start in seconds; everything reported then describes the window" schema:"minimum=0"`
 	EndSec          *float64           `json:"end_sec,omitempty" jsonschema:"Optional window end in seconds, at least 1 s after start_sec" schema:"minimum=0"`
 	Deep            bool               `json:"deep,omitempty" jsonschema:"Also work out a beat and bar grid, extended harmony/chords with bass and degree against key, and 3-band drum pattern on sixteenths (reads up to 2 minutes)"`
