@@ -54,7 +54,7 @@ func newAbletonSpliceSearch(settings SpliceLibrarySettings) mcpserver.Tool {
 		Description: "Locate and search audio files under the local synced Splice library folder (already downloaded samples only; does not call the Splice cloud API). Set info_only=true to only inspect the resolved library path.",
 		Annotations: mcpserver.ReadOnly(),
 		Handler: func(ctx context.Context, input SpliceSearchInput) (SpliceSearchOutput, error) {
-			return searchSpliceSamples(settings.ConfiguredPath, input)
+			return searchSpliceSamples(ctx, settings.ConfiguredPath, input)
 		},
 	})
 }
@@ -70,7 +70,7 @@ func newAbletonSpliceLoad(client *live.Client, settings SpliceLibrarySettings) m
 	})
 }
 
-func searchSpliceSamples(configured string, input SpliceSearchInput) (SpliceSearchOutput, error) {
+func searchSpliceSamples(ctx context.Context, configured string, input SpliceSearchInput) (SpliceSearchOutput, error) {
 	lib, err := splice.Resolve(configured)
 	if err != nil {
 		if input.InfoOnly {
@@ -97,7 +97,7 @@ func searchSpliceSamples(configured string, input SpliceSearchInput) (SpliceSear
 	if input.MaxResults != nil {
 		maxResults = *input.MaxResults
 	}
-	samples, err := splice.Search(lib.Path, input.Query, maxResults)
+	samples, err := splice.Search(ctx, lib.Path, input.Query, maxResults)
 	if err != nil {
 		return SpliceSearchOutput{}, err
 	}

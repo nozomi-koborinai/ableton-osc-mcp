@@ -450,6 +450,11 @@ func ParseSetDeviceParameterString(res []any) (SetParameterStringResult, error) 
 			return out, fmt.Errorf("no value matched %q; options: %s", target, strings.Join(out.Options, ", "))
 		}
 		return out, fmt.Errorf("no value matched %q for parameter index %d", target, parameterIndex)
+	case "out_of_range":
+		if len(res) >= 7 {
+			return out, fmt.Errorf("%q is out of range for parameter index %d (%v to %v)", fmt.Sprint(res[4]), parameterIndex, res[5], res[6])
+		}
+		return out, fmt.Errorf("value is out of range for parameter index %d", parameterIndex)
 	default:
 		return out, fmt.Errorf("set parameter string failed: status=%s reply=%v", status, res)
 	}

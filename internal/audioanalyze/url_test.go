@@ -222,3 +222,42 @@ func TestAnalyzeURLEndToEnd(t *testing.T) {
 		t.Error("a backwards window was accepted")
 	}
 }
+
+// Not parallel: it changes PATH.
+func TestAnalyzeURLReportsABrokenStream(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	dir := t.TempDir()
+	pcm := filepath.Join(dir, "pcm")
+	if err := os.WriteFile(pcm, clickWAVBytes(t, urlSampleRate, 120, 8)[44:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	emit := "/bin/cat '" + pcm + "'\n"
+	for _, tc := range []struct {
+		name, dl, ff string
+		opts         Options
+		want         string
+	}{
+		{"whole", "exit 0", emit, Options{}, ""},
+		{"download broke", "echo connection reset >&2; exit 1", emit, Options{}, "broke off after 4 s: yt-dlp: connection reset"},
+		{"broke before the window", "exit 1", emit, Options{StartSec: 10}, "yt-dlp: exit status 1"},
+		{"decode broke", "exec /bin/sleep 30", emit + "echo bad data >&2; exit 1", Options{}, "ffmpeg: bad data"},
+		{"unread tail", "exec /bin/cat '" + pcm + "' '" + pcm + "'", emit, Options{}, ""},
+		{"window was complete", "exit 1", "exec " + emit, Options{EndSec: 2}, ""},
+	} {
+		for name, script := range map[string]string{"yt-dlp": tc.dl, "ffmpeg": tc.ff} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := AnalyzeURL(context.Background(), "https://example.com/a", tc.opts)
+		if tc.want == "" && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

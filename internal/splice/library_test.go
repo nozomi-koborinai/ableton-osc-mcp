@@ -1,6 +1,9 @@
 package splice
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,7 +40,7 @@ func TestSearchSamples(t *testing.T) {
 	mustWrite(t, filepath.Join(root, "sounds", "snare.aiff"), "x")
 	mustWrite(t, filepath.Join(root, "readme.txt"), "nope")
 
-	got, err := Search(root, "kick", 10)
+	got, err := Search(context.Background(), root, "kick", 10)
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
@@ -54,12 +57,36 @@ func TestSearchRequiresAudioExtension(t *testing.T) {
 
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "kick.txt"), "x")
-	got, err := Search(root, "kick", 10)
+	got, err := Search(context.Background(), root, "kick", 10)
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
 	if len(got) != 0 {
 		t.Errorf("got = %#v, want none", got)
+	}
+}
+
+func TestSearchReachesPastFiveThousandFiles(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	for i := 0; i < 5100; i++ {
+		mustWrite(t, filepath.Join(root, fmt.Sprintf("a%04d.wav", i)), "")
+	}
+	mustWrite(t, filepath.Join(root, "z_needle.wav"), "")
+	got, err := Search(context.Background(), root, "needle", 10)
+	if err != nil || len(got) != 1 || got[0].Name != "z_needle.wav" {
+		t.Fatalf("Search() = %#v, %v; want the one match at the end", got, err)
+	}
+}
+
+func TestSearchStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Search(ctx, t.TempDir(), "kick", 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Search() error = %v, want context.Canceled", err)
 	}
 }
 

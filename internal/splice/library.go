@@ -1,6 +1,7 @@
 package splice
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,7 +12,6 @@ import (
 const (
 	defaultMaxResults = 20
 	maxMaxResults     = 50
-	maxWalkFiles      = 5000
 )
 
 var audioExtensions = map[string]bool{
@@ -60,7 +60,8 @@ func Resolve(configured string) (Library, error) {
 	return Library{Source: "missing"}, errors.New("splice library not found; set ABLETON_OSC_SPLICE_PATH or install/sync the Splice desktop app")
 }
 
-func Search(root, query string, maxResults int) ([]Sample, error) {
+// Search walks the whole library until it has maxResults matches.
+func Search(ctx context.Context, root, query string, maxResults int) ([]Sample, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return nil, errors.New("splice library path is required")
@@ -80,11 +81,11 @@ func Search(root, query string, maxResults int) ([]Sample, error) {
 	}
 	query = strings.ToLower(strings.TrimSpace(query))
 
-	var (
-		matches []Sample
-		seen    int
-	)
+	var matches []Sample
 	err = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return nil
 		}
@@ -94,10 +95,6 @@ func Search(root, query string, maxResults int) ([]Sample, error) {
 				return filepath.SkipDir
 			}
 			return nil
-		}
-		seen++
-		if seen > maxWalkFiles {
-			return errors.New("splice library walk limit reached; narrow the query or set a deeper ABLETON_OSC_SPLICE_PATH")
 		}
 		ext := strings.ToLower(filepath.Ext(d.Name()))
 		if !audioExtensions[ext] {

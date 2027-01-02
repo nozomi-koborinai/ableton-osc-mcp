@@ -109,7 +109,7 @@ func (s *Store) Load(name string) (Intent, error) {
 func (s *Store) List() ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	names, err := jsonfile.ListJSONNames(s.dir)
+	names, err := jsonfile.ListItemNames(s.dir)
 	if err != nil {
 		return nil, fmt.Errorf("list intents: %w", err)
 	}

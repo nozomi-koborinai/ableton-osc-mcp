@@ -3,6 +3,8 @@
 package jsonfile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -18,7 +22,10 @@ const (
 	filePerm = 0o600
 )
 
-var unsafeNameChars = regexp.MustCompile(`[^a-zA-Z0-9_.\- ]+`)
+var (
+	unsafeNameChars   = regexp.MustCompile(`[^\p{L}\p{M}\p{N}_.\- ]+`)
+	legacyUnsafeChars = regexp.MustCompile(`[^a-zA-Z0-9_.\- ]+`)
+)
 
 // Read decodes a JSON file at path into dst.
 // When the file does not exist, Read returns (false, nil).
@@ -91,15 +98,54 @@ func Write(path string, value any) error {
 	return nil
 }
 
+// maxStemBytes keeps a file name, hash and extension included, well inside
+// the 255 bytes common file systems allow.
+const maxStemBytes = 200
+
 // SanitizeName turns a user-provided item name into a safe single-component
-// base filename (without the .json suffix). Path traversal segments, leading
-// dots, and blank names are rejected.
+// base filename (without the .json suffix). Letters and digits of any script
+// are kept. When other characters had to be replaced, a hash of the full name
+// follows a "~", so that two names never share a file. Names without a letter,
+// digit or symbol are rejected.
 func SanitizeName(raw string) (string, error) {
 	clean := strings.TrimSpace(raw)
 	if clean == "" {
 		return "", errors.New("name is required")
 	}
-	clean = unsafeNameChars.ReplaceAllString(clean, "_")
+	if !strings.ContainsFunc(clean, func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsSymbol(r)
+	}) {
+		if _, err := legacyName(clean); err != nil {
+			return "", err
+		}
+	}
+	stem := unsafeNameChars.ReplaceAllString(clean, "_")
+	for strings.Contains(stem, "..") {
+		stem = strings.ReplaceAll(stem, "..", "_")
+	}
+	stem = strings.TrimSpace(strings.TrimLeft(stem, "."))
+	if stem == clean && len(stem) <= maxStemBytes {
+		return stem, nil
+	}
+	if len(stem) > maxStemBytes {
+		cut := maxStemBytes
+		for cut > 0 && !utf8.RuneStart(stem[cut]) {
+			cut--
+		}
+		stem = stem[:cut]
+	}
+	sum := sha256.Sum256([]byte(clean))
+	return stem + "~" + hex.EncodeToString(sum[:6]), nil
+}
+
+// legacyName is the file name earlier versions gave raw: ASCII only, and the
+// same for names that differed only in what was replaced.
+func legacyName(raw string) (string, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", errors.New("name is required")
+	}
+	clean = legacyUnsafeChars.ReplaceAllString(clean, "_")
 	for strings.Contains(clean, "..") {
 		clean = strings.ReplaceAll(clean, "..", "_")
 	}
@@ -111,8 +157,18 @@ func SanitizeName(raw string) (string, error) {
 	return clean, nil
 }
 
-// ItemPath resolves a sanitized item name to <dir>/<clean>.json and guarantees
-// the result stays directly inside dir.
+// storedName reads the "name" field every item file carries.
+func storedName(path string) (name string, exists bool, err error) {
+	var doc struct {
+		Name string `json:"name"`
+	}
+	exists, err = Read(path, &doc)
+	return strings.TrimSpace(doc.Name), exists, err
+}
+
+// ItemPath resolves an item name to <dir>/<clean>.json and guarantees the
+// result stays directly inside dir. An item an earlier version saved under its
+// old file name keeps that file, so it stays readable and is updated in place.
 func ItemPath(dir, rawName string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New("directory is required")
@@ -121,7 +177,45 @@ func ItemPath(dir, rawName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, clean+".json"), nil
+	path := filepath.Join(dir, clean+".json")
+	legacy, err := legacyName(rawName)
+	if err != nil || legacy == clean {
+		return path, nil
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	legacyPath := filepath.Join(dir, legacy+".json")
+	stored, exists, err := storedName(legacyPath)
+	if err != nil {
+		return legacyPath, nil // reading it reports what is wrong
+	}
+	if exists && (stored == "" || strings.EqualFold(stored, strings.TrimSpace(rawName))) {
+		return legacyPath, nil
+	}
+	return path, nil
+}
+
+// ListItemNames lists the sorted names of the items in dir: the name each was
+// saved under, or the file name when that name would not lead back to the file.
+func ListItemNames(dir string) ([]string, error) {
+	stems, err := ListJSONNames(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(stems))
+	for _, stem := range stems {
+		path := filepath.Join(dir, stem+".json")
+		name := stem
+		if stored, _, err := storedName(path); err == nil && stored != "" && stored != stem {
+			if resolved, err := ItemPath(dir, stored); err == nil && resolved == path {
+				name = stored
+			}
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // ListJSONNames lists sorted base names (without ".json") of non-hidden JSON

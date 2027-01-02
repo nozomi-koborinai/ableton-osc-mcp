@@ -41,7 +41,7 @@ var PatchCapabilities = []PatchCapabilityProbe{
 	{"clip_envelope", "/live/clip/envelope/get", "Install/update the browser patch (clip envelope handlers), then restart or hot-reload AbletonOSC."},
 	{"arrangement_clips", "/live/track/get/arrangement_clips", "Run `ableton-osc-mcp install-patch` (Arrangement handlers), then restart Live."},
 	{"arrangement_copy", "/live/song/duplicate_clips_to_arrangement", "Run `ableton-osc-mcp install-patch` (Arrangement copy handler), then restart Live."},
-	{"mixer_db", "/live/track/get/volume_db", "Copy remote-script/abletonosc/browser.py and master.py into AbletonOSC again (dB mixer handlers), then restart or hot-reload AbletonOSC."},
+	{"mixer_db", "/live/track/get/volume_db", "Run `ableton-osc-mcp install-patch` (dB mixer handlers), then restart Live."},
 }
 
 // FormatProbeError turns a transport error into a human-readable diagnostic detail.

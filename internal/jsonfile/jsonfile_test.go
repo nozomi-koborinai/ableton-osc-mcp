@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -134,8 +136,13 @@ func TestSanitizeNameAndItemPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SanitizeName() error = %v", err)
 	}
-	if got != "HP 180Hz _ bright_" {
+	if !strings.HasPrefix(got, "HP 180Hz _ bright_~") {
 		t.Errorf("SanitizeName() = %q", got)
+	}
+	for _, plain := range []string{"hp-clean", "HP 180.v2", "ベース1", "ドラム ループ", "ガ"} {
+		if got, err := SanitizeName(plain); err != nil || got != plain {
+			t.Errorf("SanitizeName(%q) = %q, %v; want it unchanged", plain, got, err)
+		}
 	}
 
 	// Path traversal components must be neutralized and never escape dir.
@@ -147,7 +154,7 @@ func TestSanitizeNameAndItemPath(t *testing.T) {
 	if filepath.Dir(p) != dir {
 		t.Errorf("ItemPath escaped dir: %q not in %q", p, dir)
 	}
-	if filepath.Base(p) != "my chop___evil_name.json" {
+	if !strings.HasPrefix(filepath.Base(p), "my chop___evil_name~") {
 		t.Errorf("ItemPath base = %q", filepath.Base(p))
 	}
 
@@ -158,6 +165,65 @@ func TestSanitizeNameAndItemPath(t *testing.T) {
 	}
 	if _, err := ItemPath("", "ok"); err == nil {
 		t.Error("ItemPath with empty dir should error")
+	}
+}
+
+func TestItemNamesDoNotCollide(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	long := strings.Repeat("長", 150)
+	names := []string{"ベース1", "ドラム1", "a/b", "a_b", "a:b", "🔥", long + "1", long + "2"}
+	for i, name := range names {
+		p, err := ItemPath(dir, name)
+		if err != nil {
+			t.Fatalf("ItemPath(%q): %v", name, err)
+		}
+		if err := Write(p, sampleDoc{Name: name, Count: i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range names {
+		p, _ := ItemPath(dir, name)
+		var got sampleDoc
+		if ok, err := Read(p, &got); !ok || err != nil || got.Count != i {
+			t.Errorf("%q reads %+v, %v", name, got, err)
+		}
+	}
+	listed, err := ListItemNames(dir)
+	if err != nil || len(listed) != len(names) {
+		t.Fatalf("ListItemNames() = %v, %v", listed, err)
+	}
+	for _, name := range listed {
+		p, _ := ItemPath(dir, name)
+		var got sampleDoc
+		if ok, _ := Read(p, &got); !ok || got.Name != name {
+			t.Errorf("listed name %q does not lead to its item", name)
+		}
+	}
+}
+
+func TestLegacyItemFilesStayReadable(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for stem, name := range map[string]string{"_1": "ベース1", "a_b": "a/b", "plain": "plain", "renamed": "other"} {
+		if err := Write(filepath.Join(dir, stem+".json"), sampleDoc{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, stem := range map[string]string{"ベース1": "_1", "a/b": "a_b", "a_b": "a_b", "plain": "plain"} {
+		if p, err := ItemPath(dir, name); err != nil || p != filepath.Join(dir, stem+".json") {
+			t.Errorf("ItemPath(%q) = %q, %v; want %s.json", name, p, err, stem)
+		}
+	}
+	// Another name that used to share the file gets one of its own.
+	if p, _ := ItemPath(dir, "ドラム1"); p != filepath.Join(dir, "ドラム1.json") {
+		t.Errorf("ItemPath(ドラム1) = %q", p)
+	}
+	listed, err := ListItemNames(dir)
+	if want := []string{"a/b", "plain", "renamed", "ベース1"}; err != nil || !reflect.DeepEqual(listed, want) {
+		t.Errorf("ListItemNames() = %v, %v; want %v", listed, err, want)
 	}
 }
 

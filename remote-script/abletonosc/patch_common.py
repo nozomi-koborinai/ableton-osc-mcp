@@ -1,5 +1,6 @@
 """Shared pure-Python helpers for ableton-osc-mcp Remote Script patches."""
 
+import math
 import re
 
 
@@ -73,6 +74,94 @@ def raw_for_db_reply(parameter, target_db):
         float(target_db),
     )
     return (float(raw), str(parameter.str_for_value(raw)), "ok" if reached else "out_of_range")
+
+
+# A number or infinity, and the unit right after it: "-3.5 dB", "1.2kHz", "inf : 1".
+_QUANTITY = re.compile(r"([+-]?)(\d+(?:\.\d+)?|\.\d+|inf(?:inity)?(?![a-z]))\s*([a-z%]*)", re.IGNORECASE)
+
+# unit -> (family, factor to the family's base unit)
+_UNITS = {
+    "hz": ("frequency", 1.0),
+    "khz": ("frequency", 1000.0),
+    "ms": ("time", 1.0),
+    "msec": ("time", 1.0),
+    "s": ("time", 1000.0),
+    "sec": ("time", 1000.0),
+    "secs": ("time", 1000.0),
+    "second": ("time", 1000.0),
+    "seconds": ("time", 1000.0),
+}
+
+
+def parse_quantity(text):
+    """Read a display string as (value, family, factor, half_step).
+
+    value and half_step are in the base unit of the family (Hz or ms); half_step
+    is how far rounding to the shown digits can have moved it. family is "" and
+    factor 1 for any other unit. Returns None when there is no number.
+    """
+    match = _QUANTITY.search(str(text))
+    if match is None:
+        return None
+    sign, digits, unit = match.group(1), match.group(2).lower(), match.group(3).lower()
+    family, factor = _UNITS.get(unit, ("", 1.0))
+    if digits.startswith("inf"):
+        return (-math.inf if sign == "-" else math.inf), family, factor, 0.0
+    decimals = len(digits.partition(".")[2])
+    value = float(sign + digits)
+    return value * factor, family, factor, 0.5 * 10.0 ** -decimals * factor
+
+
+def find_value_for_display(display_of, lo, hi, target, max_steps=48):
+    """Binary-search the raw value whose display reads target.
+
+    Returns ("set", raw), ("out_of_range", None), or None when target or the
+    parameter's ends cannot be compared as numbers.
+    """
+    wanted, low, high = parse_quantity(target), parse_quantity(display_of(lo)), parse_quantity(display_of(hi))
+    if wanted is None or low is None or high is None or low[0] == high[0]:
+        return None
+    family = low[1] or high[1]
+    if wanted[1] and family and wanted[1] != family:
+        return None
+
+    goal = wanted[0]
+    if not family:
+        goal /= wanted[2]  # the parameter shows no unit to convert to
+    elif not wanted[1] and low[2] == high[2]:
+        goal *= low[2]  # a bare number means the one unit the parameter shows
+
+    def shown(raw):
+        q = parse_quantity(display_of(raw))
+        return None if q is None else q[0]
+
+    bottom, top = (low, high) if low[0] < high[0] else (high, low)
+    if goal < bottom[0] - bottom[3] - 1e-9 or goal > top[0] + top[3] + 1e-9:
+        return "out_of_range", None
+    increasing = high[0] > low[0]
+    if (goal <= low[0]) if increasing else (goal >= low[0]):
+        return "set", lo
+    if (goal >= high[0]) if increasing else (goal <= high[0]):
+        return "set", hi
+
+    best, best_diff = lo, abs(low[0] - goal)
+    if abs(high[0] - goal) < best_diff:
+        best, best_diff = hi, abs(high[0] - goal)
+    for _ in range(max_steps):
+        mid = (lo + hi) / 2.0
+        value = shown(mid)
+        if value is None:
+            break
+        diff = abs(value - goal)
+        if diff < best_diff:
+            best, best_diff = mid, diff
+        if diff < 1e-6:
+            break
+        if (value < goal) == increasing:
+            lo = mid
+        else:
+            hi = mid
+    return "set", best
 
 
 def clips_touching(clips, from_beat, to_beat):

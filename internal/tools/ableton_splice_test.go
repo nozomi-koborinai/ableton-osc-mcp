@@ -42,7 +42,7 @@ func (s *spliceStub) Send(_ context.Context, address string, _ ...any) error {
 func TestGetSpliceLibraryMissing(t *testing.T) {
 	t.Parallel()
 
-	got, err := searchSpliceSamples(filepath.Join(t.TempDir(), "nope"), SpliceSearchInput{InfoOnly: true})
+	got, err := searchSpliceSamples(context.Background(), filepath.Join(t.TempDir(), "nope"), SpliceSearchInput{InfoOnly: true})
 	if err != nil || got.Exists || got.Source != "env" {
 		t.Errorf("got = %#v, err = %v", got, err)
 	}
@@ -57,9 +57,9 @@ func TestSearchSpliceSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	max := 5
-	got, err := searchSpliceSamples(root, SpliceSearchInput{Query: "kick", MaxResults: &max})
+	got, err := searchSpliceSamples(context.Background(), root, SpliceSearchInput{Query: "kick", MaxResults: &max})
 	if err != nil {
-		t.Fatalf("searchSpliceSamples() error = %v", err)
+		t.Fatalf("searchSpliceSamples(context.Background(), ) error = %v", err)
 	}
 	if len(got.Samples) != 1 || got.Samples[0].Name != "kick.wav" {
 		t.Errorf("got = %#v", got)

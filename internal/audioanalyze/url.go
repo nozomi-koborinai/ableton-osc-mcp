@@ -49,7 +49,9 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 	fetchCtx, cancel := context.WithTimeout(ctx, urlAnalyzeTimeout)
 	defer cancel()
 
-	dl := exec.CommandContext(fetchCtx, ytdlp, ytDlpArgs(clean)...)
+	dlCtx, stopDl := context.WithCancel(fetchCtx)
+	defer stopDl()
+	dl := exec.CommandContext(dlCtx, ytdlp, ytDlpArgs(clean)...)
 	ff := exec.CommandContext(fetchCtx, ffmpeg, ffmpegArgs()...)
 
 	dlOut, err := dl.StdoutPipe()
@@ -70,18 +72,46 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 		return Result{}, fmt.Errorf("start ffmpeg: %w", err)
 	}
 	if err := dl.Start(); err != nil {
+		cancel()
+		_ = ff.Wait()
 		return Result{}, fmt.Errorf("start yt-dlp: %w", err)
 	}
 
 	stream, readErr := readStream(ffOut, opts, maxAnalyzeSec(urlSampleRate))
-	timedOut := fetchCtx.Err() == context.DeadlineExceeded
 
-	// Stop both processes once we have enough audio (e.g. hit the end of the
-	// window or the length limit), then reap them. yt-dlp finishing first also
-	// closes the pipe so ffmpeg exits on its own in the common case.
-	cancel()
-	dlWaitErr := dl.Wait()
-	ffWaitErr := ff.Wait()
+	var fetchErr error
+	if readErr == nil && !stream.complete {
+		// The stream ended by itself, so how both processes ended says whether
+		// the audio is whole.
+		ffWaitErr := ff.Wait()
+		if ffWaitErr == nil {
+			// ffmpeg may leave trailing bytes unread. Taking them lets yt-dlp
+			// finish instead of failing on a broken pipe. A child of yt-dlp can
+			// hold the pipe open past the deadline, so close it then.
+			stop := context.AfterFunc(fetchCtx, func() { _ = dlOut.Close() })
+			_, _ = io.Copy(io.Discard, dlOut)
+			stop()
+		} else {
+			stopDl()
+		}
+		dlWaitErr := dl.Wait()
+		switch {
+		case ffWaitErr != nil:
+			fetchErr = fmt.Errorf("ffmpeg: %s", firstNonEmpty(strings.TrimSpace(ffErr.String()), ffWaitErr.Error()))
+		case dlWaitErr != nil:
+			msg := strings.TrimSpace(dlErr.String())
+			if i := strings.LastIndex(msg, "ERROR:"); i >= 0 {
+				msg = msg[i:] // skip the warnings before it
+			}
+			fetchErr = fmt.Errorf("yt-dlp: %s", firstNonEmpty(msg, dlWaitErr.Error()))
+		}
+	} else {
+		// Enough audio (the end of the window or the length limit): stop both.
+		cancel()
+		_ = dl.Wait()
+		_ = ff.Wait()
+	}
+	timedOut := fetchCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 
 	if stream.total == 0 {
 		if timedOut {
@@ -92,8 +122,18 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 	if readErr != nil {
 		return Result{}, fmt.Errorf("read decoded audio: %w", readErr)
 	}
-	_ = dlWaitErr
-	_ = ffWaitErr
+	if !stream.complete {
+		got := seconds(round2(float64(stream.total) / urlSampleRate))
+		if timedOut {
+			return Result{}, fmt.Errorf("timed out fetching audio from URL after %s s of it; pass end_sec to analyze a shorter part", got)
+		}
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		if fetchErr != nil {
+			return Result{}, fmt.Errorf("audio from URL broke off after %s s: %w", got, fetchErr)
+		}
+	}
 
 	out, err := stream.analyze(ctx, opts)
 	if err != nil {
@@ -131,6 +171,7 @@ type urlStream struct {
 	start     int // frame of the stream pcm begins at
 	total     int // frames read or skipped
 	truncated bool
+	complete  bool // reading stopped because all that was wanted had arrived
 }
 
 // maxStreamStartSec keeps an absurd start_sec from overflowing.
@@ -160,6 +201,9 @@ func readStream(r io.Reader, opts Options, limitSec int) (urlStream, error) {
 	}
 	frames := s.pcm.size / urlFrameBytes
 	s.total += frames
+	if !cut && frames == want {
+		s.complete = true
+	}
 	if cut && frames == want {
 		// One more byte tells a stream that ends here from one that goes on.
 		var b [1]byte
@@ -168,6 +212,7 @@ func readStream(r io.Reader, opts Options, limitSec int) (urlStream, error) {
 			return s, err
 		}
 		s.truncated = n > 0
+		s.complete = s.truncated
 	}
 	return s, nil
 }

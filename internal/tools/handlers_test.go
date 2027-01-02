@@ -287,7 +287,7 @@ func TestSnapshotTrackSceneAndClipActionHandlers(t *testing.T) {
 	if res := callMCPTool(t, srv, "ableton_clip_action", map[string]any{"action": "stop", "track_index": 0, "clip_index": 1}); res.IsError {
 		t.Errorf("ableton_clip_action stop = %+v", res)
 	}
-	if res := callMCPTool(t, srv, "ableton_clip_action", map[string]any{"action": "duplicate", "track_index": 0, "clip_index": 0, "target_clip_index": 1, "target_track_index": 1}); res.IsError {
+	if res := callMCPTool(t, srv, "ableton_clip_action", map[string]any{"action": "duplicate", "track_index": 0, "clip_index": 0, "target_clip_index": 1, "target_track_index": 1, "confirm": true}); res.IsError {
 		t.Errorf("ableton_clip_action duplicate = %+v", res)
 	}
 	if res := callMCPTool(t, srv, "ableton_clip_action", map[string]any{"action": "delete", "track_index": 0, "clip_index": 0}); !res.IsError || !strings.Contains(res.Text, "Main Beat") {
