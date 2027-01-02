@@ -37,7 +37,8 @@ func TestLiveBounceSongWithTail(t *testing.T) {
 		t.Fatalf("bounceSessionPass() error = %v", err)
 	}
 	t.Logf("bounce: %+v", got)
-	barSec := 4 * 60 / got.TempoBPM
+	_, beatsPerBar := liveSignature(t, client)
+	barSec := beatsPerBar * 60 / got.TempoBPM
 	if len(got.FilePaths) != 1 || math.Abs(got.DurationSec-4*barSec) > 1e-6 || math.Abs(got.TailSec-barSec) > 0.01 {
 		t.Fatalf("files = %v, duration = %v, tail = %v; want one file of four bars with a one-bar tail", got.FilePaths, got.DurationSec, got.TailSec)
 	}
@@ -95,7 +96,9 @@ func TestLiveArrangementWriteReadAndRewrite(t *testing.T) {
 	client := liveMeasureClient(t)
 	probe := liveProbeTrack(t, client)
 	const startBar = 201
-	from, to := float64((startBar-1)*4), float64((startBar-1)*4+64)
+	_, beatsPerBar := liveSignature(t, client)
+	from := (startBar - 1) * beatsPerBar
+	to := from + 16*beatsPerBar
 	t.Cleanup(func() {
 		names, _ := client.TrackNames(ctx)
 		for track := range names {

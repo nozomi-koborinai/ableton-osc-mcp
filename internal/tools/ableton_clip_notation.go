@@ -8,6 +8,7 @@ import (
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/live"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/mcpserver"
 	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/notation"
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timesignature"
 )
 
 type ClipReadInput struct {
@@ -136,7 +137,7 @@ func writeClipNotation(ctx context.Context, client *live.Client, input ClipWrite
 		return ClipWriteOutput{}, actionable("notation_parse_error", err.Error(),
 			"Fix the notation and send it again. Nothing was changed in Live.")
 	}
-	beatsPerBar, err := notation.BeatsPerBar(wanted.SigNum, wanted.SigDen)
+	beatsPerBar, err := timesignature.BeatsPerBar(wanted.SigNum, wanted.SigDen)
 	if err != nil {
 		return ClipWriteOutput{}, actionable("notation_parse_error", err.Error(),
 			"Fix the sig in the header and send it again. Nothing was changed in Live.")
@@ -274,7 +275,7 @@ func loadClipForNotation(ctx context.Context, client *live.Client, trackIndex, c
 	if err != nil {
 		return notation.Clip{}, err
 	}
-	beatsPerBar, err := notation.BeatsPerBar(sigNum, sigDen)
+	beatsPerBar, err := timesignature.BeatsPerBar(sigNum, sigDen)
 	if err != nil {
 		return notation.Clip{}, err
 	}

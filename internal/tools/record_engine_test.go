@@ -30,9 +30,15 @@ import (
 //   - Session Record records on *every* armed track. Live arms a MIDI track by
 //     itself when it gets selected, so a listener's set usually has one: it
 //     would get a stray empty clip, and whatever it was playing would stop.
+//
+// Group tracks follow Live 11's own Remote Scripts and AbletonOSC issue #115:
+// they cannot be armed, asking for their arm state fails the whole track_data
+// query, they have no input routing, and stopping one stops every track in it.
 type fakeRecorder struct {
 	tempo         float64
 	signature     int
+	denominator   int
+	groups        map[int][]int // group track -> the tracks inside it
 	songTime      float64
 	isPlaying     bool
 	quantization  int
@@ -62,7 +68,7 @@ type fakeRecorder struct {
 
 func newFakeRecorder() *fakeRecorder {
 	return &fakeRecorder{
-		tempo: 120, signature: 4, songTime: 1.5, isPlaying: true, quantization: 7,
+		tempo: 120, signature: 4, denominator: 4, songTime: 1.5, isPlaying: true, quantization: 7,
 		trackNames: []string{"Drums", "Bass", "Measure"},
 		hasClip:    map[int][]bool{0: {true, true, false}, 1: {true, false, false}, 2: {false, false, false}},
 		stopButton: map[int][]bool{0: {true, true, true}, 1: {true, true, true}, 2: {true, true, true}},
@@ -98,14 +104,25 @@ const barLineTolerance = 1e-6
 // commandLatencyBeats is how long a command takes to take effect in the fake.
 const commandLatencyBeats = 0.3
 
+// barBeats is the length of one bar in quarter notes, worked out here on its
+// own so that the fake does not share a mistake with the code under test.
+func (f *fakeRecorder) barBeats() float64 {
+	return float64(f.signature*4) / float64(f.denominator)
+}
+
+func (f *fakeRecorder) isGroup(track int) bool {
+	_, ok := f.groups[track]
+	return ok
+}
+
 func (f *fakeRecorder) nextBar() float64 {
-	bar := float64(f.signature)
+	bar := f.barBeats()
 	return (math.Floor(f.songTime/bar) + 1) * bar
 }
 
 // barForCommand is the bar line a command sent now will land on.
 func (f *fakeRecorder) barForCommand() float64 {
-	bar := float64(f.signature)
+	bar := f.barBeats()
 	return (math.Floor((f.songTime+commandLatencyBeats)/bar) + 1) * bar
 }
 
@@ -182,6 +199,8 @@ func (f *fakeRecorder) Query(_ context.Context, address string, args ...any) ([]
 		return []any{float32(f.tempo)}, nil
 	case "/live/song/get/signature_numerator":
 		return []any{int32(f.signature)}, nil
+	case "/live/song/get/signature_denominator":
+		return []any{int32(f.denominator)}, nil
 	case "/live/song/get/is_playing":
 		return []any{boolish(f.isPlaying)}, nil
 	case "/live/song/get/clip_trigger_quantization":
@@ -207,6 +226,9 @@ func (f *fakeRecorder) Query(_ context.Context, address string, args ...any) ([]
 		return []any{int32(f.selectedScene)}, nil
 	case "/live/track/get/arm":
 		track, _ := asTestInt(args[0])
+		if f.isGroup(track) {
+			return []any{int32(track), nil}, nil // AbletonOSC answers nil on a RuntimeError
+		}
 		return []any{int32(track), f.armedTrack == track || f.userArmed[track]}, nil
 	case "/live/song/get/track_names":
 		names := make([]any, len(f.trackNames))
@@ -216,6 +238,9 @@ func (f *fakeRecorder) Query(_ context.Context, address string, args ...any) ([]
 		return names, nil
 	case "/live/track/get/available_input_routing_types":
 		track, _ := asTestInt(args[0])
+		if f.isGroup(track) {
+			return []any{int32(track)}, nil
+		}
 		return []any{int32(track), "Ext. In", "Resampling", "No Input"}, nil
 	case "/live/song/get/track_data":
 		from, _ := asTestInt(args[0])
@@ -225,19 +250,28 @@ func (f *fakeRecorder) Query(_ context.Context, address string, args ...any) ([]
 		}
 		var out []any
 		for t := from; t < to; t++ {
-			switch args[2] {
-			case "clip_slot.has_clip":
-				for _, has := range f.hasClip[t] {
-					out = append(out, has)
+			for _, prop := range args[2:] {
+				switch prop {
+				case "clip_slot.has_clip":
+					for _, has := range f.hasClip[t] {
+						out = append(out, has)
+					}
+				case "clip_slot.has_stop_button":
+					for _, has := range f.stopButton[t] {
+						out = append(out, has)
+					}
+				case "track.solo":
+					out = append(out, f.solo[t])
+				case "track.can_be_armed", "track.has_audio_input":
+					out = append(out, !f.isGroup(t))
+				case "track.is_foldable":
+					out = append(out, f.isGroup(t))
+				case "track.arm":
+					if f.isGroup(t) {
+						return nil, errors.New("Master and Return Tracks have no 'Arm' state!")
+					}
+					out = append(out, f.armedTrack == t || f.userArmed[t])
 				}
-			case "clip_slot.has_stop_button":
-				for _, has := range f.stopButton[t] {
-					out = append(out, has)
-				}
-			case "track.solo":
-				out = append(out, f.solo[t])
-			case "track.arm":
-				out = append(out, f.armedTrack == t || f.userArmed[t])
 			}
 		}
 		return out, nil
@@ -273,7 +307,26 @@ func (f *fakeRecorder) Send(_ context.Context, address string, args ...any) erro
 		f.isPlaying = true // launching anything starts a stopped transport
 		bar := f.barForCommand()
 		f.sceneAt[bar] = append(f.sceneAt[bar], intArg(0))
+	case "/live/song/create_audio_track":
+		track, rows := len(f.trackNames), len(f.hasClip[0])
+		f.trackNames = append(f.trackNames, "Audio")
+		f.hasClip[track], f.stopButton[track] = make([]bool, rows), make([]bool, rows)
+		for i := range f.stopButton[track] {
+			f.stopButton[track][i] = true
+		}
+		f.solo = append(f.solo, false)
+	case "/live/track/set/name":
+		f.trackNames[intArg(0)] = args[1].(string)
+	case "/live/track/stop_all_clips":
+		for _, inside := range f.groups[intArg(0)] {
+			if inside == f.armedTrack && f.recStatus == 1 {
+				f.recOffAt = f.barForCommand()
+			}
+		}
 	case "/live/track/set/arm":
+		if f.isGroup(intArg(0)) {
+			return nil
+		}
 		if track := intArg(0); track != len(f.trackNames)-1 {
 			f.userArmed[track] = intArg(1) == 1
 			return nil
@@ -283,7 +336,7 @@ func (f *fakeRecorder) Send(_ context.Context, address string, args ...any) erro
 		} else {
 			if f.recStatus == 1 {
 				f.truncated = true // Live keeps only what was recorded so far
-				f.takeBeats = append(f.takeBeats, math.Floor((f.songTime-f.recStartBeat)/float64(f.signature))*float64(f.signature))
+				f.takeBeats = append(f.takeBeats, math.Floor((f.songTime-f.recStartBeat)/f.barBeats())*f.barBeats())
 				f.recStatus, f.recOffAt = 0, 0
 			}
 			f.armedTrack = -1

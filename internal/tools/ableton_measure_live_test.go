@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -29,7 +30,8 @@ import (
 // Skipped unless ABLETON_LIVE_TEST is set. Run them in a disposable Live set
 // (File > New Live Set): they add a "Probe" MIDI track with Operator, and the
 // "Measure" and "Bounce" tracks, record a few bars of audio, and delete their
-// tracks again at the end.
+// tracks again at the end. They follow the set's time signature, so a set in
+// 6/8 or 7/8, or one holding a group track, checks those cases too.
 //
 //	ABLETON_LIVE_TEST=1 go test ./internal/tools/ -run 'TestLiveMixer|TestLiveRecord|TestLiveMeasure' -v -count=1
 //
@@ -49,6 +51,22 @@ func liveMeasureClient(t *testing.T) *live.Client {
 		t.Fatalf("AbletonOSC does not answer: %v", err)
 	}
 	return client
+}
+
+// liveSignature returns the set's time signature as notation writes it, and
+// the length of one bar in beats.
+func liveSignature(t *testing.T, client *live.Client) (string, float64) {
+	t.Helper()
+	ctx := context.Background()
+	num, den, err := client.TimeSignature(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beats, err := timing.BeatsPerBar(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%d/%d", num, den), beats
 }
 
 // liveProbeTrack adds a MIDI track with Operator and a one-bar clip whose only
@@ -80,9 +98,10 @@ func liveProbeTrack(t *testing.T, client *live.Client) int {
 	}
 	time.Sleep(time.Second)
 
+	sig, _ := liveSignature(t, client)
 	written, err := writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: track, ClipIndex: 0,
-		Notation: "clip \"Blip\" bars=1 sig=4/4\n\n  1:1 C3 1/16 v127\n",
+		Notation: "clip \"Blip\" bars=1 sig=" + sig + "\n\n  1:1 C3 1/16 v127\n",
 	})
 	if err != nil || !written.Verified {
 		t.Fatalf("write probe clip: %v (%+v)", err, written)
@@ -282,7 +301,7 @@ func TestLiveRecordWindowLinesUpWithTheBar(t *testing.T) {
 	if len(res.Onsets) == 0 || res.Onsets[0].Sec > 0.05 {
 		t.Errorf("first onset = %+v, want the downbeat blip within 50 ms of the window start", res.Onsets)
 	}
-	barSec := float64(take.BeatsPerBar) * secPerBeat
+	barSec := take.BeatsPerBar * secPerBeat
 	if len(res.Onsets) >= 2 && math.Abs((res.Onsets[1].Sec-res.Onsets[0].Sec)-barSec) > 0.03 {
 		t.Errorf("blips are %.3f s apart, want one bar (%.3f s)", res.Onsets[1].Sec-res.Onsets[0].Sec, barSec)
 	}
@@ -310,7 +329,8 @@ func TestLiveMeasureMix(t *testing.T) {
 	t.Logf("mix: LUFS %.2f, TP %.2f, crest %.2f, analyzed %.2f s, took %.1f s", first.Mix.LUFSIntegrated, first.Mix.TruePeakDBTP, first.Mix.CrestDB, first.Mix.AnalyzedSec, first.DurationSec)
 	t.Logf("files: %v", first.RecordedFiles)
 	tempo, _ := timing.Tempo(ctx, client)
-	if want := 2 * 4 * 60 / tempo; math.Abs(first.Mix.AnalyzedSec-want) > 0.06 {
+	_, beatsPerBar := liveSignature(t, client)
+	if want := 2 * beatsPerBar * 60 / tempo; math.Abs(first.Mix.AnalyzedSec-want) > 0.06 {
 		t.Errorf("analyzed %.3f s, want two bars = %.3f s", first.Mix.AnalyzedSec, want)
 	}
 
@@ -320,8 +340,9 @@ func TestLiveMeasureMix(t *testing.T) {
 	logLiveState := func(label string) {
 		playing, _ := client.IsPlaying(ctx)
 		slot, _ := client.PlayingSlotIndex(ctx, track)
-		states, _ := client.TrackData(ctx, 0, -1, "track.name", "track.mute", "track.solo", "track.arm")
-		t.Logf("%s: is_playing=%v probe playing slot=%v tracks(name,mute,solo,arm)=%v", label, playing, slot, states)
+		states, _ := client.TrackData(ctx, 0, -1, "track.name", "track.mute", "track.solo")
+		armed, _ := client.AllTrackArmStates(ctx)
+		t.Logf("%s: is_playing=%v probe playing slot=%v tracks(name,mute,solo)=%v armed=%v", label, playing, slot, states, armed)
 	}
 	logLiveState("between the passes")
 	// Second pass without a scene: measure what is already playing, against the first.

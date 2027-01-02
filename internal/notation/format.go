@@ -4,13 +4,15 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/nozomi-koborinai/ableton-osc-mcp/internal/timesignature"
 )
 
 // Format renders a clip as canonical notation text. Notes come out in a fixed
 // order and every field has one spelling, so the same clip always produces the
 // same bytes. The rev hash depends on that.
 func Format(c Clip) (string, error) {
-	beatsPerBar, err := BeatsPerBar(c.SigNum, c.SigDen)
+	beatsPerBar, err := timesignature.BeatsPerBar(c.SigNum, c.SigDen)
 	if err != nil {
 		return "", err
 	}

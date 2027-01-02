@@ -262,6 +262,8 @@ func TestTrackAndSceneDomainMethods(t *testing.T) {
 				switch prop {
 				case "track.solo":
 					return []any{int32(0), int32(1)}, nil
+				case "track.can_be_armed":
+					return []any{int32(1), int32(1)}, nil
 				case "track.arm":
 					return []any{int32(1), int32(0)}, nil
 				case "clip_slot.has_clip":

@@ -80,6 +80,8 @@ A song is a list of sections: a scene, for so many bars, under a name. The same 
 
 > **Caveats:** The bounce records from the scenes, not from the Arrangement — edits made on the timeline by hand are not in it. A section has to be a whole number of times as long as each clip of its scene (a 4-bar clip fits 8 bars, not 6); the refusal names the clip.
 
+A bar follows the Live set's time signature in auditions, bounces, measurements, and the Arrangement. Live counts time in quarter notes, so one bar is 4 beats in 4/4, 3 in 6/8, and 3.5 in 7/8; `ableton_get_arrangement` reports this as `beats_per_bar`. One signature applies to the whole call: time signature changes inside the Arrangement or on individual scenes are not followed.
+
 ---
 
 ## Audio analysis & mix measurement

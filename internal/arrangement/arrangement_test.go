@@ -61,7 +61,7 @@ func (cancelArrTransport) Query(_ context.Context, addr string, _ ...any) ([]any
 		return []any{"Intro"}, nil
 	case "/live/song/get/tempo":
 		return []any{float32(120)}, nil
-	case "/live/song/get/signature_numerator":
+	case "/live/song/get/signature_numerator", "/live/song/get/signature_denominator":
 		return []any{int32(4)}, nil
 	case "/live/song/get/track_names":
 		return []any{"Drums"}, nil

@@ -280,7 +280,7 @@ type run struct {
 	client      *live.Client
 	sleep       timing.Sleeper
 	tempo       float64
-	beatsPerBar int
+	beatsPerBar float64
 	baseline    State
 	current     State
 	pending     *State
@@ -294,6 +294,11 @@ func (r *run) switchTo(next State, line float64) error {
 	}{
 		{line - timing.BarLeadBeats(r.tempo, r.beatsPerBar), true},
 		{line - auditionSettleSec*r.tempo/60, false},
+	}
+	// In a very short bar the launch lead is briefer than the settle time.
+	// Faders and devices still go out on time, ahead of the launches.
+	if steps[1].at < steps[0].at {
+		steps[0], steps[1] = steps[1], steps[0]
 	}
 	for _, step := range steps {
 		if err := timing.WaitUntilSongTime(r.ctx, r.client, r.sleep, step.at, r.tempo); err != nil {
@@ -341,7 +346,7 @@ func (r *run) putBack() {
 		if now, err := timing.CurrentSongTime(cleanupCtx, r.client); err == nil {
 			landed = timing.CeilBarBeat(now, r.beatsPerBar)
 			if landed-now < timing.BarLeadBeats(r.tempo, r.beatsPerBar) {
-				landed += float64(r.beatsPerBar)
+				landed += r.beatsPerBar
 			}
 		}
 	}
@@ -488,10 +493,10 @@ func (r *run) play(out Result, req Request, order Order, variants []VariantState
 		out.Played = append(out.Played, Played{
 			Label:       v.Label,
 			Description: v.Description,
-			StartBar:    int(math.Round(line/float64(r.beatsPerBar))) + 1,
+			StartBar:    int(math.Round(line/r.beatsPerBar)) + 1,
 			StartSec:    (line - first) * 60 / r.tempo,
 		})
-		line += float64(order.Bars * r.beatsPerBar)
+		line += float64(order.Bars) * r.beatsPerBar
 	}
 	if err := r.switchTo(r.baseline, line); err != nil {
 		return fail(sounding, "the original state", err)

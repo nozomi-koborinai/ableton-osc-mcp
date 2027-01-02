@@ -86,7 +86,7 @@ type Track struct {
 // ReadResult is a human-readable snapshot of the Arrangement in bars.
 type ReadResult struct {
 	TempoBPM    float64
-	BeatsPerBar int
+	BeatsPerBar float64
 	EndBar      float64
 	Sections    []Span
 	Locators    []Locator
@@ -158,7 +158,7 @@ func Write(ctx context.Context, c *live.Client, sleep timing.Sleeper, req WriteR
 		return WriteResult{}, fmt.Errorf("read clip lengths: %w", err)
 	}
 
-	bar := float64(beatsPerBar)
+	bar := beatsPerBar
 	from := float64(startBar-1) * bar
 	out := WriteResult{StartBar: startBar, TempoBPM: tempo, SectionsTrackIndex: -1}
 	var placements []placement
@@ -419,7 +419,7 @@ func Read(ctx context.Context, c *live.Client, req ReadRequest) (ReadResult, err
 	if err != nil {
 		return ReadResult{}, fmt.Errorf("get track names: %w", err)
 	}
-	bar := float64(beatsPerBar)
+	bar := beatsPerBar
 	from, to := float64(max(req.FromBar, 1)-1)*bar, 1e9
 	if req.ToBar > 0 {
 		to = float64(req.ToBar) * bar

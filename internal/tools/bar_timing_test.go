@@ -16,7 +16,7 @@ func TestBarLeadBeatsIsHalfASecondButAtLeastABeat(t *testing.T) {
 
 	for _, tc := range []struct {
 		tempo       float64
-		beatsPerBar int
+		beatsPerBar float64
 		want        float64
 	}{
 		{60, 4, 1},    // half a second is half a beat: a whole beat is the floor
@@ -25,7 +25,7 @@ func TestBarLeadBeatsIsHalfASecondButAtLeastABeat(t *testing.T) {
 		{480, 4, 3.5}, // never the whole bar
 	} {
 		if got := timing.BarLeadBeats(tc.tempo, tc.beatsPerBar); math.Abs(got-tc.want) > 1e-9 {
-			t.Errorf("BarLeadBeats(%v, %d) = %v, want %v", tc.tempo, tc.beatsPerBar, got, tc.want)
+			t.Errorf("BarLeadBeats(%v, %v) = %v, want %v", tc.tempo, tc.beatsPerBar, got, tc.want)
 		}
 	}
 }
@@ -36,13 +36,13 @@ func TestNextSafeBarLineLetsACloseLineGoBy(t *testing.T) {
 	f := newFakeRecorder()
 	c := live.New(f)
 	f.songTime = 1.5 // two and a half beats before bar line 4: plenty of time
-	_, line, err := timing.NextSafeBarLine(context.Background(), c, f.sleeper(), f.tempo, f.signature)
+	_, line, err := timing.NextSafeBarLine(context.Background(), c, f.sleeper(), f.tempo, f.barBeats())
 	if err != nil || line != 4 {
 		t.Errorf("from beat 1.5: line = %v, %v; want 4", line, err)
 	}
 
 	f.songTime = 3.9 // a command sent now would land after bar line 4
-	now, line, err := timing.NextSafeBarLine(context.Background(), c, f.sleeper(), f.tempo, f.signature)
+	now, line, err := timing.NextSafeBarLine(context.Background(), c, f.sleeper(), f.tempo, f.barBeats())
 	if err != nil || line != 8 || now < 4 {
 		t.Errorf("from beat 3.9: now = %v line = %v, %v; want to be past 4 and aiming for 8", now, line, err)
 	}

@@ -47,7 +47,7 @@ type Take struct {
 	Slots         []int
 	FilePaths     []string
 	TempoBPM      float64
-	BeatsPerBar   int
+	BeatsPerBar   float64
 	RecordOnBeat  float64
 	WindowStart   float64
 	WindowBeats   float64
@@ -87,6 +87,7 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 		return Take{}, errors.New("at least one span is required")
 	}
 	launched := map[int]bool{}
+	stopsClips := false
 	for i, span := range plan.Spans {
 		if span.Bars < 1 || span.Bars > MaxBars {
 			return Take{}, fmt.Errorf("bars must be between 1 and %d", MaxBars)
@@ -94,6 +95,7 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 		if span.StopClips && (i == 0 || span.SceneIndex != nil) {
 			return Take{}, errors.New("a span that stops the clips follows something that plays, and fires no scene itself")
 		}
+		stopsClips = stopsClips || span.StopClips
 		if span.SceneIndex != nil {
 			if *span.SceneIndex < 0 {
 				return Take{}, fmt.Errorf("invalid scene_index: %d", *span.SceneIndex)
@@ -181,6 +183,12 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 		return Take{}, fmt.Errorf("read stop buttons: %w", err)
 	}
 	var stopButtonsChanged []int
+	var tracksToStop []int
+	if stopsClips {
+		if tracksToStop, err = clipTracksExcept(ctx, c, trackIndex); err != nil {
+			return Take{}, err
+		}
+	}
 
 	armed, recording := false, false
 	defer func() {
@@ -284,21 +292,14 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 				return Take{}, fmt.Errorf("fire scene %d: %w", *span.SceneIndex, err)
 			}
 		case span.StopClips:
-			numTracks, err := c.NumTracks(ctx)
-			if err != nil {
-				return Take{}, err
-			}
-			for track := 0; track < numTracks; track++ {
-				if track == trackIndex {
-					continue
-				}
+			for _, track := range tracksToStop {
 				if err := c.StopTrackClips(ctx, track); err != nil {
 					return Take{}, fmt.Errorf("stop track %d: %w", track, err)
 				}
 			}
 		}
 		if i == 0 {
-			if err := timing.WaitUntilSongTime(ctx, c, deps.Sleep, windowStart+recordCheckBeats, tempo); err != nil {
+			if err := timing.WaitUntilSongTime(ctx, c, deps.Sleep, windowStart+recordCheckDelay(plan.Spans, beatsPerBar, leadBeats), tempo); err != nil {
 				return Take{}, err
 			}
 			if status, err := c.SessionRecordStatus(ctx); err != nil {
@@ -306,10 +307,10 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 			} else if status != 1 {
 				now, _ := timing.CurrentSongTime(ctx, c)
 				return Take{}, recordingMissing(plan.TrackName,
-					fmt.Sprintf("session record status is %d at beat %.2f; record went on at beat %.2f and should have started on beat %.0f", status, now, recordOn, windowStart))
+					fmt.Sprintf("session record status is %d at beat %.2f; record went on at beat %.2f and should have started on beat %v", status, now, recordOn, windowStart))
 			}
 		}
-		boundary += float64(span.Bars * beatsPerBar)
+		boundary += float64(span.Bars) * beatsPerBar
 	}
 
 	if err := timing.WaitUntilSongTime(ctx, c, deps.Sleep, boundary-leadBeats, tempo); err != nil {
@@ -364,9 +365,9 @@ func RecordPass(ctx context.Context, c *live.Client, deps Deps, plan Plan) (take
 }
 
 // EnsureAudioTrack finds an audio track named name or appends one at the end
-// of the set.
+// of the set. A group or MIDI track of the same name is left alone.
 func EnsureAudioTrack(ctx context.Context, client *live.Client, name string, sleep timing.Sleeper) (int, error) {
-	idx, _, _, err := client.EnsureNamedTrack(ctx, live.TrackKindAudio, name, nil, timing.LiveSleep(sleep))
+	idx, err := client.EnsureNamedAudioTrack(ctx, name, timing.LiveSleep(sleep))
 	if err != nil {
 		return -1, err
 	}
@@ -406,14 +407,46 @@ func armedTracksExcept(ctx context.Context, c *live.Client, recordingTrack int) 
 	return armed, nil
 }
 
+// clipTracksExcept lists the tracks that hold clips of their own, apart from
+// recordingTrack. Group tracks are left out: stopping one stops every track
+// inside it, which would end the take when the recording track sits in that
+// group. The tracks inside a group are listed themselves.
+func clipTracksExcept(ctx context.Context, c *live.Client, recordingTrack int) ([]int, error) {
+	groups, err := c.AllTrackGroupFlags(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read group tracks: %w", err)
+	}
+	var tracks []int
+	for track, isGroup := range groups {
+		if !isGroup && track != recordingTrack {
+			tracks = append(tracks, track)
+		}
+	}
+	return tracks, nil
+}
+
+// recordCheckDelay is how far into the window the pass checks that recording
+// began. When the next command is due soon, the check moves up to halfway
+// there, leaving time to read the status before that command has to go out.
+func recordCheckDelay(spans []Span, beatsPerBar, leadBeats float64) float64 {
+	bars := spans[0].Bars
+	for _, span := range spans[1:] {
+		if span.SceneIndex != nil || span.StopClips {
+			break
+		}
+		bars += span.Bars
+	}
+	return min(recordCheckBeats, (float64(bars)*beatsPerBar-leadBeats)/2)
+}
+
 func recordingMissing(trackName, detail string) error {
 	return actionerr.New("recording_missing",
 		fmt.Sprintf("Live did not record anything on the %q track (%s)", trackName, detail),
 		"Check that the track is an audio track Live can arm and that its input shows Resampling, then try again.")
 }
 
-func waitForRecordStatus(ctx context.Context, c *live.Client, deps Deps, want int, tempo float64, beatsPerBar int) error {
-	polls := int((2*float64(beatsPerBar)*60/tempo+2)/timing.PollInterval.Seconds()) + 1
+func waitForRecordStatus(ctx context.Context, c *live.Client, deps Deps, want int, tempo, beatsPerBar float64) error {
+	polls := int((2*beatsPerBar*60/tempo+2)/timing.PollInterval.Seconds()) + 1
 	for i := 0; i < polls; i++ {
 		if err := ctx.Err(); err != nil {
 			return err

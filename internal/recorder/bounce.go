@@ -103,7 +103,7 @@ func Bounce(ctx context.Context, c *live.Client, deps Deps, req BounceRequest) (
 	if err != nil {
 		return BounceResult{}, err
 	}
-	secPerBar := float64(take.BeatsPerBar) * 60 / take.TempoBPM
+	secPerBar := take.BeatsPerBar * 60 / take.TempoBPM
 	bar := 0
 	for _, section := range sections {
 		out.Sections = append(out.Sections, BouncedSection{

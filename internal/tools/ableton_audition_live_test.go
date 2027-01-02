@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"sort"
@@ -329,9 +330,10 @@ func TestLiveAuditionFaderLandsJustBeforeTheBarLine(t *testing.T) {
 
 	// One note, longer than the whole test: every new note starts with an attack
 	// that would look like a level change of its own.
+	sig, beatsPerBar := liveSignature(t, client)
 	written, err := writeClipNotation(ctx, client, ClipWriteInput{
 		TrackIndex: probe, ClipIndex: 2,
-		Notation: "clip \"Tone\" bars=16 sig=4/4\n\n  1:1 C5 64 v100\n",
+		Notation: fmt.Sprintf("clip \"Tone\" bars=16 sig=%s\n\n  1:1 C5 %v v100\n", sig, 16*beatsPerBar),
 	})
 	if err != nil || !written.Verified {
 		t.Fatalf("write the tone clip: %v (%+v)", err, written)
@@ -393,7 +395,7 @@ func TestLiveAuditionFaderLandsJustBeforeTheBarLine(t *testing.T) {
 	t.Logf("window %.3f-%.3f s, tone at %.1f dBFS", start, end, reference)
 
 	// A step counts once the level has stayed across the halfway mark for 100 ms.
-	barSec := float64(take.BeatsPerBar) * 60 / take.TempoBPM
+	barSec := take.BeatsPerBar * 60 / take.TempoBPM
 	quiet := false
 	var steps []float64
 	for i := 0; i+10 <= len(levels); i++ {
@@ -491,20 +493,20 @@ func TestLiveAuditionStopsATrackOnTheBarLine(t *testing.T) {
 	if result.err != nil {
 		t.Fatalf("runAudition() error = %v", result.err)
 	}
-	beatsPerBar := 4.0
+	_, beatsPerBar := liveSignature(t, client)
 	start := float64(result.out.Played[0].StartBar-1) * beatsPerBar
 	stop := float64(result.out.Played[1].StartBar-1) * beatsPerBar
 	heard := false
 	for _, r := range readings {
 		if r.beat > start+0.5 && r.beat < stop-0.3 {
 			if r.slot != 1 {
-				t.Errorf("at beat %.2f the probe plays slot %d; B runs from beat %.0f to %.0f", r.beat, r.slot, start, stop)
+				t.Errorf("at beat %.2f the probe plays slot %d; B runs from beat %v to %v", r.beat, r.slot, start, stop)
 			}
 			heard = true
 		}
 	}
 	if !heard {
-		t.Errorf("no reading fell inside variant B (beats %.0f-%.0f): %v", start, stop, readings)
+		t.Errorf("no reading fell inside variant B (beats %v-%v): %v", start, stop, readings)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if slot := livePlayingSlot(t, client, probe); slot >= 0 {
