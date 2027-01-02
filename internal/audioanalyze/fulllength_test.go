@@ -229,3 +229,16 @@ func TestReadErrorsSurface(t *testing.T) {
 		t.Error("decodeAll hid a read error")
 	}
 }
+
+func TestNotesKeepFractionsOfASecond(t *testing.T) {
+	t.Parallel()
+	note := urlNote(Result{SourceTruncated: true, RangeStartSec: 10.25, RangeEndSec: 1210.25})
+	if !strings.Contains(note, "10.25 s to 1210.25 s") || !strings.Contains(note, "start_sec=1210.25 ") {
+		t.Errorf("note = %q", note)
+	}
+	for in, want := range map[float64]string{120.0001: "120.1", 120.3: "120.3", 130: "130"} {
+		if got := secondsUp(in); got != want {
+			t.Errorf("secondsUp(%v) = %s, want %s", in, got, want)
+		}
+	}
+}

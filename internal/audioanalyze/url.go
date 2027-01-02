@@ -100,10 +100,7 @@ func AnalyzeURL(ctx context.Context, rawURL string, opts Options) (Result, error
 		return Result{}, err
 	}
 	out.Path = clean
-	out.Note = "URL reference analysis: streamed in memory, analyzed, and discarded. Nothing was saved and no melody/notes were extracted. You are responsible for your right to use the source."
-	if out.SourceTruncated {
-		out.Note = fmt.Sprintf("The source is longer than one analysis reads: only %.0f s to %.0f s were analyzed. Pass start_sec=%.0f for the next part. ", out.RangeStartSec, out.RangeEndSec, out.RangeEndSec) + out.Note
-	}
+	out.Note = urlNote(out)
 	return out, nil
 }
 
@@ -117,6 +114,15 @@ func ytDlpArgs(u string) []string {
 		"-o", "-",
 		u,
 	}
+}
+
+func urlNote(out Result) string {
+	note := "URL reference analysis: streamed in memory, analyzed, and discarded. Nothing was saved and no melody/notes were extracted. You are responsible for your right to use the source."
+	if out.SourceTruncated {
+		from, to := seconds(out.RangeStartSec), seconds(out.RangeEndSec)
+		note = fmt.Sprintf("The source is longer than one analysis reads: only %s s to %s s were analyzed. Pass start_sec=%s for the next part. ", from, to, to) + note
+	}
+	return note
 }
 
 // urlStream is the part of a decoded stream that one analysis needs.

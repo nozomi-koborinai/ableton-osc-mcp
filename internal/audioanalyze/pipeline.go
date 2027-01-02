@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -91,11 +92,19 @@ func analysisFrames(src *audioSource, opts Options) (from, to int, window [2]flo
 		return 0, 0, window, err
 	}
 	if limit := maxAnalyzeSec(src.sampleRate); to-from > limit*src.sampleRate {
-		return 0, 0, window, fmt.Errorf("%w: %.1f minutes asked for, at most %s at %d Hz; choose a part with start_sec and end_sec",
-			ErrTooLong, float64(to-from)/float64(src.sampleRate)/60, minutes(limit), src.sampleRate)
+		asked := float64(to-from) / float64(src.sampleRate)
+		return 0, 0, window, fmt.Errorf("%w: %s s asked for, at most %s at %d Hz; choose a part with start_sec and end_sec",
+			ErrTooLong, secondsUp(asked), minutes(limit), src.sampleRate)
 	}
 	return from, to, window, nil
 }
+
+// seconds writes a time without trailing zeros.
+func seconds(sec float64) string { return strconv.FormatFloat(sec, 'f', -1, 64) }
+
+// secondsUp writes a duration rounded up to a tenth, so that it never reads
+// as the limit it exceeds.
+func secondsUp(sec float64) string { return seconds(math.Ceil(sec*10-1e-9) / 10) }
 
 func minutes(sec int) string {
 	switch {
@@ -409,7 +418,7 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 	if opts.Deep {
 		out.DeepAnalyzedSec = round2(float64(deep.n) / float64(sampleRate))
 		if deep.n < sig.n {
-			out.DeepNote = strings.TrimSpace(fmt.Sprintf("Deep analysis covers only the first %d s of %.0f s; tempo, tuning and key come from the whole audio. Choose another part with start_sec and end_sec. ", deepMaxSec, duration) + out.DeepNote)
+			out.DeepNote = strings.TrimSpace(fmt.Sprintf("Deep analysis covers only the first %d s of %s s; tempo, tuning and key come from the whole audio. Choose another part with start_sec and end_sec. ", deepMaxSec, secondsUp(duration)) + out.DeepNote)
 		}
 	}
 	if sectOK {
