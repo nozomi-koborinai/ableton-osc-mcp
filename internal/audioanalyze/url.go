@@ -18,7 +18,7 @@ const (
 	// up to MaxAnalyzeSec, analyzed in memory, and discarded; nothing is
 	// written to disk.
 	urlAnalyzeTimeout = 240 * time.Second
-	urlSampleRate     = 44100
+	urlSampleRate     = analysisRate
 	urlFrameBytes     = 4 // 16-bit stereo
 )
 

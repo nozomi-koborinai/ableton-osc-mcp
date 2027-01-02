@@ -1,7 +1,6 @@
 package audioanalyze
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 )
@@ -19,15 +18,16 @@ type deepInput struct {
 	low    lowBand
 }
 
-func prepareDeep(ctx context.Context, sig *signal, sampleRate int) (deepInput, error) {
-	mono := sig.head(deepMaxSec * sampleRate)
-	in := deepInput{n: mono.n}
-	var err1, err2 error
-	concurrently(
-		func() { in.onsets, err1 = onsetEnvelopesCtx(ctx, mono, sampleRate) }, // the grid and the drum grid read the same envelopes
-		func() { in.low, err2 = decimateLowBand(ctx, mono, sampleRate) },
-	)
-	return in, cmp.Or(err1, err2)
+// newDeepInput returns the consumers that read the start of n samples and the
+// function that completes their work.
+func newDeepInput(n, sampleRate int) ([]*consumer, func(context.Context) (deepInput, error)) {
+	n = min(n, deepMaxSec*sampleRate)
+	cs, onsets := newOnsetEnvelopes(n, sampleRate) // the grid and the drum grid read the same envelopes
+	c, low := newLowBand(n, sampleRate)
+	return append(cs, c), func(ctx context.Context) (deepInput, error) {
+		lb, err := low(ctx)
+		return deepInput{n: n, onsets: onsets(), low: lb}, err
+	}
 }
 
 // analyzeDeep adds the grid, the harmony and the drum grid to a result. It

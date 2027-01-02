@@ -42,12 +42,12 @@ func (s *spectrum) frame(f int) []float64 {
 	return s.mags[f*w : (f+1)*w]
 }
 
-func computeSpectrum(ctx context.Context, sig *signal, sampleRate int, needs spectrumNeeds) (*spectrum, error) {
+func newSpectrum(n, sampleRate int, needs spectrumNeeds) (*spectrum, *consumer) {
 	s := &spectrum{sampleRate: sampleRate}
 	if sampleRate <= 0 {
 		return s, nil
 	}
-	s.frames = frameCount(sig.n, keyFrameSize, keyHopSize)
+	s.frames = frameCount(n, keyFrameSize, keyHopSize)
 	s.lo, s.hi = chromaBins(sampleRate, keyMinFreq, keyMaxFreq)
 	s.hi = min(keyFrameSize/2, s.hi+1) // tuning reads one neighbour beyond
 	width := max(0, s.hi-s.lo+1)
@@ -66,54 +66,56 @@ func computeSpectrum(ctx context.Context, sig *signal, sampleRate int, needs spe
 		fft *realFFT
 		rd  *signalReader
 	}
-	err := parallelChunks(ctx, s.frames, 32, func() scratch { return scratch{newRealFFT(keyFrameSize), sig.reader()} },
-		func(sc scratch, _, from, to int) {
-			fft := sc.fft
-			base := from * keyHopSize
-			samples := sc.rd.downmix(base, (to-1)*keyHopSize+keyFrameSize)
-			for f := from; f < to; f++ {
-				x := samples[f*keyHopSize-base:]
-				full := needs.centroid || f < len(s.bands)
-				var mag []float64
-				if full {
-					mag = fft.magnitudes(x, 1, max(s.hi, keyFrameSize/2-1))
-				} else if width > 0 {
-					mag = fft.magnitudes(x, s.lo, s.hi)
-				} else {
-					continue
-				}
-				if width > 0 {
-					copy(s.frame(f), mag[s.lo:s.hi+1])
-				}
-				if needs.centroid {
-					var weighted, total float64
-					for k := 1; k < keyFrameSize/2; k++ {
-						weighted += freq[k] * mag[k]
-						total += mag[k]
-					}
-					s.centroid[f] = -1
-					if total > 0 {
-						s.centroid[f] = weighted / total
-					}
-				}
-				if f < len(s.bands) {
-					var e [3]float64
-					for k := 1; k < keyFrameSize/2; k++ {
-						p := mag[k] * mag[k]
-						switch {
-						case freq[k] < bandLowMaxHz:
-							e[0] += p
-						case freq[k] < bandMidMaxHz:
-							e[1] += p
-						default:
-							e[2] += p
+	return s, &consumer{items: s.frames, hop: keyHopSize, after: keyFrameSize,
+		run: func(ctx context.Context, view *signal, first, last int) error {
+			return inRange(ctx, first, last, 32, func() scratch { return scratch{newRealFFT(keyFrameSize), view.reader()} },
+				func(sc scratch, from, to int) {
+					fft := sc.fft
+					base := from * keyHopSize
+					samples := sc.rd.downmix(base, (to-1)*keyHopSize+keyFrameSize)
+					for f := from; f < to; f++ {
+						x := samples[f*keyHopSize-base:]
+						full := needs.centroid || f < len(s.bands)
+						var mag []float64
+						if full {
+							mag = fft.magnitudes(x, 1, max(s.hi, keyFrameSize/2-1))
+						} else if width > 0 {
+							mag = fft.magnitudes(x, s.lo, s.hi)
+						} else {
+							continue
+						}
+						if width > 0 {
+							copy(s.frame(f), mag[s.lo:s.hi+1])
+						}
+						if needs.centroid {
+							var weighted, total float64
+							for k := 1; k < keyFrameSize/2; k++ {
+								weighted += freq[k] * mag[k]
+								total += mag[k]
+							}
+							s.centroid[f] = -1
+							if total > 0 {
+								s.centroid[f] = weighted / total
+							}
+						}
+						if f < len(s.bands) {
+							var e [3]float64
+							for k := 1; k < keyFrameSize/2; k++ {
+								p := mag[k] * mag[k]
+								switch {
+								case freq[k] < bandLowMaxHz:
+									e[0] += p
+								case freq[k] < bandMidMaxHz:
+									e[1] += p
+								default:
+									e[2] += p
+								}
+							}
+							s.bands[f] = e
 						}
 					}
-					s.bands[f] = e
-				}
-			}
-		})
-	return s, sig.done(err)
+				})
+		}}
 }
 
 // framesIn is how many frames fit into the first n samples.

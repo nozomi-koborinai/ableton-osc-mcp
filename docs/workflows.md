@@ -94,6 +94,7 @@ A bar follows the Live set's time signature in auditions, bounces, measurements,
 - Live on macOS records AIFF, so `.aif` files bounced inside Live are read directly (PCM 8/16/24/32-bit, `sowt`, and `fl32`).
 - One analysis reads up to **20 minutes** of audio (less above 192 kHz). The limit applies to the window, so a file of any size works when `start_sec` / `end_sec` pick a part of it. A longer local request fails with `audio_too_long`. A longer URL source is cut at 20 minutes: `source_truncated` is set, `range_start_sec` / `range_end_sec` say what was read, and passing `range_end_sec` as `start_sec` continues from there.
 - Tempo, tuning, key, onset count, rhythm density, band balance, sections, texture, and the mix profile describe the whole file or window. The lists of onsets and chords show only their beginning on long audio; `truncated` then names each shortened list with `shown`, `total`, and `until_sec`, the time of the first entry left out.
+- Analysis is largely independent of the sample rate: tempo, onsets, key, chords, sections, texture, and the deep analysis read the audio converted to 44.1 kHz, so the same recording reads alike at 44.1, 48, or 96 kHz. Levels and `mix_profile` are measured on the original samples, and `sample_rate` reports the file's own rate.
 - URL mode (`url`) requires `yt-dlp` and `ffmpeg` on `PATH`; this server never downloads on its own. Accessing some sites may violate their terms of service, and you are responsible for your right to use any source you analyze.
 
 ### Key, tuning & chord progression

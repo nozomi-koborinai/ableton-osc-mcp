@@ -24,14 +24,15 @@ type scanResult struct {
 }
 
 // scan reads every sample once and gathers the levels that need no more than
-// that. withMix adds what only a full analysis reads.
-func scan(ctx context.Context, sig *signal, withMix bool) (*scanResult, error) {
+// that. withMix adds what only a full analysis reads, and withEnvelope the
+// energy envelope as well.
+func scan(ctx context.Context, sig *signal, withMix, withEnvelope bool) (*scanResult, error) {
 	chans := sig.measured()
 	res := &scanResult{sig: sig, blocks: make([][]float64, chans)}
 	for c := range res.blocks {
 		res.blocks[c] = make([]float64, chunkCount(sig.n, truePeakBlock))
 	}
-	if withMix {
+	if withEnvelope {
 		res.envelope = make([]float64, sig.n/envelopeHop)
 	}
 	type part struct{ channelPeak, channelEnergy, peak, energy, mid, side float64 }
@@ -65,8 +66,8 @@ func scan(ctx context.Context, sig *signal, withMix bool) (*scanResult, error) {
 			p.peak, p.energy = absMax(mono), sumSquares(mono)
 			p.mid, p.side = midSideEnergy(left, right)
 		}
-		for i := 0; (i+1)*envelopeHop <= len(mono); i++ {
-			res.envelope[from/envelopeHop+i] = math.Sqrt(sumSquares(mono[i*envelopeHop:(i+1)*envelopeHop]) / envelopeHop)
+		if withEnvelope {
+			fillEnvelope(res.envelope[from/envelopeHop:], mono)
 		}
 	})
 	if err := sig.done(err); err != nil {
@@ -104,4 +105,21 @@ func sumSquares(x []float64) float64 {
 		s0 += v * v
 	}
 	return (s0 + s1) + (s2 + s3)
+}
+
+func fillEnvelope(env, x []float64) {
+	for i := 0; (i+1)*envelopeHop <= len(x); i++ {
+		env[i] = math.Sqrt(sumSquares(x[i*envelopeHop:(i+1)*envelopeHop]) / envelopeHop)
+	}
+}
+
+// newEnvelope computes the energy envelope on its own.
+func newEnvelope(n int) ([]float64, *consumer) {
+	env := make([]float64, n/envelopeHop)
+	return env, &consumer{items: len(env), hop: envelopeHop, after: envelopeHop,
+		run: func(ctx context.Context, view *signal, first, last int) error {
+			return inRange(ctx, first, last, scanChunk/envelopeHop, view.reader, func(r *signalReader, from, to int) {
+				fillEnvelope(env[from:to], r.downmix(from*envelopeHop, to*envelopeHop))
+			})
+		}}
 }

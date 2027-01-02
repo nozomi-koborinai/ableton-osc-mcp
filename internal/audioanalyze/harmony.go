@@ -10,7 +10,7 @@ const (
 	harmonyBeatsPerSegment = 2 // one decision per half bar
 	harmonyUpperMinFreq    = 200.0
 	harmonyUpperMaxFreq    = 2000.0
-	harmonyBassFrameSize   = 16384 // 2.7-2.9 Hz per bin: enough to tell an 808's notes apart
+	harmonyBassFrameSize   = 16384 // 2.7 Hz per bin: enough to tell an 808's notes apart
 	harmonyBassHopSize     = 4096
 	harmonyBassMinFreq     = 30.0
 	harmonyBassMaxFreq     = 200.0

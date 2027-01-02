@@ -2,6 +2,7 @@ package audioanalyze
 
 import (
 	"bytes"
+	"context"
 	"io"
 )
 
@@ -34,7 +35,7 @@ func stereoSignal(left, right []float64, channels int) *signal {
 }
 
 func scanOf(sig *signal) *scanResult {
-	sc, _ := scan(background, sig, true)
+	sc, _ := scan(background, sig, true, true)
 	return sc
 }
 
@@ -207,4 +208,33 @@ func estimateDrumGrid(samples []float64, sampleRate int, grid BeatGrid) (DrumGri
 
 func openBytesSource(b []byte) (*audioSource, error) {
 	return openSource(bytes.NewReader(b), int64(len(b)))
+}
+
+func computeSpectrum(ctx context.Context, sig *signal, sampleRate int, needs spectrumNeeds) (*spectrum, error) {
+	s, c := newSpectrum(sig.n, sampleRate, needs)
+	return s, sweep(ctx, sig, c)
+}
+
+func onsetEnvelopesCtx(ctx context.Context, sig *signal, sampleRate int) (onsetLanes, error) {
+	cs, finish := newOnsetEnvelopes(sig.n, sampleRate)
+	if err := sweep(ctx, sig, cs...); err != nil {
+		return onsetLanes{}, err
+	}
+	return finish(), nil
+}
+
+func decimateLowBand(ctx context.Context, sig *signal, sampleRate int) (lowBand, error) {
+	c, finish := newLowBand(sig.n, sampleRate)
+	if err := sweep(ctx, sig, c); err != nil {
+		return lowBand{}, err
+	}
+	return finish(ctx)
+}
+
+func prepareDeep(ctx context.Context, sig *signal, sampleRate int) (deepInput, error) {
+	cs, finish := newDeepInput(sig.n, sampleRate)
+	if err := sweep(ctx, sig, cs...); err != nil {
+		return deepInput{}, err
+	}
+	return finish(ctx)
 }

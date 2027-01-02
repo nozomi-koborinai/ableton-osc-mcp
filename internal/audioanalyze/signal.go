@@ -17,6 +17,10 @@ type signal struct {
 	start int
 
 	left, right, mono []float64 // decoded samples, when src is nil
+	offset            int       // where mono begins when it holds only part of the signal
+
+	conv *converter // when set, the samples are in converted to another rate
+	in   *signal
 
 	fail *signalError
 }
@@ -42,13 +46,6 @@ func memorySignal(channels ...[]float64) *signal {
 		s.right = channels[1]
 	}
 	return s
-}
-
-// head is the first n samples of s.
-func (s *signal) head(n int) *signal {
-	h := *s
-	h.n = min(n, s.n)
-	return &h
 }
 
 func (s *signal) measured() int { return min(s.channels, 2) }
@@ -83,9 +80,15 @@ type signalReader struct {
 	raw               []byte
 	left, right, mono []float64
 	extra             []float64
+	conv              *convertReader
 }
 
-func (s *signal) reader() *signalReader { return &signalReader{s: s} }
+func (s *signal) reader() *signalReader {
+	if s.conv != nil {
+		return &signalReader{s: s, conv: &convertReader{in: s.in.reader()}}
+	}
+	return &signalReader{s: s}
+}
 
 func grow[T any](buf []T, n int) []T {
 	if cap(buf) < n {
@@ -110,6 +113,9 @@ func (r *signalReader) load(from, to int) []byte {
 
 // channel reads one channel, 0 or 1.
 func (r *signalReader) channel(c, from, to int) []float64 {
+	if r.conv != nil {
+		return r.conv.read(r.s.conv, from, to)
+	}
 	if r.s.src == nil {
 		if c == 0 {
 			return r.s.left[from:to]
@@ -125,6 +131,10 @@ func (r *signalReader) channel(c, from, to int) []float64 {
 
 // stereo reads left and right; a mono source gives the same samples twice.
 func (r *signalReader) stereo(from, to int) (left, right []float64) {
+	if r.conv != nil {
+		x := r.conv.read(r.s.conv, from, to)
+		return x, x
+	}
 	if r.s.src == nil {
 		return r.s.left[from:to], r.s.right[from:to]
 	}
@@ -152,6 +162,9 @@ func (r *signalReader) decodeStereo(raw []byte, n int) {
 
 // downmix reads the average of all channels.
 func (r *signalReader) downmix(from, to int) []float64 {
+	if r.s.src == nil && r.conv == nil {
+		return r.s.mono[from-r.s.offset : to-r.s.offset]
+	}
 	if src := r.s.src; src != nil && src.channels == 2 && src.enc == encS16LE {
 		raw := r.load(from, to)
 		r.mono = grow(r.mono, to-from)
@@ -167,6 +180,10 @@ func (r *signalReader) downmix(from, to int) []float64 {
 
 // all reads left, right and the average of all channels.
 func (r *signalReader) all(from, to int) (left, right, mono []float64) {
+	if r.conv != nil {
+		x := r.conv.read(r.s.conv, from, to)
+		return x, x, x
+	}
 	if r.s.src == nil {
 		return r.s.left[from:to], r.s.right[from:to], r.s.mono[from:to]
 	}

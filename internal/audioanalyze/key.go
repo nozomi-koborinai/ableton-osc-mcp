@@ -8,7 +8,7 @@ import "math"
 // treat it as a hint rather than ground truth.
 
 const (
-	keyFrameSize = 4096
+	keyFrameSize = 4096 // 93 ms at analysisRate, 10.8 Hz per bin
 	keyHopSize   = 2048
 	// Restrict binning to a musical fundamental range to reduce noise/harmonics.
 	keyMinFreq = 55.0   // ~A1
