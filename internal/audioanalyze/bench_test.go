@@ -29,6 +29,17 @@ func BenchmarkAnalyze(b *testing.B) {
 	}
 }
 
+func BenchmarkAnalyze48k(b *testing.B) {
+	benchSong(b)
+	path := tempWAV(b, benchDelivery)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := AnalyzeFile(background, path, Options{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkFinalize(b *testing.B) {
 	benchSong(b)
 	path := tempWAV(b, benchDelivery)

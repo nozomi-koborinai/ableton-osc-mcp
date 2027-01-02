@@ -147,7 +147,7 @@ func TestEveryStageHonoursCancellation(t *testing.T) {
 		"mix":      func() error { _, err := accumulateMixSpectra(ctx, st, 44100); return err },
 		"loudness": func() error { _, err := integratedLUFSCtx(ctx, st, 44100); return err },
 		"peak":     func() error { _, err := truePeakCtx(ctx, st); return err },
-		"scan":     func() error { _, err := scan(ctx, st, true); return err },
+		"scan":     func() error { _, err := scan(ctx, st, true, true); return err },
 		"resample": func() error { _, err := resampleChannels(ctx, chans, 48000, 44100); return err },
 		"onsets":   func() error { _, err := onsetEnvelopesCtx(ctx, m, 44100); return err },
 		"low band": func() error { _, err := decimateLowBand(ctx, m, 44100); return err },

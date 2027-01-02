@@ -7,8 +7,7 @@ import (
 )
 
 const (
-	mixFrameSize = 8192 // power of two, required by the FFT
-	mixHopSize   = 4096
+	mixFrameSize = 8192 // at 44.1 and 48 kHz; a power of two, required by the FFT
 	mixLoHz      = 20.0
 	mixHiHz      = 16000.0
 	maxRatioDB   = 120.0
@@ -66,10 +65,23 @@ func newMixSpectra() *mixSpectra {
 	return &mixSpectra{bands: make([]float64, len(mixBandEdges)), width: make([][3]float64, len(widthBandEdges))}
 }
 
+// mixFrameFor scales the frame with the sample rate, so that bins stay about
+// 5-6 Hz apart and the lowest bands keep their resolution.
+func mixFrameFor(sampleRate int) int {
+	n := mixFrameSize
+	for n < 1<<16 && float64(sampleRate)*mixFrameSize/float64(n) > 64000 {
+		n *= 2
+	}
+	for n > 1024 && float64(sampleRate)*mixFrameSize/float64(n) < 30000 {
+		n /= 2
+	}
+	return n
+}
+
 // binRange is the bins whose centre frequency falls in [lo, hi).
-func binRange(binHz, lo, hi float64) (int, int) {
+func binRange(size int, binHz, lo, hi float64) (int, int) {
 	from, to := 0, 0
-	for k := range mixFrameSize / 2 {
+	for k := range size / 2 {
 		f := float64(k) * binHz
 		if f < lo {
 			from, to = k+1, k+1
@@ -88,9 +100,11 @@ func accumulateMixSpectra(ctx context.Context, sig *signal, sampleRate int) (*mi
 	if n == 0 {
 		return out, nil
 	}
-	binHz := float64(sampleRate) / mixFrameSize
+	size := mixFrameFor(sampleRate)
+	hop := size / 2
+	binHz := float64(sampleRate) / float64(size)
 	type span struct{ from, to int }
-	rng := func(lo, hi float64) span { a, b := binRange(binHz, lo, hi); return span{a, b} }
+	rng := func(lo, hi float64) span { a, b := binRange(size, binHz, lo, hi); return span{a, b} }
 	all := rng(mixLoHz, mixHiHz)
 	bands := make([]span, len(mixBandEdges))
 	for i, e := range mixBandEdges {
@@ -103,11 +117,11 @@ func accumulateMixSpectra(ctx context.Context, sig *signal, sampleRate int) (*mi
 
 	// Frames that fit entirely, or one zero-padded frame for a short clip.
 	frames := 1
-	if n > mixFrameSize {
-		frames = 1 + (n-mixFrameSize)/mixHopSize
-	} else if n < mixFrameSize {
+	if n > size {
+		frames = 1 + (n-size)/hop
+	} else if n < size {
 		left, right := sig.reader().stereo(0, n)
-		l, r := make([]float64, mixFrameSize), make([]float64, mixFrameSize)
+		l, r := make([]float64, size), make([]float64, size)
 		copy(l, left)
 		copy(r, right)
 		padded := memorySignal(l, r)
@@ -115,28 +129,28 @@ func accumulateMixSpectra(ctx context.Context, sig *signal, sampleRate int) (*mi
 		sig = padded
 	}
 
-	const chunk = 16
+	chunk := max(2, 16*mixFrameSize/size)
 	parts := make([]*mixSpectra, chunkCount(frames, chunk))
-	window := tablesFor(mixFrameSize).window
-	plan := planFFT(mixFrameSize)
+	window := tablesFor(size).window
+	plan := planFFT(size)
 	rev := plan.rev
 	type scratch struct {
 		re, im, mono []float64
 		rd           *signalReader
 	}
 	err := parallelChunks(ctx, frames, chunk, func() scratch {
-		re, im := fftBuffers(mixFrameSize)
-		return scratch{re, im, make([]float64, mixFrameSize/2), sig.reader()}
+		re, im := fftBuffers(size)
+		return scratch{re, im, make([]float64, size/2), sig.reader()}
 	}, func(sc scratch, c, from, to int) {
 		re, im, mono := sc.re, sc.im, sc.mono
 		clear(mono)
 		acc := newMixSpectra()
-		base := from * mixHopSize
-		left, right := sc.rd.stereo(base, (to-1)*mixHopSize+mixFrameSize)
+		base := from * hop
+		left, right := sc.rd.stereo(base, (to-1)*hop+size)
 		for f := from; f < to; f++ {
-			at := f*mixHopSize - base
-			l := left[at : at+mixFrameSize]
-			r := right[at : at+mixFrameSize]
+			at := f*hop - base
+			l := left[at : at+size]
+			r := right[at : at+size]
 			for i, w := range window {
 				re[i] = l[i] * w
 				im[i] = r[i] * w
@@ -144,7 +158,7 @@ func accumulateMixSpectra(ctx context.Context, sig *signal, sampleRate int) (*mi
 			plan.transform(re, im)
 			// With Z = L + iR: L = (Z[k]+conj Z[-k])/2, R = (Z[k]-conj Z[-k])/2i.
 			for k := all.from; k < all.to; k++ {
-				i, j := rev[k], rev[(mixFrameSize-k)&(mixFrameSize-1)]
+				i, j := rev[k], rev[(size-k)&(size-1)]
 				ar, ai, br, bi := re[i], im[i], re[j], im[j]
 				mr := (ar + br + ai + bi) * 0.25
 				mi := (ai - bi + br - ar) * 0.25
@@ -153,7 +167,7 @@ func accumulateMixSpectra(ctx context.Context, sig *signal, sampleRate int) (*mi
 			for w, sp := range widths {
 				var ll, rr, cross float64
 				for k := sp.from; k < sp.to; k++ {
-					i, j := rev[k], rev[(mixFrameSize-k)&(mixFrameSize-1)]
+					i, j := rev[k], rev[(size-k)&(size-1)]
 					ar, ai, br, bi := re[i], im[i], re[j], im[j]
 					lr, li := (ar+br)*0.5, (ai-bi)*0.5
 					rre, rim := (ai+bi)*0.5, (br-ar)*0.5
@@ -218,7 +232,7 @@ func amplitudeDB(a float64) float64 {
 // another stage is making.
 func measureMixCtx(ctx context.Context, sig *signal, sampleRate int, scanned func() (*scanResult, error)) (MixProfile, error) {
 	if scanned == nil {
-		scanned = func() (*scanResult, error) { return scan(ctx, sig, false) }
+		scanned = func() (*scanResult, error) { return scan(ctx, sig, false, false) }
 	}
 	var (
 		sp               *mixSpectra

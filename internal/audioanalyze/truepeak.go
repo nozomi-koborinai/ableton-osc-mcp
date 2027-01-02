@@ -76,7 +76,7 @@ type peakLevels struct {
 
 // peaksCtx measures the true peak and the sample peak.
 func peaksCtx(ctx context.Context, sig *signal) (peakLevels, error) {
-	sc, err := scan(ctx, sig, false)
+	sc, err := scan(ctx, sig, false, false)
 	if err != nil {
 		return peakLevels{}, err
 	}

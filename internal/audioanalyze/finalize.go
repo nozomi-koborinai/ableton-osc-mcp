@@ -23,7 +23,7 @@ const (
 	finalizeLeadingFloorDB = -60.0
 	finalizeLeadingMaxSec  = 0.05
 	finalizeClipLevel      = 0.999 // flat runs at this level or above are clipping
-	finalizeClipRun        = 3
+	finalizeClipRun        = 3     // samples at up to 48 kHz
 	finalizeCeilingSlackDB = 0.05
 )
 
@@ -273,12 +273,15 @@ func checkSource(channels [][]float64, sampleRate int) []FinalizeIssue {
 
 	// Clipping is a flat top: the same full-scale value several samples in a row.
 	// A clean peak that merely touches full scale keeps moving from sample to sample.
+	// At higher rates even a clean low tone holds one value for more samples,
+	// so the run is stretched to the same length of time.
+	clipRun := max(finalizeClipRun, int(math.Round(finalizeClipRun*float64(sampleRate)/48000)))
 	for _, ch := range channels {
 		run, clipped := 1, false
 		for i := 1; i < len(ch) && !clipped; i++ {
 			if v := ch[i]; (v >= finalizeClipLevel || v <= -finalizeClipLevel) && v == ch[i-1] {
 				run++
-				clipped = run >= finalizeClipRun
+				clipped = run >= clipRun
 			} else {
 				run = 1
 			}

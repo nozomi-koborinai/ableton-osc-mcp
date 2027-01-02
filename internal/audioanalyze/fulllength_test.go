@@ -85,20 +85,20 @@ func clicks(rate, seconds int, every float64) []float64 {
 
 func TestAggregatesCoverTheWholeAudio(t *testing.T) {
 	t.Parallel()
-	const rate = 8000
+	const rate = 11025
 	analyze := func(seconds int) Result {
-		got, err := analyzeStream(bytes.NewReader(wavBytes(t, rate, 16, clicks(rate, seconds, 0.25))), Options{})
+		got, err := analyzeStream(bytes.NewReader(wavBytes(t, rate, 16, clicks(rate, seconds, 0.125))), Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	short, long := analyze(40), analyze(160)
+	short, long := analyze(20), analyze(80)
 	if long.OnsetCount < 600 {
 		t.Fatalf("onset_count = %d, want about 640", long.OnsetCount)
 	}
 	if math.Abs(long.RhythmDensity-short.RhythmDensity) > 0.1 {
-		t.Errorf("rhythm_density = %v over 160 s, %v over 40 s of the same clicks", long.RhythmDensity, short.RhythmDensity)
+		t.Errorf("rhythm_density = %v over 80 s, %v over 20 s of the same clicks", long.RhythmDensity, short.RhythmDensity)
 	}
 	if len(short.Truncated) != 0 || short.RMSBeatsPerPoint != 0 {
 		t.Errorf("short audio: truncated %v, rms_beats_per_point %d", short.Truncated, short.RMSBeatsPerPoint)
@@ -111,8 +111,8 @@ func TestAggregatesCoverTheWholeAudio(t *testing.T) {
 		t.Errorf("truncated = %+v", cut)
 	}
 	covered := float64(len(long.RMSPerBeat)*long.RMSBeatsPerPoint) * 60 / long.EstimatedBPM
-	if len(long.RMSPerBeat) > maxRMSPoints || long.RMSBeatsPerPoint < 2 || covered < 159 {
-		t.Errorf("rms_per_beat: %d values of %d beats cover %.0f s of 160", len(long.RMSPerBeat), long.RMSBeatsPerPoint, covered)
+	if len(long.RMSPerBeat) > maxRMSPoints || long.RMSBeatsPerPoint < 2 || covered < 79 {
+		t.Errorf("rms_per_beat: %d values of %d beats cover %.0f s of 80", len(long.RMSPerBeat), long.RMSBeatsPerPoint, covered)
 	}
 }
 
@@ -157,13 +157,16 @@ func TestCapList(t *testing.T) {
 
 func TestDeepAnalysisSaysWhatItRead(t *testing.T) {
 	t.Parallel()
-	const rate = 8000
-	l, _ := songFixture{sampleRate: rate, seconds: 130, bpm: 120, seed: 1}.render()
-	got, err := analyzeStream(bytes.NewReader(wavBytes(t, rate, 16, l)), Options{Deep: true, ProjectTempo: 120, DownbeatSet: true})
+	const rate = analysisRate
+	x := clicks(rate, 125, 0.5)
+	for i, v := range testNoise(len(x)) {
+		x[i] += 0.01 * v
+	}
+	got, err := analyzeStream(bytes.NewReader(wavBytes(t, rate, 16, x)), Options{Deep: true, ProjectTempo: 120, DownbeatSet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.DeepAnalyzedSec != deepMaxSec || got.Grid == nil || got.Grid.Bars != 60 || !strings.Contains(got.DeepNote, "first 120 s of 130 s") {
+	if got.DeepAnalyzedSec != deepMaxSec || got.Grid == nil || got.Grid.Bars != 60 || !strings.Contains(got.DeepNote, "first 120 s of 125 s") {
 		t.Errorf("deep_analyzed_sec = %v, grid = %+v, note = %q", got.DeepAnalyzedSec, got.Grid, got.DeepNote)
 	}
 }

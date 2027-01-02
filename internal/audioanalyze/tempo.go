@@ -8,7 +8,7 @@ import (
 const (
 	minBPM      = 70.0
 	maxBPM      = 180.0
-	envelopeHop = 512
+	envelopeHop = 512 // 11.6 ms at analysisRate
 	maxOnsets   = 512 // onsets listed; onset_count and rhythm_density count all
 )
 

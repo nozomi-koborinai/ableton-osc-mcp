@@ -285,16 +285,45 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 		sc                                *scanResult
 		bpm, confidence                   float64
 		onsetList                         []Onset
-		spec                              *spectrum
 		mix                               MixProfile
 		deep                              deepInput
 		errSpec, errMix, errDeep, errScan error
 		errTempo                          error
 	)
+	// Musical measurements read the downmix at one fixed rate.
+	music := sig.atAnalysisRate(sampleRate)
+	spec, specWork := newSpectrum(music.n, analysisRate, spectrumNeeds{centroid: true, bands: true})
+	work := []*consumer{specWork}
+	var env []float64
+	if music != sig {
+		var c *consumer
+		env, c = newEnvelope(music.n)
+		work = append(work, c)
+	}
+	var finishDeep func(context.Context) (deepInput, error)
+	if opts.Deep {
+		var cs []*consumer
+		cs, finishDeep = newDeepInput(music.n, analysisRate)
+		work = append(work, cs...)
+	}
+	rhythm := func() {
+		bpm, confidence, errTempo = estimateBPMFrom(ctx, env, music.n, analysisRate)
+		onsetList = detectOnsetsFrom(env, analysisRate)
+	}
 	scanned := make(chan struct{})
-	tasks := []func(){
+	concurrently(
 		func() {
-			spec, errSpec = computeSpectrum(ctx, sig, sampleRate, spectrumNeeds{centroid: true, bands: true})
+			if errSpec = sweep(ctx, music, work...); errSpec != nil {
+				return
+			}
+			var tasks []func()
+			if music != sig {
+				tasks = append(tasks, rhythm)
+			}
+			if finishDeep != nil {
+				tasks = append(tasks, func() { deep, errDeep = finishDeep(ctx) })
+			}
+			concurrently(tasks...)
 		},
 		func() {
 			mix, errMix = measureMixCtx(ctx, sig, sampleRate, func() (*scanResult, error) {
@@ -303,19 +332,14 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 			})
 		},
 		func() {
-			sc, errScan = scan(ctx, sig, true)
+			sc, errScan = scan(ctx, sig, true, music == sig)
 			close(scanned)
-			if errScan != nil {
-				return
+			if errScan == nil && music == sig {
+				env = sc.envelope
+				rhythm()
 			}
-			bpm, confidence, errTempo = estimateBPMFrom(ctx, sc.envelope, sig.n, sampleRate)
-			onsetList = detectOnsetsFrom(sc.envelope, sampleRate)
 		},
-	}
-	if opts.Deep {
-		tasks = append(tasks, func() { deep, errDeep = prepareDeep(ctx, sig, sampleRate) })
-	}
-	concurrently(tasks...)
+	)
 	if err := cmp.Or(ctx.Err(), errSpec, errMix, errDeep, errScan, errTempo); err != nil {
 		return Result{}, err
 	}
@@ -386,11 +410,11 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 	concurrently(
 		func() {
 			if opts.Deep {
-				deepOut.DeepNote, errDeep = analyzeDeep(ctx, &deepOut, spec, tuned, deep, sampleRate, opts, bpm, correction, key, keyOK)
+				deepOut.DeepNote, errDeep = analyzeDeep(ctx, &deepOut, spec, tuned, deep, analysisRate, opts, bpm, correction, key, keyOK)
 			}
 		},
-		func() { chords, summary, chordsOK = chordsOf(tuned, sampleRate) },
-		func() { sections, sectOK = sectionsOf(plain, sampleRate) },
+		func() { chords, summary, chordsOK = chordsOf(tuned, analysisRate) },
+		func() { sections, sectOK = sectionsOf(plain, analysisRate) },
 		func() { rmsList, rmsGroup, errRMS = rmsEnvelope(ctx, sig, sampleRate, beatBPM) },
 	)
 	if err := ctx.Err(); err != nil {
@@ -406,8 +430,8 @@ func analyzeSource(ctx context.Context, src *audioSource, opts Options) (Result,
 	}
 	out.Grid, out.Harmony, out.DrumGrid, out.DeepNote = deepOut.Grid, deepOut.Harmony, deepOut.DrumGrid, deepOut.DeepNote
 	if opts.Deep {
-		out.DeepAnalyzedSec = round2(float64(deep.n) / float64(sampleRate))
-		if deep.n < sig.n {
+		out.DeepAnalyzedSec = round2(float64(deep.n) / analysisRate)
+		if deep.n < music.n {
 			out.DeepNote = strings.TrimSpace(fmt.Sprintf("Deep analysis covers only the first %d s of %s s; tempo, tuning and key come from the whole audio. Choose another part with start_sec and end_sec. ", deepMaxSec, secondsUp(duration)) + out.DeepNote)
 		}
 	}
